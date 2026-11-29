@@ -227,6 +227,12 @@ class Store:
     def artifact_path(self, service, checksum):
         return self.settings.artifact_dir / service / checksum
 
+    def artifact_exists(self, service, checksum):
+        with self.connect() as db:
+            entry = db.execute("SELECT 1 FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
+        if not entry or not self.artifact_path(service, checksum).is_file():
+            raise JudgeError(404, "artifact_not_available")
+
     def store_artifact(self, service, checksum, source: Path, size):
         with self.connect(write=True) as db:
             entry = db.execute("SELECT size FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
@@ -507,7 +513,8 @@ class Store:
         with self.connect() as db:
             online = [dict(node) for node in db.execute("SELECT * FROM nodes") if self.online(node, now)
                       and node["enabled"] and service in self.settings.node_pools.get(node["name"], SERVICES)]
-        editor_nodes = [node for node in online if "editor-execute-v1" in json.loads(node["capabilities"]) and node["revision"]]
+        editor_runtime = {"editor-execute-v1", "editor-zoj-runtime-v1"}
+        editor_nodes = [node for node in online if editor_runtime <= set(json.loads(node["capabilities"])) and node["revision"]]
         revision = digest(dump(sorted((node["version"], node["revision"]) for node in editor_nodes)))[:20]
         node_capabilities = [set(json.loads(node["capabilities"])) for node in online]
         full = {"editor-judge-full-v1"}

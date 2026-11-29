@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zipfile import BadZipFile
 
-from fastapi import FastAPI, HTTPException, Path as RoutePath, Query, Request
+from fastapi import FastAPI, HTTPException, Path as RoutePath, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -209,10 +209,10 @@ def assignment_artifacts(service, data, settings):
 
     try:
         rewrite_urls(assignment, check_url)
-        wire = json.dumps(data.model_dump(), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        wire = json.dumps(data.model_dump(), ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     except (RecursionError, ValueError):
         raise JudgeError(422, "invalid_assignment") from None
-    if len(wire.encode()) > settings.max_assignment_bytes:
+    if len(wire) > settings.max_assignment_bytes:
         raise JudgeError(413, "request_too_large")
     return sorted(checksums)
 
@@ -330,6 +330,12 @@ def create_app(settings: Settings | None = None):
             if checksum != checksum_actual:
                 raise JudgeError(422, "artifact_checksum_invalid")
             return envelope(await asyncio.to_thread(store.store_artifact, service, checksum, path, size))
+
+    @app.head("/api/judge/v1/{service}/artifacts/{checksum}")
+    def check_artifact(service: Service, checksum: Digest, request: Request):
+        client(request, service)
+        store.artifact_exists(service, checksum)
+        return Response(status_code=204)
 
     @app.post("/api/judge/v1/{service}/snapshots/{job_id}", status_code=202)
     async def submit_snapshot(service: Service, job_id: ID, request: Request):

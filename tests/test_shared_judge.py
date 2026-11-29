@@ -136,12 +136,19 @@ def test_artifact_ticket_and_editor_result_without_product_backend(client):
     checksum = sha256(contents).hexdigest()
     upload_path = f"{PREFIX}/editor/artifacts/{checksum}"
     assert client.put(upload_path, headers=headers("editor"), content=b"wrong").status_code == 422
+    assert client.head(upload_path, headers=headers("editor")).status_code == 404
     assert client.put(upload_path, headers=headers("editor"), content=contents).status_code == 200
+    assert client.head(upload_path, headers=headers("editor")).status_code == 204
+    assert client.head(upload_path, headers=headers("contest")).status_code == 401
     task = {"task_type": "editor-execute-v1", "submission": {"submission_id": "prepare-1"}, "runtime": "runtime",
             "input_url": "artifact://" + checksum, "input_sha256": checksum}
     assert submit(client, "editor", "prepare-1", task).status_code == 202
     assert claim(client, register(client)) == []
-    node = register(client, capabilities=["editor-execute-v1"])
+    register(client, capabilities=["editor-execute-v1"])
+    route = f"{PREFIX}/editor/capabilities"
+    assert client.get(route, headers=headers("editor")).json()["data"]["online_nodes"] == 0
+    node = register(client, capabilities=["editor-execute-v1", "editor-zoj-runtime-v1"])
+    assert client.get(route, headers=headers("editor")).json()["data"]["online_nodes"] == 1
     [job] = claim(client, node)
     parsed = urlsplit(job["input_url"])
     assert parsed.netloc == "judge.test"
