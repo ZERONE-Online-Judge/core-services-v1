@@ -1,11 +1,12 @@
 # Core VM 전환
 
-이번 배포에서는 Contest와 Editor가 Core SSO·메일·Judge를 사용하고, Admin이 두 서비스를 관리합니다. Problems를 추가할 때는 서비스의 주소와 키를 등록한 뒤 같은 검사 도구에 `--services contest editor problems`를 전달합니다.
+Contest와 Editor의 SSO·메일, Admin, 공용 Judge를 Core VM에서 관리합니다. SSO 전환과 공용 채점 전환은 각각 검증하고 배포할 수 있습니다. Problems를 추가할 때는 서비스의 주소와 키를 등록한 뒤 같은 검사 도구에 `--services contest editor problems`를 전달합니다.
 
 ## VM과 HTTPS 주소
 
 | 공개 주소 | VM에서 연결할 서비스 | 경로 |
 | --- | --- | --- |
+| `https://zoj.kr` | Main 웹과 API | 서비스 소개와 공개 대회 미리보기 |
 | `https://sso.zoj.kr` | `127.0.0.1:8180` | 로그인, 계정 화면, 정적 리소스 및 API |
 | `https://judge.zoj.kr` | `127.0.0.1:8182` | `/api/judge/v1/*`, `/api/internal/judge/*`, `/health` |
 | `https://admin.zoj.kr` | 별도 Admin 웹과 API | `/api/admin/*`를 같은 오리진으로 중계 |
@@ -15,6 +16,10 @@
 SSO 및 Judge 주소는 운영 예시입니다. 실제 DNS와 인증서를 준비하거나 배정할 HTTPS 주소를 확정한 뒤, 관련 프론트·API·에이전트 설정을 함께 맞춥니다. Core 호스트의 포트는 기본적으로 루프백 주소에서만 열립니다. 같은 VM에서 호스트 네트워크를 사용하는 Admin API는 `http://127.0.0.1:8180/api`와 `http://127.0.0.1:8182/api`로 연결합니다. Admin 웹 프록시는 쿠키와 브라우저 `Origin`을 전달합니다.
 
 공개 SSO TLS 서버는 [Nginx 설정](../deploy/nginx/sso-locations.conf)을 적용하거나 사용 중인 프록시에 같은 경로 제한을 설정합니다. 공개 호스트의 `/api/internal/admin/*`는 `404`를 반환하며 Admin API는 루프백으로 직접 접근합니다. 클라이언트 IP 제한을 적용할 때는 컨테이너에서 확인한 프록시 주소만 Uvicorn `FORWARDED_ALLOW_IPS`에서 신뢰하도록 설정합니다. [Judge Nginx 예시](../deploy/nginx/judge-server.conf)를 적용하고, 제품과 에이전트가 있는 네트워크에서 접근하도록 방화벽을 구성합니다. Judge 프록시의 요청 크기와 읽기 제한 시간은 배포한 Judge의 자료 파일 한도와 장기 폴링 시간에 맞춥니다.
+
+Nginx Proxy Manager에서 여러 도메인이 한 점검 Proxy Host에 남아 있으면, 도메인 전용 설정을 `/data/nginx/custom/http_top.conf`에 포함해 먼저 읽도록 합니다. NPM이 생성한 Proxy Host 설정은 관리 화면 저장 시 바뀔 수 있습니다. 점검 페이지로 전환할 때는 해당 전용 설정의 포함을 먼저 철회하고 `nginx -t`로 확인한 뒤 리로드합니다.
+
+이 구성에서 공개 SSO는 로그인 화면과 브라우저 API를 제공하고, `/api/services/*`는 제품 VM에서만 접근하는 TLS 경로로 전달합니다. 사설 IP로 연결할 때에도 TLS 서버 이름은 `sso.zoj.kr`로 검증합니다. `judge.zoj.kr`은 테스트 에이전트에서 등록과 결과 제출을 검증한 뒤 전환합니다.
 
 ## 환경 변수 확인
 
