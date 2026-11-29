@@ -42,20 +42,6 @@ h2 { font-size: 18px; letter-spacing: -.025em; }
 
 .account-loading { margin-top: 24px; }
 
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 28px 0 16px;
-}
-.tabs button {
-  color: var(--muted);
-}
-.tabs button:is(:hover, [aria-pressed="true"]) {
-  background: var(--active);
-  color: var(--accent);
-}
-
 .settings-card {
   padding: clamp(18px, 4vw, 28px);
   border: 1px solid var(--border);
@@ -118,116 +104,11 @@ button:disabled { cursor: wait; opacity: .65; }
 }
 .notice[data-error="true"] { background: #fef3f2; color: #b42318; }
 .hint { color: var(--muted); font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
+.handle-status[data-state="error"] { color: #b42318; }
+.handle-status[data-state="available"] { color: #18724e; }
 .actions { display: flex; justify-content: flex-end; }
 .actions:has(> [hidden]) { display: none; }
-#request-password-code { justify-self: start; }
-
-.profile-avatar {
-  position: relative;
-  margin-top: 24px;
-  padding-top: 19px;
-  border-top: 1px solid var(--border);
-}
-.profile-avatar-summary { display: flex; align-items: center; gap: 12px; padding-right: 124px; }
-.profile-avatar-summary h3 { margin: 0 0 2px; font-size: 15px; }
-.profile-avatar-preview {
-  display: grid;
-  width: 44px;
-  height: 44px;
-  flex: none;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--active);
-  color: #55459e;
-  font-size: 21px;
-  font-weight: 700;
-}
-.avatar-picker > summary {
-  position: absolute;
-  top: 21px;
-  right: 0;
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 7px 12px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  font-size: 14px;
-  font-weight: 620;
-  list-style: none;
-  cursor: pointer;
-}
-.avatar-picker > summary::-webkit-details-marker { display: none; }
-.avatar-picker > summary:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
-.avatar-picker[open] > summary { background: var(--active); color: var(--accent); }
-.avatar-picker form {
-  gap: 12px;
-  margin-top: 14px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: #f8f9fc;
-}
-.avatar-picker fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-.avatar-legend {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.avatar-choices {
-  max-height: min(360px, 53vh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 4px 4px;
-  scrollbar-gutter: stable;
-}
-.avatar-choices h4 { margin: 12px 0 5px; color: #475467; font-size: 13px; }
-.avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 5px; }
-.avatar-option {
-  position: relative;
-  display: grid;
-  min-width: 0;
-  min-height: 44px;
-  place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #fff;
-  font-size: 21px;
-  cursor: pointer;
-}
-.avatar-option input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  min-height: 0;
-  padding: 0;
-  opacity: 0;
-}
-.avatar-option:hover, .avatar-option:has(:checked) { border-color: #a79cf6; background: var(--active); }
-.avatar-option:has(:focus-visible) { outline: 2px solid #818cf8; outline-offset: 2px; }
-.avatar-option-default { display: inline-grid; padding-inline: 10px; font-size: 13px; }
-.profile-avatar .notice { margin-top: 10px; }
-
-.passkey-heading, .key-list li {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-.key-list { margin: 14px 0 0; padding: 0; list-style: none; }
-.key-list li { min-height: 54px; padding: 8px 0; border-top: 1px solid var(--border); }
-.key-list li span { overflow-wrap: anywhere; }
-.key-list button { flex: none; }
-.account-footer { display: flex; justify-content: flex-end; margin-top: 16px; }
-
 @media (max-width: 510px) {
   .workspace { width: calc(100% - 32px); }
   .fields { grid-template-columns: minmax(0, 1fr); }
-  .tabs { margin-top: 22px; }
-  .tabs button { padding-inline: 12px; }
-  .profile-avatar-summary { align-items: flex-start; padding-right: 0; }
-  .avatar-picker > summary { position: static; margin-top: 10px; }
 }

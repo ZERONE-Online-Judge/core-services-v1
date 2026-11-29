@@ -24,6 +24,7 @@ from .credentials import (
     hash_password,
     normalize_handle,
     normalize_identifier,
+    validate_new_handle,
     validate_password,
     verify_password,
 )
@@ -33,6 +34,7 @@ from .store import SESSION_SELECT, account_data, clean_expired, connect, digest,
 COOKIE = "zoj_identity"
 STATIC = Path(__file__).parent / "static"
 SIGNUP_PASSWORD_TTL_SECONDS = 600
+HANDLE_CHANGE_INTERVAL_SECONDS = 30 * 24 * 60 * 60
 AVATAR_EMOJIS = frozenset(
     emoji
     for category in json.loads((STATIC / "avatar-emoji.json").read_text(encoding="utf-8"))
@@ -44,15 +46,16 @@ mimetypes.add_type("font/woff2", ".woff2")
 
 
 class SsoError(Exception):
-    def __init__(self, status: int, code: str, message: str):
+    def __init__(self, status: int, code: str, message: str, **details):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.details = details
 
 
-def fail(status: int, code: str, message: str):
-    raise SsoError(status, code, message)
+def fail(status: int, code: str, message: str, **details):
+    raise SsoError(status, code, message, **details)
 
 
 def invalid_credentials():
@@ -114,6 +117,18 @@ class PasskeyRegistration(PasskeyProof):
     name: str = Field(default="내 패스키", max_length=80)
 
 
+class PasskeyName(Payload):
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(ord(character) < 32 or ord(character) == 127 for character in value):
+            raise ValueError("Invalid passkey name")
+        return value
+
+
 class SessionToken(Payload):
     session_token: str = Field(min_length=1, max_length=512)
 
@@ -127,7 +142,7 @@ class AccessToken(Payload):
 
 
 class Profile(Payload):
-    handle: str | None = Field(default=None, max_length=24)
+    handle: str | None = None
     display_name: str | None = Field(default=None, max_length=120)
     avatar_emoji: str | None = Field(default=None, max_length=24)
 
@@ -142,6 +157,10 @@ class EmailLookup(Payload):
 
 class HandleLookup(Payload):
     handle: str = Field(min_length=1, max_length=24)
+
+
+class AccountHandle(Payload):
+    handle: str
 
 
 DELIVERY_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
@@ -278,17 +297,35 @@ def clear_auth_cookie(response: Response, settings: Settings):
     )
 
 
+def new_handle_or_error(value: str) -> str:
+    try:
+        return validate_new_handle(value)
+    except ValueError as error:
+        fail(422, "invalid_handle", str(error))
+
+
+def handle_change_available_at(account: sqlite3.Row) -> int | None:
+    changed_at = account["handle_changed_at"]
+    return changed_at + HANDLE_CHANGE_INTERVAL_SECONDS if changed_at is not None else None
+
+
+def browser_account_data(account: sqlite3.Row):
+    return {
+        **account_data(account),
+        "avatar_emoji": account["avatar_emoji"],
+        "handle_change_available_at": handle_change_available_at(account),
+    }
+
+
 def update_account(db: sqlite3.Connection, current: sqlite3.Row, changes: Profile):
     handle, name = current["handle"], current["display_name"]
     avatar = current["avatar_emoji"]
     if changes.handle is not None:
-        try:
-            candidate = normalize_handle(changes.handle)
-        except ValueError as error:
-            fail(422, "validation_error", str(error))
-        if handle and handle != candidate:
-            fail(409, "handle_already_set", "등록한 아이디는 변경할 수 없습니다.")
-        handle = candidate
+        if handle:
+            if len(changes.handle) > 24 or changes.handle.strip().lower() != handle.lower():
+                fail(409, "handle_already_set", "아이디 변경은 계정 설정에서 진행해 주세요.")
+        else:
+            handle = new_handle_or_error(changes.handle)
     if changes.display_name is not None:
         name = changes.display_name.strip()
         if not name or any(ord(char) < 32 for char in name):
@@ -345,7 +382,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(SsoError)
     def known_error(_request: Request, error: SsoError):
         return JSONResponse(
-            status_code=error.status, content={"error": {"code": error.code, "message": error.message}}
+            status_code=error.status, content={"error": {
+                "code": error.code, "message": error.message, **error.details,
+            }},
         )
 
     @app.exception_handler(RequestValidationError)
@@ -618,18 +657,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def browser_account(request: Request):
         with connect(settings.database_path) as db:
             row = current_session(db, request, int(time.time()))
-            return envelope({**account_data(row), "avatar_emoji": row["avatar_emoji"]})
+            return envelope(browser_account_data(row))
+
+    @app.post("/api/account/handle-availability")
+    def browser_check_handle(payload: AccountHandle, request: Request):
+        require_origin(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            account = current_session(db, request, now)
+            handle = new_handle_or_error(payload.handle)
+            rate_limit(db, f"handle-check:{account['account_id']}", 40, 60, now)
+            taken = db.execute("SELECT 1 FROM accounts WHERE handle = ?", (handle,)).fetchone()
+            return envelope({"available": taken is None})
+
+    @app.put("/api/account/handle")
+    def browser_change_handle(payload: AccountHandle, request: Request):
+        require_origin(request)
+        with connect(settings.database_path, write=True) as db:
+            now = int(time.time())
+            account = current_session(db, request, now)
+            if not account["handle"]:
+                handle_required()
+            handle = new_handle_or_error(payload.handle)
+            if handle == account["handle"].lower():
+                fail(409, "handle_unchanged", "현재 아이디와 다른 값을 입력해 주세요.")
+            available_at = handle_change_available_at(account)
+            if available_at is not None and available_at > now:
+                fail(
+                    409, "handle_change_cooldown", "아이디는 마지막 변경일부터 30일이 지나면 변경할 수 있습니다.",
+                    handle_change_available_at=available_at,
+                )
+            try:
+                db.execute(
+                    "UPDATE accounts SET handle = ?, handle_changed_at = ? WHERE account_id = ?",
+                    (handle, now, account["account_id"]),
+                )
+            except sqlite3.IntegrityError:
+                fail(409, "handle_taken", "이미 사용 중인 아이디입니다.")
+            return envelope(browser_account_data(current_session(db, request, now)))
 
     @app.put("/api/account/profile")
     def browser_update_profile(payload: Profile, request: Request):
         require_origin(request)
         now = int(time.time())
-        token = request.cookies.get(COOKIE, "")
         with connect(settings.database_path, write=True) as db:
             row = current_session(db, request, now)
             update_account(db, row, payload)
-            updated = session_for_token(db, token, now)
-            return envelope({**account_data(updated), "avatar_emoji": updated["avatar_emoji"]})
+            return envelope(browser_account_data(current_session(db, request, now)))
 
     def active_signup(db: sqlite3.Connection, account: sqlite3.Row, now: int) -> bool:
         return bool(db.execute(
@@ -829,6 +903,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             except sqlite3.IntegrityError:
                 fail(409, "passkey_exists", "이미 등록한 패스키입니다.")
+            return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
+
+    @app.patch("/api/account/passkeys/{credential_id}")
+    def rename_passkey(credential_id: str, payload: PasskeyName, request: Request):
+        require_origin(request)
+        require_passkeys()
+        with connect(settings.database_path, write=True) as db:
+            account = require_recent_session(db, request, int(time.time()))
+            renamed = db.execute(
+                "UPDATE passkeys SET name = ? WHERE account_id = ? AND credential_id = ?",
+                (payload.name, account["account_id"], credential_id),
+            )
+            if not renamed.rowcount:
+                fail(404, "passkey_not_found", "등록된 패스키를 찾을 수 없습니다.")
             return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
 
     @app.delete("/api/account/passkeys/{credential_id}")

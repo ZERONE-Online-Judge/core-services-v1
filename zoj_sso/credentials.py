@@ -10,7 +10,8 @@ from pydantic import EmailStr, TypeAdapter, ValidationError
 
 ROUNDS = 600_000
 EMAIL = TypeAdapter(EmailStr)
-HANDLE = re.compile(r"^[a-z0-9][a-z0-9_]{2,23}$")
+LEGACY_HANDLE = re.compile(r"[a-z0-9][a-z0-9_]{2,23}")
+NEW_HANDLE = re.compile(r"[a-z0-9_.]{4,16}")
 
 
 def email_address(value: str) -> str:
@@ -28,8 +29,14 @@ def normalize_identifier(value: str) -> tuple[str, str]:
 
 def normalize_handle(value: str) -> str:
     value = value.strip().lower()
-    if not HANDLE.fullmatch(value):
-        raise ValueError("아이디는 영문 소문자, 숫자, 밑줄로 3~24자를 입력해 주세요.")
+    if not (NEW_HANDLE.fullmatch(value) or LEGACY_HANDLE.fullmatch(value)):
+        raise ValueError("등록한 아이디를 올바르게 입력해 주세요.")
+    return value
+
+
+def validate_new_handle(value: str) -> str:
+    if not NEW_HANDLE.fullmatch(value):
+        raise ValueError("영문 소문자, 숫자, 밑줄(_), 마침표(.)로 4~16자를 입력해 주세요.")
     return value
 
 

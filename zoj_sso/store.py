@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     display_name TEXT NOT NULL,
     handle TEXT UNIQUE COLLATE NOCASE,
+    handle_changed_at INTEGER,
     avatar_emoji TEXT,
     password_hash TEXT,
     is_service_master INTEGER NOT NULL DEFAULT 0 CHECK (is_service_master IN (0, 1)),
@@ -138,6 +139,8 @@ def initialize(path: str | Path) -> None:
         columns = {column["name"] for column in connection.execute("PRAGMA table_info(accounts)")}
         if "avatar_emoji" not in columns:
             connection.execute("ALTER TABLE accounts ADD COLUMN avatar_emoji TEXT")
+        if "handle_changed_at" not in columns:
+            connection.execute("ALTER TABLE accounts ADD COLUMN handle_changed_at INTEGER")
 
 
 def digest(value: str) -> str:
@@ -172,6 +175,7 @@ def account_data(row: sqlite3.Row, *, session: bool = False) -> dict:
         "email": row["email"],
         "display_name": row["display_name"],
         "handle": row["handle"],
+        "handle_changed_at": row["handle_changed_at"],
         "is_service_master": bool(row["is_service_master"]),
     }
     if session:

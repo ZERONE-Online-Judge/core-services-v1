@@ -67,7 +67,8 @@ function normalizeIdentifier(value) {
   if (typeof value !== 'string') return '';
   const normalized = value.trim().toLowerCase();
   if (normalized.length > 254) return '';
-  if (/^[a-z0-9][a-z0-9_]{2,23}$/.test(normalized) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) return normalized;
+  const handle = /^[a-z0-9_.]{4,16}$/.test(normalized) || /^[a-z0-9][a-z0-9_]{2,23}$/.test(normalized);
+  if (handle || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) return normalized;
   return '';
 }
 

@@ -1,12 +1,14 @@
 import {
   accountRoute, api, configuration, credentialJson, notice, passkeysAvailable, requestOptions,
 } from './shared.js';
+import { watchHandleInput } from './handle-input.js';
 
 const enrollment = document.querySelector('#enrollment');
 const security = document.querySelector('#security');
 const handleForm = document.querySelector('#handle-form');
 const securityForm = document.querySelector('#security-form');
 const handle = document.querySelector('#handle');
+const handleInput = watchHandleInput(handle, document.querySelector('#handle-status'));
 const password = document.querySelector('#new-password');
 const passwordField = document.querySelector('#signup-password-field');
 const passkey = document.querySelector('#register-passkey');
@@ -74,11 +76,27 @@ async function run(action) {
 handleForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void run(async () => {
-    const account = await api('/api/account/profile', {
-      method: 'PUT',
-      body: { handle: handle.value },
-    });
-    await showNext(account);
+    handleInput.reset();
+    handle.readOnly = true;
+    try {
+      const account = await api('/api/account/profile', {
+        method: 'PUT',
+        body: { handle: handle.value },
+      });
+      await showNext(account);
+    } catch (error) {
+      if (error.code === 'handle_taken') {
+        handleInput.markTaken();
+        return;
+      }
+      if (error.code === 'handle_already_set') {
+        await showNext(await api('/api/account'));
+        return;
+      }
+      throw error;
+    } finally {
+      if (!enrollment.hidden) handle.readOnly = false;
+    }
   });
 });
 

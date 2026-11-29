@@ -8,6 +8,7 @@
     <link rel="icon" href="/static/logo.png">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/header.css">
+    <link rel="stylesheet" href="/static/account.css">
     <script type="module" src="/static/account.js"></script>
   </head>
   <body>
@@ -19,99 +20,200 @@
           <span class="site-brand-description">통합 로그인</span>
         </div>
         <a class="site-return-link" id="return" href="https://zoj.kr/">
-          <svg
-            aria-hidden="true"
-            width="17"
-            height="17"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 12H4m7 7-7-7 7-7" />
           </svg>
           <span>돌아가기</span>
         </a>
       </div>
     </header>
-    <main class="workspace">
+
+    <main class="workspace account-workspace">
       <div class="section-heading">
         <h1>내 계정</h1>
         <p>모든 ZOJ 서비스에서 사용하는 계정입니다.</p>
       </div>
       <p class="account-loading" id="account-loading" role="status">계정 정보를 불러오는 중입니다.</p>
-      <p id="status" class="notice" hidden role="status" aria-live="polite"></p>
-      <nav class="tabs" aria-label="계정 설정" id="sections" hidden>
-        <button type="button" data-section="profile" aria-pressed="true">프로필</button>
-        <button type="button" data-section="password" aria-pressed="false">비밀번호</button>
-        <button type="button" data-section="passkeys" aria-pressed="false" hidden>패스키</button>
-      </nav>
-      <article class="card settings-card" id="profile" hidden>
-        <h2>공통 프로필</h2>
-        <div class="fields">
-          <div class="field">
-            <label for="handle">아이디</label>
-            <input id="handle" autocomplete="username" readonly aria-describedby="handle-hint">
-            <p class="hint" id="handle-hint">모든 ZOJ 서비스에서 사용하는 아이디입니다.</p>
-          </div>
-          <div class="field">
-            <label for="email">이메일</label>
-            <input id="email" type="email" readonly>
-          </div>
-        </div>
-        <section class="profile-avatar" aria-labelledby="profile-avatar-heading">
-          <div class="profile-avatar-summary">
-            <span id="profile-avatar-preview" class="profile-avatar-preview" aria-hidden="true"></span>
-            <div>
-              <h3 id="profile-avatar-heading">프로필 이모지</h3>
-              <p class="hint">각 서비스의 내 정보 메뉴에 표시됩니다.</p>
-            </div>
-          </div>
-          <details id="avatar-picker" class="avatar-picker">
-            <summary class="secondary">이모지 선택</summary>
-            <form id="avatar-form">
-              <fieldset>
-                <legend class="avatar-legend">프로필 이모지 선택</legend>
-                <label class="avatar-option avatar-option-default">
-                  <input type="radio" name="avatar_emoji" value="" checked>
-                  <span>기본 이미지</span>
-                </label>
-                <div id="avatar-choices" class="avatar-choices"></div>
-              </fieldset>
-              <div class="actions"><button id="save-avatar" class="primary" type="submit" disabled>이모지 저장</button></div>
-            </form>
-          </details>
-          <p id="avatar-status" class="notice" role="status" hidden></p>
+      <p id="status" class="notice" hidden role="status"></p>
+      <div id="account-content" hidden>
+        <section class="identity-card" aria-label="계정 프로필">
+          <button class="portrait-edit" type="button" id="open-avatar" aria-label="이모지 변경">
+            <span id="profile-avatar-preview" class="profile-portrait" aria-hidden="true"></span>
+            <span class="portrait-pencil" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 4.5 19 9M4 20l4.2-.9L20 7.3a1.6 1.6 0 0 0-2.3-2.3L5 17z"/>
+              </svg>
+            </span>
+          </button>
+          <dl class="identity-details">
+            <dt>아이디</dt>
+            <dd id="handle"></dd>
+            <dt class="visually-hidden">이메일</dt>
+            <dd class="identity-email">
+              <span id="email"></span>
+              <span class="identity-lock" role="img" aria-label="이메일 변경 불가">
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="5" y="10" width="14" height="11" rx="2"/>
+                  <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>
+                </svg>
+              </span>
+            </dd>
+          </dl>
+          <button class="secondary identity-edit" type="button" id="open-handle">아이디 변경</button>
+          <p id="profile-status" class="notice" role="status" hidden></p>
         </section>
-      </article>
-      <article class="card settings-card" id="password" hidden>
-        <h2>비밀번호 설정</h2>
-        <p>계정 이메일로 받은 인증 코드로 새 비밀번호를 설정하세요.</p>
-        <form id="password-form">
-          <button id="request-password-code" class="secondary" type="button">인증 코드 받기</button>
-          <div id="password-fields" hidden>
-            <div class="fields">
-              <div class="field">
-                <label for="password-code">인증 코드</label>
-                <input id="password-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+
+        <section class="security-settings" aria-labelledby="security-title">
+          <h2 id="security-title">로그인 및 보안</h2>
+          <div class="security-card">
+            <article class="setting">
+              <div class="setting-row">
+                <span class="setting-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="5" y="10" width="14" height="11" rx="2"/>
+                    <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>
+                  </svg>
+                </span>
+                <div class="setting-copy">
+                  <h3>비밀번호</h3>
+                  <p>계정 이메일로 본인 확인 후 변경할 수 있습니다.</p>
+                </div>
+                <button class="secondary setting-toggle" type="button" data-section="password" aria-expanded="false" aria-controls="password">비밀번호 변경</button>
               </div>
-              <div class="field">
-                <label for="new-password">새 비밀번호</label>
-                <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="password-hint">
-                <p class="hint" id="password-hint">영문자, 숫자, 특수문자를 포함해 8~128자로 설정하세요.</p>
+              <div class="setting-panel" id="password" hidden>
+                <form id="password-form">
+                  <div class="verification-row">
+                    <span id="verification-email"></span>
+                    <button id="request-password-code" class="secondary" type="button">인증 코드 받기</button>
+                  </div>
+                  <div class="field" id="password-fields" hidden>
+                    <label for="password-code">인증 코드</label>
+                    <input id="password-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+                    <label for="new-password">새 비밀번호</label>
+                    <div class="password-input">
+                      <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="password-hint">
+                      <button class="quiet" type="button" id="show-password" aria-controls="new-password" aria-pressed="false">보기</button>
+                    </div>
+                    <p class="hint" id="password-hint">영문자, 숫자, 특수문자를 포함해 8~128자로 설정하세요.</p>
+                  </div>
+                  <p id="password-status" class="notice" role="status" hidden></p>
+                  <div class="actions"><button type="submit" class="primary" id="save-password" hidden>비밀번호 저장</button></div>
+                </form>
               </div>
-            </div>
+            </article>
+            <article class="setting">
+              <div class="setting-row">
+                <span class="setting-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="8" cy="10" r="4"/>
+                    <path d="M12 10h9v3m-4-3v3"/>
+                  </svg>
+                </span>
+                <div class="setting-copy">
+                  <h3>패스키</h3>
+                  <p>기기의 지문, 얼굴 인식 또는 PIN으로 로그인합니다.</p>
+                </div>
+                <button class="secondary setting-toggle" type="button" data-section="passkeys" aria-expanded="false" aria-controls="passkeys">패스키 관리</button>
+              </div>
+              <div class="setting-panel" id="passkeys" hidden>
+                <div class="passkey-heading">
+                  <h4>등록한 패스키</h4>
+                  <button class="primary" type="button" id="add-passkey" hidden>패스키 등록</button>
+                </div>
+                <p class="hint" id="passkey-unavailable" hidden></p>
+                <p id="passkey-status" class="notice" role="status" hidden></p>
+                <button class="secondary reauth-button" type="button" id="reauth-passkeys" hidden>다시 로그인</button>
+                <ul class="key-list" id="key-list"></ul>
+              </div>
+            </article>
           </div>
-          <div class="actions"><button type="submit" class="primary" id="save-password" hidden>비밀번호 저장</button></div>
-        </form>
-      </article>
-      <article class="card settings-card" id="passkeys" hidden>
-        <div class="passkey-heading"><h2>패스키</h2><button class="secondary" type="button" id="add-passkey">패스키 추가</button></div>
-        <ul class="key-list" id="key-list"></ul>
-      </article>
-      <div class="account-footer" id="logout-actions" hidden><button class="quiet" id="logout" type="button">로그아웃</button></div>
+        </section>
+        <div class="account-footer"><button class="quiet" id="logout" type="button">로그아웃</button></div>
+      </div>
     </main>
+
+    <dialog class="account-dialog avatar-dialog" id="avatar-picker" aria-labelledby="avatar-title" aria-describedby="avatar-description">
+      <div class="dialog-heading">
+        <div>
+          <h2 id="avatar-title">프로필 이모지 선택</h2>
+          <p id="avatar-description">내 정보 메뉴에 표시할 이모지를 골라 주세요.</p>
+        </div>
+        <button class="quiet dialog-close" type="button" id="close-avatar" aria-label="이모지 선택 닫기" autofocus>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="m6 6 12 12M18 6 6 18"/>
+          </svg>
+        </button>
+      </div>
+      <form id="avatar-form">
+        <fieldset class="dialog-scroll">
+          <legend class="visually-hidden">프로필 이모지</legend>
+          <label class="avatar-option avatar-option-default">
+            <input type="radio" name="avatar_emoji" value="" checked>
+            <span>기본 이미지</span>
+          </label>
+          <div id="avatar-choices"></div>
+        </fieldset>
+        <p id="avatar-dialog-status" class="notice dialog-status" role="status" hidden></p>
+        <div class="dialog-footer">
+          <div class="avatar-sample">
+            <span id="avatar-sample" class="profile-portrait" aria-hidden="true"></span>
+            <span>미리보기</span>
+          </div>
+          <button class="secondary" type="button" id="cancel-avatar">취소</button>
+          <button class="primary" type="submit" id="save-avatar" disabled>저장</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="account-dialog compact-dialog" id="handle-dialog" aria-labelledby="handle-dialog-title">
+      <div class="dialog-heading">
+        <h2 id="handle-dialog-title" tabindex="-1">아이디 변경</h2>
+      </div>
+      <form id="handle-change-form">
+        <div id="handle-entry" class="field dialog-content">
+          <label for="new-handle">새 아이디</label>
+          <input id="new-handle" minlength="4" maxlength="16" pattern="[a-z0-9_.]{4,16}" autocomplete="off"
+            autocapitalize="none" spellcheck="false" aria-describedby="new-handle-hint new-handle-status" required>
+          <p id="new-handle-hint" class="hint">영문 소문자, 숫자, 밑줄(_), 마침표(.)로 4~16자.</p>
+          <p id="new-handle-status" class="hint handle-status" role="status"></p>
+        </div>
+        <div id="handle-confirmation" class="dialog-content" hidden>
+          <dl class="handle-comparison">
+            <div><dt>현재 아이디</dt><dd id="handle-before"></dd></div>
+            <div><dt>새 아이디</dt><dd id="handle-after"></dd></div>
+          </dl>
+          <p class="handle-warning">이전 아이디로는 로그인할 수 없습니다. 변경 후 30일 동안 아이디를 다시 바꿀 수 없습니다.</p>
+        </div>
+        <div id="handle-cooldown" class="dialog-content" hidden>
+          <p>아이디는 30일에 한 번 변경할 수 있습니다.</p>
+          <p class="hint">다음 변경 가능 <time id="handle-available-at"></time></p>
+        </div>
+        <p id="handle-dialog-status" class="notice dialog-status" role="status" hidden></p>
+        <div class="dialog-footer">
+          <button class="secondary" type="button" id="cancel-handle">취소</button>
+          <button class="primary" type="submit" id="save-handle">다음</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="account-dialog compact-dialog" id="passkey-dialog" aria-labelledby="passkey-dialog-title" aria-describedby="passkey-dialog-hint">
+      <div class="dialog-heading">
+        <div>
+          <h2 id="passkey-dialog-title"></h2>
+          <p id="passkey-dialog-hint"></p>
+        </div>
+      </div>
+      <form id="passkey-form">
+        <div class="field passkey-name-field" id="passkey-name-field">
+          <label for="passkey-name">패스키 이름</label>
+          <input id="passkey-name" name="passkey-name" maxlength="80" required>
+        </div>
+        <p id="passkey-dialog-status" class="notice dialog-status" role="status" hidden></p>
+        <div class="dialog-footer">
+          <button class="secondary" type="button" id="cancel-passkey" autofocus>취소</button>
+          <button class="primary" type="submit" id="save-passkey">저장</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

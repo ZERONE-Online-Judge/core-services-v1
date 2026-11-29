@@ -1,5 +1,6 @@
 import hashlib
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -141,12 +142,12 @@ def test_admin_key_only_checks_and_revokes_active_master_sessions(tmp_path):
         assert browser.get("/api/account").status_code == 401
 
 
-def test_profile_handle_remains_global_and_immutable(service):
+def test_service_profile_cannot_change_registered_handle(service):
     browser, _ = service
     otp(browser)
     token = browser.cookies.get(COOKIE)
     changed = call(browser, "editor", "profile", {
-        "session_token": token, "handle": "Shared_User", "display_name": "공통 이름",
+        "session_token": token, "handle": "shared_user", "display_name": "공통 이름",
     })
     assert changed.status_code == 200
     account = changed.json()["data"]
@@ -163,6 +164,149 @@ def test_profile_handle_remains_global_and_immutable(service):
     })
     assert with_conflict.status_code == 409
     assert with_conflict.json()["error"]["code"] == "handle_taken"
+
+
+def test_new_handle_rules_and_availability(service):
+    browser, _ = service
+    path = "/api/account/handle-availability"
+    assert browser.post(path, headers=BROWSER, json={"handle": ".abc"}).status_code == 401
+
+    otp(browser)
+    assert browser.post(path, headers={"Origin": ORIGINS["editor"]}, json={"handle": ".abc"}).status_code == 403
+    for invalid in ("abc", "a" * 17, "a" * 25, "Abcd", " abc", "abc ", "abc-", "한글abc"):
+        response = browser.post(path, headers=BROWSER, json={"handle": invalid})
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_handle"
+        rejected = browser.put("/api/account/profile", headers=BROWSER, json={"handle": invalid})
+        assert rejected.status_code == 422
+        assert rejected.json()["error"]["code"] == "invalid_handle"
+
+    for valid in ("....", "_123", "a" * 16, "ab.c"):
+        assert browser.post(path, headers=BROWSER, json={"handle": valid}).json()["data"] == {"available": True}
+    assert set_handle(browser, "ab.c")["handle"] == "ab.c"
+    assert browser.post(path, headers=BROWSER, json={"handle": "abcd"}).json()["data"] == {"available": True}
+    assert browser.post(path, headers=BROWSER, json={"handle": "ab.c"}).json()["data"] == {"available": False}
+    assert otp(browser, identifier="AB.C").json()["data"]["next"] == ORIGINS["contest"] + "/contests/19"
+
+    otp(browser, identifier="another.handle@example.org")
+    assert browser.post(path, headers=BROWSER, json={"handle": "ab.c"}).json()["data"] == {"available": False}
+    taken = browser.put("/api/account/profile", headers=BROWSER, json={"handle": "ab.c"})
+    assert taken.status_code == 409
+    assert taken.json()["error"]["code"] == "handle_taken"
+
+
+def test_handle_availability_is_rate_limited(service):
+    browser, _ = service
+    otp(browser)
+    route = "/api/account/handle-availability"
+    for _ in range(40):
+        assert browser.post(route, headers=BROWSER, json={"handle": "abcd"}).status_code == 200
+    limited = browser.post(route, headers=BROWSER, json={"handle": "abcd"})
+    assert limited.status_code == 429
+    assert limited.json()["error"]["code"] == "rate_limited"
+
+
+def test_legacy_handles_keep_nonconforming_lengths_and_login(service):
+    browser, settings = service
+    for handle in ("old", "a" * 24):
+        with connect(settings.database_path, write=True) as db:
+            db.execute(
+                "INSERT INTO accounts(account_id,email,display_name,handle,created_at) VALUES (?,?,?,?,?)",
+                (handle, handle + "@example.org", "기존 사용자", handle, int(time.time())),
+            )
+        assert otp(browser, identifier=handle.upper()).json()["data"]["next"] == ORIGINS["contest"] + "/contests/19"
+        assert browser.get("/api/account").json()["data"]["handle"] == handle
+
+
+def test_handle_change_preserves_identity_and_enforces_thirty_days(service):
+    browser, settings = service
+    route = "/api/account/handle"
+    interval = 30 * 24 * 60 * 60
+    assert browser.put(route, headers=BROWSER, json={"handle": "new.id"}).status_code == 401
+    otp(browser)
+    pending = browser.put(route, headers=BROWSER, json={"handle": "new.id"})
+    assert pending.status_code == 401
+    assert pending.json()["error"]["code"] == "account_handle_required"
+
+    account_id = browser.get("/api/account").json()["data"]["account_id"]
+    now = int(time.time())
+    encoded = hash_password(PASSWORD)
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET handle = ?, password_hash = ? WHERE account_id = ?", ("old", encoded, account_id))
+        db.execute(
+            "INSERT INTO accounts(account_id,email,display_name,handle,created_at) VALUES (?,?,?,?,?)",
+            ("other-account", "other@example.org", "다른 사용자", "taken.id", now),
+        )
+        db.execute(
+            "INSERT INTO passkeys(credential_id,account_id,public_key,sign_count,name,created_at) VALUES (?,?,?,?,?,?)",
+            ("old-passkey", account_id, "public-key", 3, "기존 기기", now),
+        )
+    profile = browser.get("/api/account").json()["data"]
+    assert profile["handle"] == "old"
+    assert profile["handle_changed_at"] is None
+    assert profile["handle_change_available_at"] is None
+
+    token = browser.cookies.get(COOKIE)
+    established = call(browser, "editor", "session", {"session_token": token}).json()["data"]
+    assert established["handle_changed_at"] is None
+    assert browser.put(route, json={"handle": "new.id"}).status_code == 403
+    assert browser.put(route, headers={"Origin": ORIGINS["editor"]}, json={"handle": "new.id"}).status_code == 403
+    assert browser.put(route, headers=BROWSER, json={"handle": "New.ID"}).json()["error"]["code"] == "invalid_handle"
+    conflict = browser.put(route, headers=BROWSER, json={"handle": "taken.id"})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "handle_taken"
+    assert browser.get("/api/account").json()["data"]["handle_changed_at"] is None
+
+    response = browser.put(route, headers=BROWSER, json={"handle": "new.id"})
+    assert response.status_code == 200
+    changed = response.json()["data"]
+    assert changed["handle"] == "new.id"
+    assert changed["account_id"] == account_id
+    assert changed["email"] == EMAIL
+    assert changed["handle_changed_at"] >= now
+    assert changed["handle_change_available_at"] == changed["handle_changed_at"] + interval
+    assert browser.cookies.get(COOKIE) == token
+    assert "set-cookie" not in response.headers
+    assert browser.get("/api/account/passkeys").json()["data"]["items"][0]["id"] == "old-passkey"
+    fresh = call(browser, "editor", "session", {"session_token": token}).json()["data"]
+    assert fresh["session_id"] == established["session_id"]
+    assert fresh["handle"] == "new.id"
+    assert fresh["handle_changed_at"] == changed["handle_changed_at"]
+    directory = call(browser, "editor", "accounts/by-handle", {"handle": "NEW.ID"}).json()["data"]
+    assert directory["account_id"] == account_id and directory["handle_changed_at"] == changed["handle_changed_at"]
+    assert call(browser, "editor", "accounts/by-handle", {"handle": "old"}).status_code == 404
+
+    same = browser.put(route, headers=BROWSER, json={"handle": "new.id"})
+    assert same.status_code == 409 and same.json()["error"]["code"] == "handle_unchanged"
+    early = browser.put(route, headers=BROWSER, json={"handle": "second_id"})
+    assert early.status_code == 409
+    assert early.json()["error"]["code"] == "handle_change_cooldown"
+    assert early.json()["error"]["handle_change_available_at"] == changed["handle_change_available_at"]
+
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET handle_changed_at = ? WHERE account_id = ?", (int(time.time()) - interval, account_id))
+    assert browser.put(route, headers=BROWSER, json={"handle": "second_id"}).status_code == 200
+    signed_in = browser.post("/api/auth/password", headers=BROWSER, json={"identifier": "second_id", "password": PASSWORD})
+    assert signed_in.status_code == 200
+    assert browser.get("/api/account").json()["data"]["account_id"] == account_id
+
+
+def test_concurrent_handle_changes_only_commit_once(service):
+    browser, _ = service
+    otp(browser)
+    set_handle(browser, "original_id")
+
+    def change(handle):
+        return browser.put("/api/account/handle", headers=BROWSER, json={"handle": handle})
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(change, ("next.one", "next.two")))
+    assert sorted(response.status_code for response in results) == [200, 409]
+    winner = next(response.json()["data"] for response in results if response.status_code == 200)
+    loser = next(response.json()["error"] for response in results if response.status_code == 409)
+    assert loser["code"] == "handle_change_cooldown"
+    assert loser["handle_change_available_at"] == winner["handle_change_available_at"]
+    assert browser.get("/api/account").json()["data"]["handle"] == winner["handle"]
 
 
 def test_legacy_password_hash_and_password_change(service):
@@ -417,7 +561,7 @@ def test_header_logout_checks_origin_revokes_shared_session_and_clears_cookie(se
     assert call(browser, "contest", "session", {"session_token": token}).status_code == 401
 
 
-def test_add_avatar_column_preserves_existing_accounts(tmp_path):
+def test_add_profile_columns_preserves_existing_accounts(tmp_path):
     path = tmp_path / "legacy.sqlite3"
     with connect(path, write=True) as db:
         db.execute(
@@ -430,14 +574,15 @@ def test_add_avatar_column_preserves_existing_accounts(tmp_path):
         ))
     initialize(path)
     with connect(path, write=True) as db:
-        assert db.execute("SELECT avatar_emoji FROM accounts").fetchone()[0] is None
-        db.execute("UPDATE accounts SET avatar_emoji = ?", ("🦦",))
+        assert tuple(db.execute("SELECT avatar_emoji, handle_changed_at FROM accounts").fetchone()) == (None, None)
+        db.execute("UPDATE accounts SET avatar_emoji = ?, handle_changed_at = ?", ("🦦", 200))
     initialize(path)
     with connect(path) as db:
         account = db.execute("SELECT * FROM accounts").fetchone()
         assert (account["handle"], account["display_name"], account["is_service_master"], account["avatar_emoji"]) == (
             "legacy_user", "대회 표시 이름", 1, "🦦",
         )
+        assert account["handle_changed_at"] == 200
 
 
 def test_shared_account_keeps_a_validated_service_return(service):
@@ -488,6 +633,44 @@ def test_existing_passkeys_have_legacy_user_binding_and_one_use_challenges(servi
     assert auth.status_code == 200
     assert auth.json()["data"]["options"]["rpId"] == "zoj.kr"
     assert auth.json()["data"]["options"]["userVerification"] == "required"
+
+
+def test_passkey_rename_checks_ownership_and_recent_login(service):
+    browser, settings = service
+    otp(browser)
+    account = set_handle(browser, "passkey_owner")
+    now = int(time.time())
+    with connect(settings.database_path, write=True) as db:
+        db.execute(
+            "INSERT INTO passkeys(credential_id,account_id,public_key,sign_count,name,created_at,last_used_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("owned-key", account["account_id"], "public-key", 3, "기존 기기", now, now),
+        )
+    path = "/api/account/passkeys/owned-key"
+    assert browser.patch(path, json={"name": "노트북"}).status_code == 403
+    assert browser.patch(path, headers=BROWSER, json={"name": "  "}).status_code == 422
+    assert browser.patch(path, headers=BROWSER, json={"name": "장치\n이름"}).status_code == 422
+    assert browser.patch(path, headers=BROWSER, json={"name": "a" * 81}).status_code == 422
+    changed = browser.patch(path, headers=BROWSER, json={"name": "  노트북  "})
+    assert changed.status_code == 200
+    assert changed.json()["data"]["items"] == [{"id": "owned-key", "name": "노트북", "last_used_at": now}]
+
+    otp(browser, identifier="another.passkey@example.org")
+    set_handle(browser, "other_account")
+    hidden = browser.patch(path, headers=BROWSER, json={"name": "다른 계정"})
+    missing = browser.patch("/api/account/passkeys/missing", headers=BROWSER, json={"name": "다른 계정"})
+    assert hidden.status_code == missing.status_code == 404
+    assert hidden.json() == missing.json()
+
+    otp(browser)
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE sessions SET auth_at = ? WHERE account_id = ?", (now - 301, account["account_id"]))
+    stale = browser.patch(path, headers=BROWSER, json={"name": "오래된 로그인"})
+    assert stale.status_code == 403
+    assert stale.json()["error"]["code"] == "recent_login_required"
+    with connect(settings.database_path) as db:
+        result = db.execute("SELECT name, public_key, sign_count FROM passkeys").fetchone()
+        assert tuple(result) == ("노트북", "public-key", 3)
 
 
 def test_production_rejects_demo_mode():
