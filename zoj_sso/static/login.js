@@ -1,6 +1,7 @@
 import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js';
 
 const form = document.querySelector('#sign-in');
+const signup = location.pathname === '/signup';
 const returnLink = document.querySelector('#login-return');
 const identifier = document.querySelector('#identifier');
 const password = document.querySelector('#password');
@@ -21,8 +22,7 @@ const resendGroup = document.querySelector('#login-resend-group');
 const hint = document.querySelector('#login-hint');
 const loginNote = document.querySelector('#login-note');
 const identifierError = document.querySelector('#login-email-error');
-const initialHint = hint.textContent;
-const initialNote = loginNote.textContent;
+const initialHint = signup ? '가입에 사용할 이메일을 입력해 주세요.' : hint.textContent;
 const preference = document.querySelector('#remember-identifier');
 const savedControl = document.querySelector('#remembered-identifier-control');
 const savedToggle = document.querySelector('#remembered-identifier-toggle');
@@ -32,6 +32,23 @@ const savedClear = document.querySelector('#remembered-identifier-clear');
 const rememberedKey = 'zoj.sso.login-identifiers.v1';
 const rememberedLimit = 5;
 const resendDelaySeconds = 10;
+
+const accountLink = document.querySelector('#login-account-link');
+accountLink.href = accountRoute(signup ? '/login' : '/signup');
+if (signup) {
+  document.title = 'ZOJ SSO | 회원가입';
+  document.querySelector('#login-card-title').textContent = '회원가입';
+  document.querySelector('#login-account-prompt').textContent = '이미 계정이 있나요?';
+  accountLink.textContent = '로그인';
+  document.querySelector('#login-identifier-label').textContent = '이메일';
+  document.querySelector('.remembered-email-preference').hidden = true;
+  identifier.type = 'email';
+  identifier.autocomplete = 'email';
+  identifier.placeholder = '이메일';
+  for (const attribute of ['role', 'aria-autocomplete', 'aria-expanded', 'aria-controls']) {
+    identifier.removeAttribute(attribute);
+  }
+}
 
 let method = 'identifier';
 let busy = false;
@@ -117,6 +134,7 @@ function selectSaved(value) {
 }
 
 function renderSavedIdentifiers() {
+  if (signup) return;
   const editable = !busy && method === 'identifier';
   const values = remembered.identifiers;
   const query = identifier.value.trim().toLowerCase();
@@ -211,10 +229,10 @@ function updateForm() {
   code.required = checkingCode;
   code.readOnly = busy;
   resendGroup.hidden = !checkingCode;
-  methods.hidden = first;
+  methods.hidden = signup || first;
   form.dataset.method = method;
   if (passkeyShortcut) {
-    passkeyShortcutGroup.hidden = !first || !passkeyEnabled || !identifier.value.trim();
+    passkeyShortcutGroup.hidden = signup || !first || !passkeyEnabled || !identifier.value.trim();
     passkeyShortcut.disabled = busy || !identifier.value.trim();
   }
 
@@ -227,20 +245,21 @@ function updateForm() {
     passkey: '이 계정에 등록한 패스키로 인증해 주세요.',
   };
   const labels = {
-    identifier: '다음',
-    otp: recoveringPassword ? '본인 확인' : '로그인',
+    identifier: signup ? '인증번호 받기' : '다음',
+    otp: recoveringPassword ? '본인 확인' : signup ? '이메일 확인' : '로그인',
     password: '비밀번호로 로그인',
     passkey: '패스키로 로그인',
   };
   const pendingLabels = {
-    identifier: '확인 중…',
-    otp: '로그인 중…',
+    identifier: signup ? '전송 중…' : '확인 중…',
+    otp: '확인 중…',
     password: '로그인 중…',
     passkey: '기기 인증을 확인해 주세요…',
   };
   hint.textContent = headings[method];
   submit.textContent = busy ? pendingLabels[method] : labels[method];
-  loginNote.textContent = checkingCode ? '메일이 보이지 않으면 스팸 메일함을 확인해 주세요.' : initialNote;
+  loginNote.hidden = !checkingCode;
+  loginNote.textContent = checkingCode ? '메일이 보이지 않으면 스팸 메일함을 확인해 주세요.' : '';
 
   for (const button of methodButtons) {
     const choice = button.dataset.method;
@@ -295,7 +314,7 @@ async function run(action) {
 }
 
 function finish(destination) {
-  remember(identifier.value);
+  if (!signup) remember(identifier.value);
   location.assign(destination);
 }
 
@@ -305,6 +324,22 @@ function passwordSettings() {
   route.searchParams.set('section', 'password');
   route.hash = 'password';
   return route;
+}
+
+function finishOtp(result) {
+  if (!recoveringPassword) {
+    finish(result.next);
+    return;
+  }
+  const target = passwordSettings();
+  if (!result.handle_required) {
+    finish(target);
+    return;
+  }
+  const enrollment = new URL(result.next, location.origin);
+  enrollment.searchParams.delete('client');
+  enrollment.searchParams.set('next', target.pathname + target.search + target.hash);
+  finish(enrollment);
 }
 
 function startPassword() {
@@ -365,7 +400,8 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (submit.disabled) return;
   if (method === 'identifier') {
-    startPassword();
+    if (signup) startOtp();
+    else startPassword();
   } else if (method === 'passkey') {
     startPasskey();
   } else if (method === 'password') {
@@ -380,7 +416,7 @@ form.addEventListener('submit', (event) => {
       const result = await api('/api/auth/otp/verify', {
         method: 'POST', body: { challenge_id: challenge.id, code: code.value.trim() },
       });
-      finish(recoveringPassword ? passwordSettings() : result.next);
+      finishOtp(result);
     });
   }
 });
@@ -464,14 +500,14 @@ window.addEventListener('storage', (event) => {
 });
 
 preference.checked = remembered.enabled;
-identifier.value ||= remembered.identifiers[0] || '';
+if (!signup) identifier.value ||= remembered.identifiers[0] || '';
 updateForm();
 try {
   browserConfig = await configuration();
   if (browserConfig.return_to || browserConfig.client) {
     returnLink.href = new URL('/', browserConfig.return_to ?? browserConfig.next).href;
   }
-  passkeyEnabled = browserConfig.passkeys && passkeysAvailable();
+  passkeyEnabled = !signup && browserConfig.passkeys && passkeysAvailable();
   updateForm();
 } catch (error) {
   notice(error.message, true);

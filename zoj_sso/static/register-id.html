@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>ZOJ SSO | 아이디 등록</title>
+    <link rel="icon" href="/static/logo.png">
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/header.css">
+    <link rel="stylesheet" href="/static/register-id.css">
+    <script type="module" src="/static/register-id.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header-inner">
+        <div class="site-header-brand">
+          <img class="site-brand-icon" src="/static/logo.png" width="32" height="32" alt="">
+          <span class="site-brand-name">ZOJ <span>SSO</span></span>
+          <span class="site-brand-description">통합 로그인</span>
+        </div>
+        <a class="site-return-link" id="return" href="https://zoj.kr/">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 12H4m7 7-7-7 7-7" />
+          </svg>
+          <span>돌아가기</span>
+        </a>
+      </div>
+    </header>
+    <main class="workspace registration">
+      <div class="section-heading">
+        <h1 id="title">아이디 등록</h1>
+        <p id="description">ZOJ 서비스에서 사용할 아이디를 정해 주세요.</p>
+      </div>
+      <p id="loading" class="account-loading" role="status">계정 정보를 불러오는 중입니다.</p>
+      <section id="enrollment" class="settings-card" aria-labelledby="title" hidden>
+        <form id="handle-form">
+          <div class="field">
+            <label for="handle">아이디</label>
+            <input id="handle" name="handle" autocomplete="username" autocapitalize="none" spellcheck="false"
+              minlength="3" maxlength="24" pattern="[a-zA-Z0-9][a-zA-Z0-9_]{2,23}"
+              aria-describedby="handle-hint" required>
+            <p id="handle-hint" class="hint">영문, 숫자, 밑줄로 3~24자. 첫 글자는 영문 또는 숫자로 시작하며, 등록 후에는 변경할 수 없습니다.</p>
+          </div>
+          <button class="primary" type="submit">아이디 등록</button>
+        </form>
+      </section>
+      <section id="security" class="settings-card" aria-labelledby="title" hidden>
+        <p id="registered-handle" class="registered-handle"></p>
+        <form id="security-form">
+          <div class="field" id="signup-password-field" hidden>
+            <label for="new-password">비밀번호 <span class="optional">선택</span></label>
+            <input id="new-password" name="password" type="password" autocomplete="new-password"
+              minlength="8" maxlength="128" aria-describedby="password-hint">
+            <p id="password-hint" class="hint">영문자, 숫자, 특수문자를 포함해 8~128자로 입력하세요.</p>
+          </div>
+          <div class="field passkey-enrollment">
+            <div>
+              <h2>패스키 <span class="optional">선택</span></h2>
+              <p class="hint" id="passkey-hint">다음 로그인에 이 기기의 인증을 사용할 수 있습니다.</p>
+            </div>
+            <button type="button" class="secondary" id="register-passkey" hidden>패스키 만들기</button>
+          </div>
+          <button class="primary" type="submit">가입 완료</button>
+        </form>
+      </section>
+      <p id="status" class="notice" role="status" aria-live="polite" hidden></p>
+    </main>
+  </body>
+</html>
