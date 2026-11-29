@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     revision TEXT,
     last_seen_at REAL NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    services_override TEXT,
     next_background TEXT NOT NULL DEFAULT 'problems'
 );
 CREATE TABLE IF NOT EXISTS jobs (
@@ -175,8 +176,11 @@ class Store:
             db.executescript(SCHEMA)
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
         with self.connect(write=True) as db:
-            if "enabled" not in {row["name"] for row in db.execute("PRAGMA table_info(nodes)")}:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(nodes)")}
+            if "enabled" not in columns:
                 db.execute("ALTER TABLE nodes ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+            if "services_override" not in columns:
+                db.execute("ALTER TABLE nodes ADD COLUMN services_override TEXT")
 
     def node(self, db, node_id, secret):
         node = db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
@@ -302,12 +306,21 @@ class Store:
             db.execute("UPDATE queues SET paused=? WHERE service=?", (paused, service))
         return {"service": service, "paused": paused, "active_limit": self.limit(service)}
 
-    def set_node_enabled(self, node_id, enabled):
+    def node_services(self, node):
+        configured = node["services_override"]
+        if configured is not None:
+            return json.loads(configured)
+        return list(self.settings.node_pools.get(node["name"], SERVICES))
+
+    def update_node(self, node_id, enabled, services):
         with self.connect(write=True) as db:
-            result = db.execute("UPDATE nodes SET enabled=? WHERE id=?", (enabled, node_id))
-            if not result.rowcount:
+            node = db.execute("""
+                UPDATE nodes SET enabled=COALESCE(?, enabled), services_override=COALESCE(?, services_override)
+                WHERE id=? RETURNING *
+            """, (enabled, dump(services) if services is not None else None, node_id)).fetchone()
+            if node is None:
                 raise JudgeError(404, "node_not_found")
-        return {"id": node_id, "enabled": enabled}
+        return {"id": node_id, "enabled": bool(node["enabled"]), "services": self.node_services(node)}
 
     def limit(self, service):
         return self.settings.concurrent_limits.get(service, 1024)
@@ -343,8 +356,8 @@ class Store:
             if not node["enabled"]:
                 return []
             self.recover(db, now)
-            eligible = set(self.settings.node_pools.get(node["name"], SERVICES))
-            eligible -= {row["service"] for row in db.execute("SELECT service FROM queues WHERE paused=1")}
+            assigned = set(self.node_services(node))
+            eligible = assigned - {row["service"] for row in db.execute("SELECT service FROM queues WHERE paused=1")}
             actual = {row["service"]: row["n"] for row in db.execute(f"""
                 SELECT service,COUNT(*) AS n FROM jobs WHERE node_id=? AND status IN {ACTIVE_SQL} GROUP BY service
             """, (node_id,))}
@@ -352,7 +365,7 @@ class Store:
                 SELECT service,COUNT(*) AS n FROM jobs WHERE status IN {ACTIVE_SQL} GROUP BY service
             """)}
             capacity = min(max_count, self.settings.claim_batch_limit, node["free_slots"], node["slots"] - sum(actual.values()))
-            reserved = min(self.settings.contest_reserved_slots, max(node["slots"] - 1, 0)) if "contest" in self.settings.node_pools.get(node["name"], SERVICES) else 0
+            reserved = min(self.settings.contest_reserved_slots, max(node["slots"] - 1, 0)) if "contest" in assigned else 0
             background = actual.get("editor", 0) + actual.get("problems", 0)
             next_background = node["next_background"]
             claimed = []
@@ -512,7 +525,7 @@ class Store:
         now = time.time()
         with self.connect() as db:
             online = [dict(node) for node in db.execute("SELECT * FROM nodes") if self.online(node, now)
-                      and node["enabled"] and service in self.settings.node_pools.get(node["name"], SERVICES)]
+                      and node["enabled"] and service in self.node_services(node)]
         editor_runtime = {"editor-execute-v1", "editor-zoj-runtime-v1"}
         editor_nodes = [node for node in online if editor_runtime <= set(json.loads(node["capabilities"])) and node["revision"]]
         revision = digest(dump(sorted((node["version"], node["revision"]) for node in editor_nodes)))[:20]
@@ -555,7 +568,7 @@ class Store:
                               "total_slots": row["slots"], "free_slots": min(row["free_slots"], max(0, row["slots"] - row["active"])),
                               "active": row["active"], "version": row["version"], "revision": row["revision"],
                               "capabilities": json.loads(row["capabilities"]), "last_seen_at": row["last_seen_at"],
-                              "services": self.settings.node_pools.get(row["name"], list(SERVICES))})
+                              "services": self.node_services(row)})
         return {"services": services, "nodes": nodes}
 
     def maintenance(self):

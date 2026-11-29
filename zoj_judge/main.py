@@ -127,8 +127,17 @@ class PauseRequest(StrictModel):
     paused: bool
 
 
-class NodeEnabledRequest(StrictModel):
-    enabled: bool
+class NodeUpdateRequest(StrictModel):
+    enabled: bool | None = None
+    services: list[Service] | None = Field(default=None, max_length=len(SERVICES))
+
+    @model_validator(mode="after")
+    def validate_patch(self):
+        if self.enabled is None and self.services is None:
+            raise ValueError("Specify enabled or services")
+        if self.services is not None and len(set(self.services)) != len(self.services):
+            raise ValueError("Services must be unique")
+        return self
 
 
 def envelope(value):
@@ -392,9 +401,9 @@ def create_app(settings: Settings | None = None):
         return envelope(store.pause(service, data.paused))
 
     @app.put("/api/judge/v1/admin/nodes/{node_id}")
-    def admin_node_enabled(node_id: ID, data: NodeEnabledRequest, request: Request):
+    def admin_update_node(node_id: ID, data: NodeUpdateRequest, request: Request):
         authenticate(request, settings.admin_secret)
-        return envelope(store.set_node_enabled(node_id, data.enabled))
+        return envelope(store.update_node(node_id, data.enabled, data.services))
 
     @app.delete("/api/judge/v1/admin/{service}/jobs/{job_id}")
     def admin_cancel(service: Service, job_id: ID, request: Request):

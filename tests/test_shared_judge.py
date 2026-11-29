@@ -194,3 +194,79 @@ def test_node_drain_allows_current_lease_to_finish(client):
     assert client.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]["nodes"][0]["enabled"] is False
     assert client.put(route, headers=ADMIN, json={"enabled": True}).status_code == 200
     assert len(claim(client, node)) == 1
+
+
+def test_node_service_choices_filter_new_claims_and_keep_existing_lease(settings):
+    settings = settings.model_copy(update={"node_pools": {"runner": ["contest"]}})
+    runtime = ["editor-execute-v1", "editor-zoj-runtime-v1"]
+    with TestClient(create_app(settings)) as client:
+        node = register(client, slots=2, capabilities=runtime)
+        route = f"{PREFIX}/admin/nodes/{node}"
+
+        def node_summary():
+            return client.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]["nodes"][0]
+
+        editor_capabilities = f"{PREFIX}/editor/capabilities"
+        assert node_summary()["services"] == ["contest"]
+        assert client.get(editor_capabilities, headers=headers("editor")).json()["data"]["online_nodes"] == 0
+        for invalid in ({}, {"services": ["contest", "contest"]}, {"services": ["unknown"]}):
+            assert client.put(route, headers=ADMIN, json=invalid).status_code == 422
+        assert client.put(route, headers=headers("editor"), json={"services": []}).status_code == 401
+        assert node_summary()["services"] == ["contest"]
+
+        assert submit(client, "contest", "current").status_code == 202
+        assert submit(client, "editor", "next").status_code == 202
+        [job] = claim(client, node)
+        assert status(client, "contest", "current").json()["data"]["status"] == "preparing"
+        result = client.put(route, headers=ADMIN, json={"services": []})
+        assert result.json()["data"] == {"id": node, "enabled": True, "services": []}
+        draining = node_summary()
+        assert draining["online"] and draining["active"] == 1
+        assert claim(client, node) == []
+        renew = client.post(f"{AGENT}/jobs/{job['judge_job_id']}/lease:renew", json={
+            "node_secret": NODE_SECRET, "lease_token": job["lease_token"],
+        })
+        assert renew.status_code == 200
+        assert final(client, job).status_code == 200
+
+        result = client.put(route, headers=ADMIN, json={"services": ["editor"]})
+        assert result.json()["data"]["services"] == ["editor"]
+        assert client.get(editor_capabilities, headers=headers("editor")).json()["data"]["online_nodes"] == 1
+        assert submit(client, "editor", "next2").status_code == 202
+        assert submit(client, "contest", "unassigned").status_code == 202
+        # Removing Contest also removes this node's Contest reservation.
+        assert len(claim(client, node)) == 2
+        assert status(client, "contest", "unassigned").json()["data"]["status"] == "waiting"
+
+
+def test_node_service_override_survives_reregistration_restart_and_enabled_changes(settings):
+    with TestClient(create_app(settings)) as first:
+        node = register(first)
+        route = f"{PREFIX}/admin/nodes/{node}"
+        result = first.put(route, headers=ADMIN, json={"enabled": False, "services": ["problems"]})
+        assert result.json()["data"] == {"id": node, "enabled": False, "services": ["problems"]}
+
+    updated_defaults = settings.model_copy(update={"node_pools": {"runner": ["contest"]}})
+    with TestClient(create_app(updated_defaults)) as second:
+        assert register(second) == node
+        current = second.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]["nodes"][0]
+        assert current["enabled"] is False
+        assert current["services"] == ["problems"]
+        assert submit(second, "problems", "node-assigned").status_code == 202
+        assert claim(second, node) == []
+        result = second.put(route, headers=ADMIN, json={"enabled": True})
+        assert result.json()["data"] == {"id": node, "enabled": True, "services": ["problems"]}
+        assert len(claim(second, node)) == 1
+
+
+def test_existing_node_table_migrates_with_service_defaults(settings):
+    with TestClient(create_app(settings)) as first:
+        node = register(first)
+    with Store(settings).connect(write=True) as db:
+        db.execute("ALTER TABLE nodes DROP COLUMN services_override")
+
+    updated_defaults = settings.model_copy(update={"node_pools": {"runner": ["editor"]}})
+    with TestClient(create_app(updated_defaults)) as second:
+        current = second.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]["nodes"][0]
+        assert current["id"] == node and current["services"] == ["editor"]
+        assert current["enabled"] is True
