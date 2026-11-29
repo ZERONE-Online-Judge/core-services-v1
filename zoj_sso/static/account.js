@@ -228,8 +228,14 @@ handleDialog.addEventListener('close', newHandleInput.reset);
 handleForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (handleStep === 'entry') {
-    newHandleInput.reset();
-    showHandleStep('confirm');
+    void withPending([saveHandle, cancelHandle], handleDialogStatus, async () => {
+      newHandle.readOnly = true;
+      try {
+        if (await newHandleInput.verify()) showHandleStep('confirm');
+      } finally {
+        newHandle.readOnly = false;
+      }
+    });
     return;
   }
   if (handleStep !== 'confirm') return;

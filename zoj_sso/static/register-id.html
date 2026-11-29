@@ -12,7 +12,7 @@
     <script type="module" src="/static/register-id.js"></script>
   </head>
   <body>
-    <header class="site-header">
+    <header class="site-header" hidden>
       <div class="site-header-inner">
         <div class="site-header-brand">
           <img class="site-brand-icon" src="/static/logo.png" width="32" height="32" alt="">
@@ -47,6 +47,14 @@
           <button class="primary" type="submit">아이디 등록</button>
         </form>
       </section>
+      <section id="confirmation" class="settings-card" aria-labelledby="confirmation-title" hidden>
+        <h2 id="confirmation-title" tabindex="-1">이 아이디로 등록할까요?</h2>
+        <p class="confirmation-handle" id="confirmation-handle"></p>
+        <form id="confirmation-form">
+          <button id="edit-handle" class="secondary" type="button">다시 입력</button>
+          <button class="primary" type="submit">이 아이디로 등록</button>
+        </form>
+      </section>
       <section id="security" class="settings-card" aria-labelledby="title" hidden>
         <p id="registered-handle" class="registered-handle"></p>
         <form id="security-form">
@@ -66,7 +74,13 @@
           <button class="primary" type="submit">가입 완료</button>
         </form>
       </section>
+      <p id="registration-complete" class="account-loading" role="status" hidden>아이디를 등록했습니다.</p>
+      <section id="session-ended" class="settings-card" hidden>
+        <p>로그인 시간이 만료되었습니다. 다시 로그인해 주세요.</p>
+        <a id="sign-in-again" href="/login" target="_top">다시 로그인</a>
+      </section>
       <p id="status" class="notice" role="status" aria-live="polite" hidden></p>
+      <button id="registration-retry" class="secondary" type="button" hidden>다시 시도</button>
     </main>
   </body>
 </html>

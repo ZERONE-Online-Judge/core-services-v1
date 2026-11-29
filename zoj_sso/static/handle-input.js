@@ -23,12 +23,30 @@ export function watchHandleInput(input, feedback, currentHandle = () => null) {
   }
 
   function markTaken() {
-    invalidate('이미 사용 중인 아이디입니다.');
+    describe('이미 사용 중인 아이디입니다.', 'error');
+  }
+
+  async function verify(value = input.value) {
+    window.clearTimeout(timer);
+    const request = ++revision;
+    describe('중복 확인 중…');
+    try {
+      const { available } = await api('/api/account/handle-availability', {
+        method: 'POST', body: { handle: value },
+      });
+      if (request !== revision || value !== input.value) return false;
+      if (available) describe('사용 가능한 아이디입니다.', 'available');
+      else markTaken();
+      return available;
+    } catch (error) {
+      if (request !== revision || value !== input.value) return false;
+      describe('중복을 확인하지 못했습니다. 다시 시도해 주세요.');
+      throw error;
+    }
   }
 
   input.addEventListener('input', () => {
     reset();
-    const request = revision;
     const value = input.value;
     if (!value) return;
     if (!input.validity.valid) {
@@ -40,19 +58,8 @@ export function watchHandleInput(input, feedback, currentHandle = () => null) {
       return;
     }
     describe('중복 확인 중…');
-    timer = window.setTimeout(async () => {
-      try {
-        const { available } = await api('/api/account/handle-availability', {
-          method: 'POST', body: { handle: value },
-        });
-        if (request !== revision) return;
-        if (available) describe('사용 가능한 아이디입니다.', 'available');
-        else markTaken();
-      } catch {
-        if (request === revision) describe('저장할 때 중복을 확인합니다.');
-      }
-    }, 350);
+    timer = window.setTimeout(() => { void verify(value).catch(() => {}); }, 350);
   });
 
-  return { reset, markTaken, invalidate };
+  return { reset, verify, markTaken, invalidate };
 }

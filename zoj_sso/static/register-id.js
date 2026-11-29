@@ -4,6 +4,8 @@ import {
 import { watchHandleInput } from './handle-input.js';
 
 const enrollment = document.querySelector('#enrollment');
+const confirmation = document.querySelector('#confirmation');
+const confirmationForm = document.querySelector('#confirmation-form');
 const security = document.querySelector('#security');
 const handleForm = document.querySelector('#handle-form');
 const securityForm = document.querySelector('#security-form');
@@ -13,7 +15,14 @@ const password = document.querySelector('#new-password');
 const passwordField = document.querySelector('#signup-password-field');
 const passkey = document.querySelector('#register-passkey');
 const passkeyHint = document.querySelector('#passkey-hint');
+const sessionEnded = document.querySelector('#session-ended');
+const retry = document.querySelector('#registration-retry');
+const embedded = window.parent !== window && new URLSearchParams(location.search).get('embed') === '1';
+document.documentElement.classList.toggle('registration-embedded', embedded);
+document.querySelector('.site-header').hidden = embedded;
 let browserConfig;
+let parentOrigin;
+let confirmedHandle;
 let passkeyCreated = false;
 let busy = false;
 
@@ -24,6 +33,13 @@ function showRegisteredPasskey() {
 }
 
 async function showNext(account) {
+  if (embedded) {
+    enrollment.hidden = true;
+    confirmation.hidden = true;
+    document.querySelector('#registration-complete').hidden = false;
+    window.parent.postMessage({ type: 'zoj:handle-enrolled' }, parentOrigin);
+    return;
+  }
   const onboarding = await api('/api/account/onboarding');
   if (!onboarding.new_account) {
     location.replace(browserConfig.next);
@@ -31,6 +47,7 @@ async function showNext(account) {
   }
   handle.readOnly = true;
   enrollment.hidden = true;
+  confirmation.hidden = true;
   security.hidden = false;
   document.title = 'ZOJ SSO | 로그인 수단 설정';
   document.querySelector('#title').textContent = '로그인 수단 설정';
@@ -53,7 +70,21 @@ async function showNext(account) {
   }
 }
 
-async function run(action) {
+function endSession() {
+  const login = accountRoute('/login');
+  if (!embedded) {
+    location.replace(login);
+    return;
+  }
+  enrollment.hidden = true;
+  confirmation.hidden = true;
+  security.hidden = true;
+  document.querySelector('#sign-in-again').href = login;
+  sessionEnded.hidden = false;
+  if (parentOrigin) window.parent.postMessage({ type: 'zoj:handle-session-ended' }, parentOrigin);
+}
+
+async function run(action, onError) {
   if (busy) return;
   busy = true;
   const buttons = document.querySelectorAll('form button');
@@ -63,10 +94,11 @@ async function run(action) {
     await action();
   } catch (error) {
     if (error.status === 401) {
-      location.replace(accountRoute('/login'));
+      endSession();
       return;
     }
     notice(error.name === 'NotAllowedError' ? '패스키 등록을 완료하지 못했습니다.' : error.message, true);
+    onError?.();
   } finally {
     busy = false;
     buttons.forEach((button) => { button.disabled = false; });
@@ -76,16 +108,47 @@ async function run(action) {
 handleForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void run(async () => {
-    handleInput.reset();
     handle.readOnly = true;
+    const candidate = handle.value;
+    try {
+      if (!await handleInput.verify(candidate)) return;
+      confirmedHandle = candidate;
+      document.querySelector('#confirmation-handle').textContent = candidate;
+      enrollment.hidden = true;
+      confirmation.hidden = false;
+      document.querySelector('#confirmation-title').focus();
+    } finally {
+      if (!enrollment.hidden) {
+        handle.readOnly = false;
+        handle.focus();
+      }
+    }
+  });
+});
+
+function editHandle() {
+  confirmedHandle = undefined;
+  confirmation.hidden = true;
+  enrollment.hidden = false;
+  handle.readOnly = false;
+  notice('');
+  handle.focus();
+}
+
+document.querySelector('#edit-handle').addEventListener('click', editHandle);
+confirmationForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!confirmedHandle) return;
+  void run(async () => {
     try {
       const account = await api('/api/account/profile', {
         method: 'PUT',
-        body: { handle: handle.value },
+        body: { handle: confirmedHandle },
       });
       await showNext(account);
     } catch (error) {
       if (error.code === 'handle_taken') {
+        editHandle();
         handleInput.markTaken();
         return;
       }
@@ -94,8 +157,6 @@ handleForm.addEventListener('submit', (event) => {
         return;
       }
       throw error;
-    } finally {
-      if (!enrollment.hidden) handle.readOnly = false;
     }
   });
 });
@@ -127,11 +188,20 @@ securityForm.addEventListener('submit', (event) => {
   });
 });
 
-await run(async () => {
-  const [config, account] = await Promise.all([configuration(), api('/api/account')]);
-  browserConfig = config;
-  document.querySelector('#return').href = config.return_to;
-  if (account.handle) await showNext(account);
-  else enrollment.hidden = false;
-});
-document.querySelector('#loading').hidden = true;
+async function initialize() {
+  retry.hidden = true;
+  const loading = document.querySelector('#loading');
+  loading.hidden = false;
+  await run(async () => {
+    browserConfig = await configuration();
+    document.querySelector('#return').href = browserConfig.return_to;
+    if (embedded) parentOrigin = new URL(browserConfig.return_to).origin;
+    const account = await api('/api/account');
+    if (account.handle) await showNext(account);
+    else enrollment.hidden = false;
+  }, () => { retry.hidden = false; });
+  loading.hidden = true;
+}
+
+retry.addEventListener('click', initialize);
+await initialize();

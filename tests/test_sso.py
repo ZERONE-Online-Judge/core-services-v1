@@ -12,6 +12,7 @@ from zoj_sso.settings import Settings
 from zoj_sso.store import connect, digest, initialize
 
 ORIGIN = "https://sso.zoj.kr"
+ADMIN_ORIGIN = "https://admin.zoj.kr"
 ORIGINS = {
     "contest": "https://contest.zoj.kr",
     "editor": "https://editor.zoj.kr",
@@ -28,7 +29,7 @@ def service(tmp_path):
     settings = Settings(
         database_path=tmp_path / "identity.sqlite3",
         public_origin=ORIGIN,
-        client_origins=ORIGINS,
+        client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
         client_secrets=SECRETS,
         allow_demo_otp=True,
         passkey_rp_id="zoj.kr",
@@ -467,7 +468,7 @@ def test_header_session_reports_only_minimal_registered_account(service):
     assert not response.headers.get("set-cookie")
 
     otp(browser)
-    assert browser.get("/api/header-session").json() == {"data": {"signed_in": False}}
+    assert browser.get("/api/header-session").json() == {"data": {"signed_in": False, "handle_required": True}}
     set_handle(browser, "test_identity")
     response = browser.get("/api/header-session")
     assert response.json() == {"data": {
@@ -490,7 +491,7 @@ def test_header_session_recognizes_legacy_sessions_linked_to_editor_and_contest(
     token = browser.cookies.get(COOKIE)
     payload = {"session_token": token}
     clients = ("editor", "contest")
-    assert browser.get(route).json() == {"data": {"signed_in": False}}
+    assert browser.get(route).json() == {"data": {"signed_in": False, "handle_required": True}}
     for client in clients:
         assert call(browser, client, "session", payload).status_code == 401
 
@@ -508,6 +509,7 @@ def test_header_session_recognizes_legacy_sessions_linked_to_editor_and_contest(
     home = browser.get(route, headers={"Origin": settings.home_origin})
     assert home.json() == {"data": {
         "signed_in": True,
+        "handle_required": True,
         "account": {"handle": None, "email": EMAIL, "avatar_emoji": None},
     }}
     assert home.headers["Cache-Control"] == "no-store"
@@ -545,13 +547,40 @@ def test_avatar_profile_handles_pick_reject_and_reset(service):
     assert browser.get("/api/header-session").json()["data"]["account"]["avatar_emoji"] is None
 
 
+def test_registration_frame_is_only_allowed_for_configured_service(service):
+    browser, settings = service
+    path = "/register-id"
+    for client, origin in {"home": settings.home_origin, **settings.client_origins}.items():
+        response = browser.get(path, params={"client": client, "next": "/projects", "embed": "1"})
+        assert response.status_code == 200
+        assert "x-frame-options" not in response.headers
+        assert f"frame-ancestors {origin};" in response.headers["content-security-policy"]
+        assert response.headers["cache-control"] == "no-store"
+
+    for query in ({"embed": "1"}, {"client": "unregistered", "embed": "1"}):
+        response = browser.get(path, params=query, follow_redirects=False)
+        assert response.status_code == 400
+        assert response.headers["x-frame-options"] == "DENY"
+        assert "frame-ancestors 'none';" in response.headers["content-security-policy"]
+
+    otp(browser)
+    for site_path in ("/login", "/account", path):
+        dom = browser.get(site_path, params={"client": "editor"}, follow_redirects=False)
+        assert dom.headers["x-frame-options"] == "DENY"
+        assert "frame-ancestors 'none';" in dom.headers["content-security-policy"]
+    for site_path in ("/login", "/account"):
+        dom = browser.get(site_path, params={"client": "editor", "embed": "1"}, follow_redirects=False)
+        assert dom.headers["x-frame-options"] == "DENY"
+    assert browser.get("/api/account").json()["data"]["handle"] is None
+
+
 def test_header_session_cors_is_limited_to_trusted_service_origins(service):
     browser, settings = service
     path = "/api/header-session"
     otp(browser)
     set_handle(browser, "test_cors")
 
-    for origin in (settings.home_origin, ORIGINS["contest"], ORIGINS["editor"]):
+    for origin in (settings.home_origin, *settings.client_origins.values()):
         response = browser.get(path, headers={"Origin": origin})
         assert response.status_code == 200
         assert response.json()["data"]["account"]["handle"] == "test_cors"
@@ -560,7 +589,7 @@ def test_header_session_cors_is_limited_to_trusted_service_origins(service):
         assert response.headers["Vary"] == "Origin"
         assert browser.get("/api/account", headers={"Origin": origin}).headers.get("Access-Control-Allow-Origin") is None
 
-    for origin in ("null", ORIGINS["problems"], "https://unregistered.zoj.kr", ORIGINS["editor"] + ".example"):
+    for origin in ("null", "https://unregistered.zoj.kr", ORIGINS["editor"] + ".example"):
         response = browser.get(path, headers={"Origin": origin})
         assert response.status_code == 403
         assert "Access-Control-Allow-Origin" not in response.headers
@@ -575,7 +604,7 @@ def test_header_logout_checks_origin_revokes_shared_session_and_clears_cookie(se
     assert call(browser, "contest", "session", {"session_token": token}).status_code == 200
     logout = "/api/header-session/logout"
 
-    for headers in ({}, {"Origin": ORIGINS["problems"]}, {"Origin": "null"}):
+    for headers in ({}, {"Origin": "https://unregistered.zoj.kr"}, {"Origin": "null"}):
         assert browser.post(logout, headers=headers).status_code == 403
         assert browser.cookies.get(COOKIE) == token
     home = {"Origin": settings.home_origin}

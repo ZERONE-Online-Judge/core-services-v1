@@ -349,11 +349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.signing_key.get_secret_value().encode()
         if settings.signing_key else secrets.token_bytes(32)
     )
-    header_service_origins = {settings.home_origin} | {
-        settings.client_origins[client]
-        for client in ("contest", "editor")
-        if client in settings.client_origins
-    }
+    header_service_origins = {settings.home_origin, *settings.client_origins.values()}
     header_origins = header_service_origins | {settings.public_origin}
 
     @asynccontextmanager
@@ -370,12 +366,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        frame_ancestor = getattr(request.state, "registration_frame_ancestor", None)
+        if not frame_ancestor or response.status_code != 200:
+            frame_ancestor = "'none'"
+            response.headers["X-Frame-Options"] = "DENY"
         if not request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-store"
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+                f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {frame_ancestor}; form-action 'self'"
             )
         return response
 
@@ -452,8 +451,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(STATIC / "login.html")
 
     @app.get("/register-id", include_in_schema=False)
-    def register_id_page(request: Request, client: str | None = None, next: str | None = None):
+    def register_id_page(request: Request, client: str | None = None, next: str | None = None, embed: str | None = None):
         destination(settings, client, next)
+        if embed == "1":
+            parent = browser_origin(settings, client)
+            if not parent:
+                fail(400, "unknown_client", "등록되지 않은 서비스입니다.")
+            request.state.registration_frame_ancestor = parent
+            return FileResponse(STATIC / "register-id.html")
         with connect(settings.database_path) as db:
             account = session_for_token(db, request.cookies.get(COOKIE, ""), int(time.time()))
         if not account:
@@ -490,17 +495,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return envelope({"signed_in": False})
         with connect(settings.database_path) as db:
             account = session_for_token(db, token, int(time.time()))
-            # Honor existing sign-ins without exposing an unfinished sign-up as active.
-            if account and not account["handle"] and not db.execute(
-                "SELECT 1 FROM client_sessions WHERE session_id = ? LIMIT 1", (account["session_id"],),
-            ).fetchone():
-                account = None
+            if account and not account["handle"]:
+                linked = db.execute(
+                    "SELECT 1 FROM client_sessions WHERE session_id = ? LIMIT 1", (account["session_id"],),
+                ).fetchone()
+                if not linked:
+                    return envelope({"signed_in": False, "handle_required": True})
         if not account:
             return envelope({"signed_in": False})
-        return envelope({
+        result = {
             "signed_in": True,
             "account": {field: account[field] for field in ("handle", "email", "avatar_emoji")},
-        })
+        }
+        if not account["handle"]:
+            result["handle_required"] = True
+        return envelope(result)
 
     @app.options("/api/header-session", include_in_schema=False)
     @app.options("/api/header-session/logout", include_in_schema=False)

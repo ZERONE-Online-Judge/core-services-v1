@@ -23,3 +23,30 @@
 }
 .registration .passkey-enrollment h2 { font-size: 14px; }
 .registration .passkey-enrollment p { margin-block-start: 3px; }
+.registration .confirmation-handle {
+  margin: 12px 0 20px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--active);
+  color: #4338ca;
+  font-size: 18px;
+  font-weight: 700;
+}
+.registration #confirmation-form { grid-template-columns: 1fr 1fr; gap: 8px; }
+.registration #sign-in-again { display: inline-block; margin-block-start: 12px; color: var(--accent); }
+.registration #registration-retry { margin-block-start: 12px; }
+
+.registration-embedded { background: #fff; }
+.registration-embedded .registration {
+  width: 100%;
+  max-width: none;
+  padding: clamp(20px, 5vw, 30px);
+}
+.registration-embedded .section-heading { margin-block-end: 16px; }
+.registration-embedded h1 { font-size: 24px; }
+.registration-embedded .settings-card {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.registration-embedded form { gap: 14px; }
