@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     env: str = "development"
     database_path: Path = Path("data/identity.sqlite3")
     public_origin: str = "http://localhost:8180"
+    home_origin: str = "https://zoj.kr"
     client_origins: dict[str, str] = Field(default_factory=dict)
     client_secrets: dict[str, SecretStr] = Field(default_factory=dict)
     admin_client_secret: SecretStr | None = None
@@ -64,6 +65,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_configuration(self):
         self.public_origin = normalized_origin(self.public_origin)
+        self.home_origin = normalized_origin(self.home_origin)
         if self.env not in {"development", "production"}:
             raise ValueError("SSO_ENV must be development or production")
         if set(self.client_secrets) - CLIENTS or set(self.client_origins) - BROWSER_CLIENTS:
@@ -114,7 +116,7 @@ class Settings(BaseSettings):
                 raise ValueError("Demo OTP cannot be enabled in production")
             if not self.signing_key:
                 raise ValueError("SSO_SIGNING_KEY is required in production")
-            if not all(origin.startswith("https://") for origin in [self.public_origin, *self.client_origins.values()]):
+            if not all(origin.startswith("https://") for origin in [self.public_origin, self.home_origin, *self.client_origins.values()]):
                 raise ValueError("Production SSO origins must use HTTPS")
             if set(self.client_origins) & CLIENTS != set(self.client_secrets):
                 raise ValueError("Every configured client origin must have a matching secret")

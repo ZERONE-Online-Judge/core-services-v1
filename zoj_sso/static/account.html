@@ -3,35 +3,65 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
     <title>내 계정 · ZOJ SSO</title>
     <link rel="icon" href="/static/logo.png">
     <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/header.css">
     <script type="module" src="/static/account.js"></script>
   </head>
   <body>
-    <header class="header">
-      <a class="brand" href="/account"><img src="/static/logo.png" width="32" height="32" alt="">ZOJ<span>SSO</span></a>
-      <a class="quiet return" id="return" hidden>서비스로 돌아가기</a>
+    <header class="site-header">
+      <div class="site-header-inner">
+        <div class="site-header-brand">
+          <img class="site-brand-icon" src="/static/logo.png" width="32" height="32" alt="">
+          <span class="site-brand-name">ZOJ <span>SSO</span></span>
+          <span class="site-brand-description">통합 로그인</span>
+        </div>
+        <a class="site-return-link" id="return" href="https://zoj.kr/">
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M20 12H4m7 7-7-7 7-7" />
+          </svg>
+          <span>돌아가기</span>
+        </a>
+      </div>
     </header>
     <main class="workspace">
       <div class="section-heading">
         <h1>내 계정</h1>
-        <p>ZOJ, Editor, Problems에서 함께 쓰는 계정입니다.</p>
+        <p>모든 ZOJ 서비스에서 사용하는 계정입니다.</p>
       </div>
+      <p class="account-loading" id="account-loading" role="status">계정 정보를 불러오는 중입니다.</p>
       <p id="status" class="notice" hidden role="status" aria-live="polite"></p>
-      <div class="tabs" aria-label="계정 설정" id="sections" hidden>
+      <nav class="tabs" aria-label="계정 설정" id="sections" hidden>
         <button type="button" data-section="profile" aria-pressed="true">프로필</button>
         <button type="button" data-section="password" aria-pressed="false">비밀번호</button>
         <button type="button" data-section="passkeys" aria-pressed="false" hidden>패스키</button>
-      </div>
+      </nav>
       <article class="card settings-card" id="profile" hidden>
         <h2>공통 프로필</h2>
         <form id="profile-form">
           <div class="fields">
-            <div><label for="name">표시 이름</label><input id="name" name="display_name" maxlength="120" required></div>
-            <div><label for="email">이메일</label><input id="email" type="email" readonly></div>
+            <div class="field">
+              <label for="name">표시 이름</label>
+              <input id="name" name="display_name" maxlength="120" autocomplete="name" required>
+            </div>
+            <div class="field">
+              <label for="email">이메일</label>
+              <input id="email" type="email" readonly>
+            </div>
           </div>
-          <div>
+          <div class="field">
             <label for="handle">아이디</label>
             <input id="handle" name="handle" maxlength="24" minlength="3" pattern="[a-zA-Z0-9][a-zA-Z0-9_]{2,23}" autocapitalize="none" spellcheck="false" aria-describedby="handle-hint">
             <p class="hint" id="handle-hint">영문, 숫자, 밑줄로 3~24자를 입력하세요. 저장한 아이디는 로그인에도 사용하며 변경할 수 없습니다.</p>
@@ -45,20 +75,26 @@
         <form id="password-form">
           <button id="request-password-code" class="secondary" type="button">인증 코드 받기</button>
           <div id="password-fields" hidden>
-            <label for="password-code">인증 코드</label>
-            <input id="password-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
-            <label for="new-password">새 비밀번호</label>
-            <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="password-hint">
-            <p class="hint" id="password-hint">영문자, 숫자, 특수문자를 포함해 8~128자로 설정하세요.</p>
+            <div class="fields">
+              <div class="field">
+                <label for="password-code">인증 코드</label>
+                <input id="password-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+              </div>
+              <div class="field">
+                <label for="new-password">새 비밀번호</label>
+                <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="password-hint">
+                <p class="hint" id="password-hint">영문자, 숫자, 특수문자를 포함해 8~128자로 설정하세요.</p>
+              </div>
+            </div>
           </div>
           <div class="actions"><button type="submit" class="primary" id="save-password" hidden>비밀번호 저장</button></div>
         </form>
       </article>
       <article class="card settings-card" id="passkeys" hidden>
-        <div class="actions passkey-heading"><h2>패스키</h2><button class="secondary" type="button" id="add-passkey">패스키 추가</button></div>
+        <div class="passkey-heading"><h2>패스키</h2><button class="secondary" type="button" id="add-passkey">패스키 추가</button></div>
         <ul class="key-list" id="key-list"></ul>
       </article>
-      <div class="actions" id="logout-actions" hidden><button class="quiet" id="logout" type="button">로그아웃</button></div>
+      <div class="account-footer" id="logout-actions" hidden><button class="quiet" id="logout" type="button">로그아웃</button></div>
     </main>
   </body>
 </html>

@@ -35,6 +35,16 @@ async function showSection(section) {
   }
 }
 
+function selectSection(section) {
+  const url = new URL(location.href);
+  if (section === 'profile') url.searchParams.delete('section');
+  else url.searchParams.set('section', section);
+  if (['#profile', '#password', '#passkeys'].includes(url.hash)) url.hash = '';
+  history.replaceState(history.state, '', url);
+  notice('');
+  void showSection(section);
+}
+
 function showPasskeys(items) {
   keyList.replaceChildren();
   if (!items.length) {
@@ -149,24 +159,23 @@ document.querySelector('#logout').addEventListener('click', (event) => {
 let config;
 try {
   config = await configuration();
-  displayProfile(await api('/api/account'));
   const fromService = document.querySelector('#return');
-  if (config.client) {
-    fromService.href = config.next;
-    fromService.hidden = false;
-  }
+  fromService.href = config.return_to ?? (config.client ? config.next : fromService.href);
+  displayProfile(await api('/api/account'));
   document.querySelector('#sections').hidden = false;
   document.querySelector('#logout-actions').hidden = false;
   document.querySelector('[data-section="passkeys"]').hidden = !config.passkeys;
   document.querySelector('#add-passkey').hidden = !passkeysAvailable();
-  for (const tab of sections) tab.addEventListener('click', () => { notice(''); void showSection(tab.dataset.section); });
+  for (const tab of sections) tab.addEventListener('click', () => selectSection(tab.dataset.section));
   const requested = new URLSearchParams(location.search).get('section');
   const selected = sections.find((tab) => !tab.hidden && tab.dataset.section === requested);
   await showSection(selected?.dataset.section ?? 'profile');
 } catch (error) {
   if (error.status === 401 && config) {
-    location.replace('/login?' + new URLSearchParams({ next: location.pathname + location.search }));
+    location.replace('/login?' + new URLSearchParams({ next: location.pathname + location.search + location.hash }));
   } else {
     notice(error.message, true);
   }
+} finally {
+  document.querySelector('#account-loading').hidden = true;
 }

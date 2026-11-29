@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, Path as PathParameter, Request, Response
@@ -162,14 +162,28 @@ def safe_path(path: str | None) -> str:
     return path
 
 
+def browser_origin(settings: Settings, client: str | None) -> str | None:
+    return settings.home_origin if client == "home" else settings.client_origins.get(client or "")
+
+
 def destination(settings: Settings, client: str | None, path: str | None) -> str:
     if not client:
         target = safe_path(path)
         return target if urlsplit(target).path == "/account" else "/account"
-    origin = settings.client_origins.get(client)
+    origin = browser_origin(settings, client)
     if not origin:
         fail(400, "unknown_client", "등록되지 않은 서비스입니다.")
     return origin + safe_path(path)
+
+
+def browser_return(settings: Settings, client: str | None, target: str) -> str:
+    if client:
+        return target
+    # A signed-out account page returns through /login?next=/account?... .
+    context = parse_qs(urlsplit(target).query, keep_blank_values=True)
+    service = context.get("client", [None])[0]
+    origin = browser_origin(settings, service)
+    return origin + safe_path(context.get("next", [None])[0]) if origin else settings.home_origin + "/"
 
 
 def rate_limit(db: sqlite3.Connection, key: str, count: int, window: int, now: int):
@@ -340,11 +354,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/browser")
     def browser_configuration(client: str | None = None, next: str | None = None):
+        target = destination(settings, client, next)
         return envelope({
-            "next": destination(settings, client, next),
+            "next": target,
+            "return_to": browser_return(settings, client, target),
             "client": client,
             "passkeys": bool(settings.passkey_rp_id),
         })
+
+    @app.get("/api/header-session")
+    def header_session(request: Request):
+        token = request.cookies.get(COOKIE)
+        if not token:
+            return envelope({"signed_in": False})
+        with connect(settings.database_path) as db:
+            return envelope({"signed_in": bool(session_for_token(db, token, int(time.time())))})
 
     def request_otp(request: Request, *, identifier: str | None, target: str, purpose: str):
         require_origin(request)

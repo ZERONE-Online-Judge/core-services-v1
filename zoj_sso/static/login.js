@@ -44,6 +44,7 @@ let savedOpen = false;
 let browseAll = false;
 let activeIndex = -1;
 let visibleIdentifiers = [];
+let browserConfig;
 
 function normalizeIdentifier(value) {
   if (typeof value !== 'string') return '';
@@ -299,7 +300,8 @@ function finish(destination) {
 }
 
 function passwordSettings() {
-  const route = new URL(accountRoute('/account'), location.origin);
+  const accountPath = !client && browserConfig ? browserConfig.next : accountRoute('/account');
+  const route = new URL(accountPath, location.origin);
   route.searchParams.set('section', 'password');
   route.hash = 'password';
   return route;
@@ -465,9 +467,11 @@ preference.checked = remembered.enabled;
 identifier.value ||= remembered.identifiers[0] || '';
 updateForm();
 try {
-  const config = await configuration();
-  if (config.client) returnLink.href = new URL('/', config.next).href;
-  passkeyEnabled = config.passkeys && passkeysAvailable();
+  browserConfig = await configuration();
+  if (browserConfig.return_to || browserConfig.client) {
+    returnLink.href = new URL('/', browserConfig.return_to ?? browserConfig.next).href;
+  }
+  passkeyEnabled = browserConfig.passkeys && passkeysAvailable();
   updateForm();
 } catch (error) {
   notice(error.message, true);

@@ -31,6 +31,8 @@ docker compose ps
 
 - `/login?client=contest&next=/contests`에서 이메일 또는 공통 아이디로 로그인합니다. 로그인에 성공하면 등록한 클라이언트의 원래 경로로 돌아갑니다.
 - `/account?client=editor&next=/projects`에서 공통 프로필을 수정합니다. 공통 아이디는 처음 저장할 때 소문자로 정규화되며 이메일과 함께 로그인에 쓸 수 있습니다.
+- `client=home`을 사용하면 Main으로 돌아갑니다. 기본 주소는 `https://zoj.kr`이며 미리보기에서는 `SSO_HOME_ORIGIN`으로 바꿀 수 있습니다.
+- `GET /api/header-session`은 브라우저 세션 쿠키를 확인하고 `data.signed_in`을 반환합니다. 응답을 캐시하지 않습니다.
 - 계정 이메일을 인증하면 비밀번호를 설정하거나 변경할 수 있습니다. 기존 ZOJ의 PBKDF2 비밀번호 해시를 읽습니다.
 - `SSO_PASSKEY_RP_ID=zoj.kr`과 HTTPS를 설정하면 마이그레이션한 ZOJ 패스키로 로그인할 수 있습니다. 브라우저가 확인한 오리진은 `SSO_PUBLIC_ORIGIN`과 일치해야 합니다.
 

@@ -217,6 +217,53 @@ def test_browser_and_backchannel_trust_boundaries(service):
     assert browser.get("/login?next=%2Faccount%3Fsection%3Dpassword", follow_redirects=False).headers["location"] == "/account?section=password"
 
 
+def test_header_session_reports_only_active_cookie_status(service):
+    browser, settings = service
+    response = browser.get("/api/header-session", headers=service_auth("contest"))
+    assert response.status_code == 200
+    assert response.json() == {"data": {"signed_in": False}}
+    assert response.headers["cache-control"] == "no-store"
+    assert not response.headers.get("set-cookie")
+
+    otp(browser)
+    response = browser.get("/api/header-session")
+    assert response.json() == {"data": {"signed_in": True}}
+    assert response.headers["cache-control"] == "no-store"
+    assert not response.headers.get("set-cookie")
+
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) - 1,))
+    assert browser.get("/api/header-session").json() == {"data": {"signed_in": False}}
+
+
+def test_shared_account_keeps_a_validated_service_return(service):
+    browser, _ = service
+    home = browser.get("/api/browser", params={"client": "home", "next": "/support/?section=account"})
+    assert home.json()["data"]["return_to"] == "https://zoj.kr/support/?section=account"
+    assert browser.get("/api/browser").json()["data"]["return_to"] == "https://zoj.kr/"
+    assert browser.get("/account", params={"client": "home"}).status_code == 200
+    for unsafe in ("https://elsewhere.test", "//elsewhere.test", "/%2felsewhere.test"):
+        response = browser.get("/api/browser", params={"client": "home", "next": unsafe})
+        assert response.json()["data"]["return_to"] == "https://zoj.kr/"
+
+    account = "/account?client=editor&next=%2Fproblem%2F9%3Fview%3Dedit&section=password"
+    response = browser.get("/api/browser", params={"next": account}).json()["data"]
+    assert response["next"] == account
+    assert response["return_to"] == ORIGINS["editor"] + "/problem/9?view=edit"
+    response = browser.get("/api/browser", params={"next": "/account?client=unknown&next=//elsewhere.test"})
+    assert response.json()["data"]["return_to"] == "https://zoj.kr/"
+
+    assert otp(browser, client="home", path="/support/help/").json()["data"]["next"] == "https://zoj.kr/support/help/"
+    token = browser.cookies.get(COOKIE)
+    denied = browser.post(
+        "/api/services/home/session",
+        headers=service_auth("contest"),
+        json={"session_token": token},
+    )
+    assert denied.status_code == 401
+    assert browser.get("/login", params={"next": account}, follow_redirects=False).headers["location"] == account
+
+
 def test_existing_passkeys_have_legacy_user_binding_and_one_use_challenges(service):
     browser, _ = service
     otp(browser)
