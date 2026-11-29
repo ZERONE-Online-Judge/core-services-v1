@@ -14,14 +14,17 @@ Core Compose에는 `sso`, `mail-worker`, `judge`가 있습니다. `judge`는 에
 
 ## 공용 Judge 연결
 
-- Core에서 `JUDGE_CLIENT_SECRETS`에 `contest`, `editor`, `problems`마다 다른 키를 지정합니다. `JUDGE_NODE_SECRETS`는 에이전트 노드 이름별 키입니다. 키는 종류별로 분리합니다.
-- 채점 에이전트의 `INTERNAL_API_BASE_URL`을 Core Judge의 `/api`로 설정합니다. 에이전트의 `JUDGE_NODE_NAME`과 `JUDGE_NODE_SECRET`은 Core의 노드 키 등록 내용과 일치해야 합니다. `JUDGE_PUBLIC_ORIGIN`은 에이전트가 채점 자료를 내려받을 수 있는 HTTPS 공개 오리진입니다. 에이전트는 기존 내부 Judge 프로토콜을 사용합니다.
-- Contest는 `CORE_JUDGE_API_URL`, `CORE_JUDGE_TOKEN`, `CORE_JUDGE_WORKER_SECRET`을 설정하고 마이그레이션 `0075`를 적용합니다. `core-judge` 프로필로 전달 워커를 실행합니다. 전달 워커가 제출에 고정된 테스트 자료를 Core에 복사하므로 에이전트가 Core를 통해 내려받을 수 있습니다.
-- Editor는 `EDITOR_CORE_JUDGE_API_URL`, `EDITOR_CORE_JUDGE_TOKEN`으로 실행·검증·정답 생성에 연결합니다. 대회로 문제를 가져오는 동작은 대상 Contest API를 통과합니다.
-- Problems는 `PROBLEMS_CORE_JUDGE_API_URL`, `PROBLEMS_CORE_JUDGE_TOKEN`으로 채점과 새 문제 패키지 검증에 연결합니다. 로그인과 출제자 계정 확인에는 Core SSO 설정을 사용합니다.
-- 전환에 앞서 기존 노드의 채점과 Problems의 구형 실행 참조를 마무리합니다. 기존 참조는 이전 채점 서버로 조회되므로 새 Core 큐로 가져오지 않은 실행이 종료됐는지 확인합니다.
+- 제품과 에이전트는 Core의 사설 HTTPS 게이트웨이로 연결합니다. 제품 VM별로 해당 제품의 `/api/judge/v1/{service}/*`를 허용하고, 에이전트 VM에는 `/api/internal/judge/*`를 허용합니다. 상태 확인 경로는 각 연결 주체에게 함께 엽니다. Admin의 Judge API는 Core 호스트의 루프백을 사용합니다.
+- Core의 `JUDGE_CLIENT_SECRETS`에는 사용 중인 서비스별로 다른 키를 등록합니다. `JUDGE_NODE_SECRETS`에는 노드 이름별 키를 등록하며, 각 에이전트의 `JUDGE_NODE_NAME`과 `JUDGE_NODE_SECRET`을 그 등록값과 맞춥니다. 에이전트의 `INTERNAL_API_BASE_URL`은 사설 HTTPS 주소에 `/api`를 붙인 값입니다. Core의 `JUDGE_PUBLIC_ORIGIN`에는 에이전트가 자료를 받을 때 사용하는 같은 HTTPS 오리진을 지정합니다.
+- Contest는 `CORE_JUDGE_API_URL`, `CORE_JUDGE_TOKEN`, 로컬 전달 워커 전용 `CORE_JUDGE_WORKER_SECRET`을 설정합니다. 사설 CA 인증서를 읽기 전용으로 마운트하고 `CORE_JUDGE_CA_FILE`을 해당 파일로 지정합니다. 마이그레이션 `0075_core_judge_dispatch`를 적용한 뒤 `core-judge` 프로필로 전달 워커 한 개를 실행합니다. 워커는 Contest DB에서 제출 작업을 받아 고정된 테스트 자료를 Core에 복사하고, 진행률과 결과를 Contest에 반영합니다. 직접 배정을 끝낸 뒤에도 Contest DB의 제출·배정 기록과 전달 워커가 필요합니다. 공개 채점기 상태는 대회 작업을 처리할 수 있는 Core 물리 노드 수를 표시합니다.
+- Editor는 `EDITOR_CORE_JUDGE_API_URL`, `EDITOR_CORE_JUDGE_TOKEN`, `EDITOR_CORE_JUDGE_CA_FILE`로 새 실행·검증·정답 생성에 연결합니다. `EDITOR_ZOJ_API_URL`과 해당 브리지 설정은 대회로 문제를 가져오고 기존 실행 결과를 조회하는 데 계속 사용합니다.
+- Problems를 연결할 때는 `PROBLEMS_CORE_JUDGE_API_URL`, `PROBLEMS_CORE_JUDGE_TOKEN`으로 채점과 새 문제 패키지 검증을 연결합니다. 로그인과 출제자 계정 확인에는 Core SSO 설정을 사용합니다. 기존 채점 서버를 쓰는 실행과 결과 반영은 전환 전에 마무리합니다.
 
-`JUDGE_CONCURRENT_LIMITS`와 `JUDGE_CONTEST_RESERVED_SLOTS`로 서비스별 실행 한도를 정합니다. `JUDGE_NODE_POOLS`에서 필요하면 대회 전용 노드를 구성합니다. 실행 중인 작업의 완료를 허용하면서 에이전트 배정을 중단하거나, 세 서비스 중 하나의 신규 배정을 일시 정지할 수 있습니다.
+## 채점 에이전트 배정
+
+통합 관리자 채점 화면의 **채점 에이전트**에서 노드별로 **대회**, **에디터**, **문제집**을 선택해 새로 배정받을 작업을 정합니다. 세 항목을 모두 해제하면 해당 노드는 새 작업을 받지 않습니다. 이미 배정된 작업은 기존 임대로 완료할 수 있습니다. 저장한 선택은 Core의 Judge DB에 보관되어 에이전트 재등록과 Core 재시작 후에도 적용됩니다.
+
+관리자에서 설정한 적 없는 노드는 `JUDGE_NODE_POOLS`에 지정된 기본값을 사용합니다. 해당 노드의 환경 설정도 없으면 세 서비스가 기본으로 선택됩니다. 노드 자체의 배정을 일시 중지하거나 서비스 큐 전체에서 새 배정을 멈출 수 있습니다. `JUDGE_CONCURRENT_LIMITS`는 서비스별 동시 실행 한도이며 `JUDGE_CONTEST_RESERVED_SLOTS`는 대회 작업을 받는 노드의 대회 예약 슬롯을 정합니다.
 
 ## admin.zoj.kr 연결
 
