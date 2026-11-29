@@ -75,6 +75,32 @@ CREATE TABLE IF NOT EXISTS passkey_challenges (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS passkey_challenges_expiry ON passkey_challenges(expires_at);
+CREATE TABLE IF NOT EXISTS mail_deliveries (
+    sender TEXT NOT NULL,
+    delivery_id TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    recipient TEXT,
+    subject TEXT,
+    body_text TEXT,
+    body_html TEXT,
+    priority INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'sent', 'failed', 'canceled')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    available_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    lease_token TEXT,
+    lease_until INTEGER,
+    finished_at INTEGER,
+    PRIMARY KEY (sender, delivery_id)
+);
+CREATE INDEX IF NOT EXISTS mail_deliveries_queue
+ON mail_deliveries(priority DESC, available_at, sender, delivery_id) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS mail_deliveries_leases
+ON mail_deliveries(lease_until) WHERE status = 'sending';
+CREATE INDEX IF NOT EXISTS mail_deliveries_expiry
+ON mail_deliveries(expires_at) WHERE status IN ('queued', 'sending');
+CREATE INDEX IF NOT EXISTS mail_deliveries_finished
+ON mail_deliveries(finished_at) WHERE finished_at IS NOT NULL;
 """
 
 

@@ -1,0 +1,149 @@
+"""Persistent mail outbox shared by the SSO API and delivery worker."""
+
+import json
+import sqlite3
+import time
+from dataclasses import dataclass
+from uuid import uuid4
+
+from .settings import Settings
+from .store import digest
+
+
+class MailConflict(Exception):
+    """A sender already used the delivery ID for a different message."""
+
+
+@dataclass(frozen=True)
+class MailJob:
+    sender: str
+    delivery_id: str
+    recipient: str
+    subject: str
+    body_text: str
+    body_html: str | None
+    attempts: int
+    expires_at: int
+    lease_token: str
+
+
+def configured(settings: Settings) -> bool:
+    if settings.mail_provider == "smtp":
+        return bool(settings.smtp_host and settings.smtp_from_email)
+    if settings.mail_provider == "resend":
+        return bool(settings.resend_api_key and (settings.resend_from_email or settings.smtp_from_email))
+    return False
+
+
+def _receipt(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    return {
+        "delivery_id": row["delivery_id"],
+        "status": row["status"],
+        "sent_at": row["finished_at"] if row["status"] == "sent" else None,
+    }
+
+
+def lookup(db: sqlite3.Connection, sender: str, delivery_id: str) -> dict | None:
+    return _receipt(db.execute(
+        "SELECT delivery_id, status, finished_at FROM mail_deliveries WHERE sender = ? AND delivery_id = ?",
+        (sender, delivery_id),
+    ).fetchone())
+
+
+def enqueue(
+    db: sqlite3.Connection, *, sender: str, delivery_id: str, recipient: str, subject: str,
+    body_text: str, body_html: str | None = None, expires_at: int | None = None, priority: int = 0,
+) -> dict:
+    """Record a message inside the caller's write transaction."""
+    payload_hash = digest(json.dumps(
+        [recipient, subject, body_text, body_html, expires_at, priority], separators=(",", ":"), ensure_ascii=False,
+    ))
+    now = int(time.time())
+    # Resend retains a provider idempotency key for 24 hours. Leave one hour
+    # for transport and clock tolerance so stale jobs cannot outlive that key.
+    expiry = min(expires_at, now + 23 * 3600) if expires_at is not None else now + 23 * 3600
+    db.execute(
+        """INSERT INTO mail_deliveries(
+            sender, delivery_id, payload_hash, recipient, subject, body_text, body_html,
+            priority, status, available_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+        ON CONFLICT(sender, delivery_id) DO NOTHING""",
+        (sender, delivery_id, payload_hash, recipient, subject, body_text, body_html, priority, now, expiry),
+    )
+    row = db.execute(
+        """SELECT delivery_id, payload_hash, status, finished_at FROM mail_deliveries
+        WHERE sender = ? AND delivery_id = ?""",
+        (sender, delivery_id),
+    ).fetchone()
+    if row["payload_hash"] != payload_hash:
+        raise MailConflict()
+    return _receipt(row)
+
+
+_FINISH = """UPDATE mail_deliveries SET status = :status, finished_at = :now,
+    recipient = NULL, subject = NULL, body_text = NULL, body_html = NULL,
+    lease_token = NULL, lease_until = NULL"""
+
+
+def cancel(db: sqlite3.Connection, sender: str, delivery_id: str) -> dict | None:
+    db.execute(
+        _FINISH + " WHERE sender = :sender AND delivery_id = :delivery_id AND status = 'queued'",
+        {"status": "canceled", "now": int(time.time()), "sender": sender, "delivery_id": delivery_id},
+    )
+    return lookup(db, sender, delivery_id)
+
+
+def claim(db: sqlite3.Connection, *, now: int, lease_seconds: int, max_attempts: int) -> MailJob | None:
+    db.execute(
+        _FINISH + """ WHERE status IN ('queued', 'sending') AND expires_at <= :now
+            AND (lease_until IS NULL OR lease_until <= :now)""",
+        {"status": "failed", "now": now},
+    )
+    db.execute(
+        _FINISH + """ WHERE attempts >= :max_attempts
+            AND (status = 'queued' OR (status = 'sending' AND lease_until <= :now))""",
+        {"status": "failed", "now": now, "max_attempts": max_attempts},
+    )
+    row = db.execute(
+        """SELECT sender, delivery_id, recipient, subject, body_text, body_html, attempts, expires_at
+        FROM mail_deliveries
+        WHERE (status = 'queued' AND available_at <= ?) OR (status = 'sending' AND lease_until <= ?)
+        ORDER BY priority DESC, available_at, sender, delivery_id LIMIT 1""",
+        (now, now),
+    ).fetchone()
+    if row is None:
+        return None
+    lease_token = uuid4().hex
+    db.execute(
+        """UPDATE mail_deliveries
+        SET status = 'sending', attempts = attempts + 1, lease_token = ?, lease_until = ?
+        WHERE sender = ? AND delivery_id = ?""",
+        (lease_token, now + lease_seconds, row["sender"], row["delivery_id"]),
+    )
+    values = dict(row)
+    values["attempts"] += 1
+    return MailJob(**values, lease_token=lease_token)
+
+
+def settle(
+    db: sqlite3.Connection, job: MailJob, *, now: int, sent: bool, retry_at: int | None = None,
+) -> bool:
+    condition = " WHERE sender = :sender AND delivery_id = :delivery_id AND lease_token = :token"
+    params = {"sender": job.sender, "delivery_id": job.delivery_id, "token": job.lease_token, "now": now}
+    if not sent and retry_at is not None and retry_at < job.expires_at:
+        result = db.execute(
+            """UPDATE mail_deliveries SET status = 'queued', available_at = :retry_at,
+                lease_token = NULL, lease_until = NULL""" + condition,
+            params | {"retry_at": retry_at},
+        )
+    else:
+        result = db.execute(
+            _FINISH + condition, params | {"status": "sent" if sent else "failed"},
+        )
+    return result.rowcount == 1
+
+
+def prune_receipts(db: sqlite3.Connection, before: int) -> None:
+    db.execute("DELETE FROM mail_deliveries WHERE finished_at < ?", (before,))
