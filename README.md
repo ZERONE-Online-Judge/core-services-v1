@@ -53,3 +53,5 @@ docker compose ps
 `session_token`으로는 브라우저의 `zoj_identity` HttpOnly 쿠키를 전달합니다. 계정 응답에는 `account_id`, `email`, `display_name`, `handle`, `is_service_master`가 포함됩니다. 세션과 토큰의 만료 시간은 UTC 유닉스 초입니다. 로그아웃이나 비밀번호 변경으로 원래 세션이 폐기되면 연결된 토큰도 폐기됩니다.
 
 메일 발송 요청을 재시도할 때는 같은 서비스 키와 `delivery_id`, 같은 요청 본문을 사용합니다. 상태는 `queued`, `sending`, `sent`, `failed`, `canceled`이며 `sent_at`과 선택 만료 값 `expires_at`은 유닉스 초입니다. 완료한 항목의 본문은 큐에서 지우고 발송 상태는 기본 30일 보관합니다.
+
+[동시 로그인·세션 확인·공통 메일 부하 테스트 결과 및 재현 절차](docs/load-test.md)
