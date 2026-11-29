@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
+import json
 import mimetypes
 import secrets
 import sqlite3
@@ -32,6 +33,11 @@ from .store import SESSION_SELECT, account_data, clean_expired, connect, digest,
 COOKIE = "zoj_identity"
 STATIC = Path(__file__).parent / "static"
 SIGNUP_PASSWORD_TTL_SECONDS = 600
+AVATAR_EMOJIS = frozenset(
+    emoji
+    for category in json.loads((STATIC / "avatar-emoji.json").read_text(encoding="utf-8"))
+    for emoji, _ in category["choices"]
+)
 
 # The slim runtime does not ship the system WOFF2 MIME mapping.
 mimetypes.add_type("font/woff2", ".woff2")
@@ -123,6 +129,7 @@ class AccessToken(Payload):
 class Profile(Payload):
     handle: str | None = Field(default=None, max_length=24)
     display_name: str | None = Field(default=None, max_length=120)
+    avatar_emoji: str | None = Field(default=None, max_length=24)
 
 
 class ClientProfile(SessionToken, Profile):
@@ -273,6 +280,7 @@ def clear_auth_cookie(response: Response, settings: Settings):
 
 def update_account(db: sqlite3.Connection, current: sqlite3.Row, changes: Profile):
     handle, name = current["handle"], current["display_name"]
+    avatar = current["avatar_emoji"]
     if changes.handle is not None:
         try:
             candidate = normalize_handle(changes.handle)
@@ -285,10 +293,14 @@ def update_account(db: sqlite3.Connection, current: sqlite3.Row, changes: Profil
         name = changes.display_name.strip()
         if not name or any(ord(char) < 32 for char in name):
             fail(422, "validation_error", "이름을 올바르게 입력해 주세요.")
+    if "avatar_emoji" in changes.model_fields_set:
+        avatar = changes.avatar_emoji
+        if avatar is not None and avatar not in AVATAR_EMOJIS:
+            fail(422, "invalid_avatar_emoji", "목록에서 이모지를 선택해 주세요.")
     try:
         db.execute(
-            "UPDATE accounts SET handle = ?, display_name = ? WHERE account_id = ?",
-            (handle, name, current["account_id"]),
+            "UPDATE accounts SET handle = ?, display_name = ?, avatar_emoji = ? WHERE account_id = ?",
+            (handle, name, avatar, current["account_id"]),
         )
     except sqlite3.IntegrityError:
         fail(409, "handle_taken", "이미 사용 중인 아이디입니다.")
@@ -300,6 +312,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.signing_key.get_secret_value().encode()
         if settings.signing_key else secrets.token_bytes(32)
     )
+    header_service_origins = {settings.home_origin} | {
+        settings.client_origins[client]
+        for client in ("contest", "editor")
+        if client in settings.client_origins
+    }
+    header_origins = header_service_origins | {settings.public_origin}
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -339,6 +357,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def require_origin(request: Request):
         if request.headers.get("origin") != settings.public_origin:
             fail(403, "origin_denied", "허용되지 않은 요청입니다.")
+
+    def allow_header_origin(request: Request, response: Response, *, required: bool = False):
+        origin = request.headers.get("origin")
+        if origin not in header_origins and (required or origin is not None):
+            fail(403, "origin_denied", "허용되지 않은 요청입니다.")
+        response.headers["Vary"] = "Origin"
+        if origin in header_service_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
 
     def verify_client(request: Request, expected, *, error_code="client_unauthorized"):
         scheme, _, presented = request.headers.get("authorization", "").partition(" ")
@@ -417,12 +444,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         })
 
     @app.get("/api/header-session")
-    def header_session(request: Request):
+    def header_session(request: Request, response: Response):
+        allow_header_origin(request, response)
         token = request.cookies.get(COOKIE)
         if not token:
             return envelope({"signed_in": False})
         with connect(settings.database_path) as db:
-            return envelope({"signed_in": bool(session_for_token(db, token, int(time.time())))})
+            account = session_for_token(db, token, int(time.time()))
+        if not account or not account["handle"]:
+            return envelope({"signed_in": False})
+        return envelope({
+            "signed_in": True,
+            "account": {field: account[field] for field in ("handle", "email", "avatar_emoji")},
+        })
+
+    @app.options("/api/header-session", include_in_schema=False)
+    @app.options("/api/header-session/logout", include_in_schema=False)
+    def header_preflight(request: Request):
+        response = Response(status_code=204)
+        allow_header_origin(request, response, required=True)
+        method = "POST" if request.url.path.endswith("/logout") else "GET"
+        requested_headers = {
+            header.strip().lower()
+            for header in request.headers.get("access-control-request-headers", "").split(",")
+            if header.strip()
+        }
+        if request.headers.get("access-control-request-method") != method or requested_headers - {"content-type"}:
+            fail(403, "origin_denied", "허용되지 않은 요청입니다.")
+        response.headers["Vary"] = "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+        response.headers["Access-Control-Allow-Methods"] = method
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        return response
 
     def request_otp(request: Request, *, identifier: str | None, target: str, purpose: str):
         require_origin(request)
@@ -566,7 +618,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def browser_account(request: Request):
         with connect(settings.database_path) as db:
             row = current_session(db, request, int(time.time()))
-            return envelope(account_data(row))
+            return envelope({**account_data(row), "avatar_emoji": row["avatar_emoji"]})
 
     @app.put("/api/account/profile")
     def browser_update_profile(payload: Profile, request: Request):
@@ -576,7 +628,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path, write=True) as db:
             row = current_session(db, request, now)
             update_account(db, row, payload)
-            return envelope(account_data(session_for_token(db, token, now)))
+            updated = session_for_token(db, token, now)
+            return envelope({**account_data(updated), "avatar_emoji": updated["avatar_emoji"]})
 
     def active_signup(db: sqlite3.Connection, account: sqlite3.Row, now: int) -> bool:
         return bool(db.execute(
@@ -620,13 +673,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.execute("DELETE FROM signup_password_enrollments WHERE session_id = ?", (account["session_id"],))
         return envelope({"saved": True})
 
-    @app.post("/api/account/logout")
-    def browser_logout(request: Request, response: Response):
-        require_origin(request)
+    def revoke_browser_session(request: Request, response: Response):
         with connect(settings.database_path, write=True) as db:
             db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(request.cookies.get(COOKIE, "")),))
         clear_auth_cookie(response, settings)
         return envelope({"revoked": True})
+
+    @app.post("/api/account/logout")
+    def browser_logout(request: Request, response: Response):
+        require_origin(request)
+        return revoke_browser_session(request, response)
+
+    @app.post("/api/header-session/logout")
+    def header_logout(request: Request, response: Response):
+        allow_header_origin(request, response, required=True)
+        return revoke_browser_session(request, response)
 
     def active_master(db, token):
         account = session_for_token(db, token, int(time.time()))

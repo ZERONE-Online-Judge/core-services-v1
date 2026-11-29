@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     display_name TEXT NOT NULL,
     handle TEXT UNIQUE COLLATE NOCASE,
+    avatar_emoji TEXT,
     password_hash TEXT,
     is_service_master INTEGER NOT NULL DEFAULT 0 CHECK (is_service_master IN (0, 1)),
     created_at INTEGER NOT NULL
@@ -133,6 +134,10 @@ def initialize(path: str | Path) -> None:
     with connect(path) as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA)
+    with connect(path, write=True) as connection:
+        columns = {column["name"] for column in connection.execute("PRAGMA table_info(accounts)")}
+        if "avatar_emoji" not in columns:
+            connection.execute("ALTER TABLE accounts ADD COLUMN avatar_emoji TEXT")
 
 
 def digest(value: str) -> str:

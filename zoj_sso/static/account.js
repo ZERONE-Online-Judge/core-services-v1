@@ -5,12 +5,112 @@ const keyList = document.querySelector('#key-list');
 const sections = Array.from(document.querySelectorAll('[data-section]'));
 const email = document.querySelector('#email');
 const handle = document.querySelector('#handle');
+const avatarPreview = document.querySelector('#profile-avatar-preview');
+const avatarPicker = document.querySelector('#avatar-picker');
+const avatarForm = document.querySelector('#avatar-form');
+const avatarChoices = document.querySelector('#avatar-choices');
+const saveAvatar = document.querySelector('#save-avatar');
+const avatarStatus = document.querySelector('#avatar-status');
+let selectedAvatar = null;
+let loadingAvatarChoices = false;
 let passwordChallenge;
 
 function displayProfile(profile) {
   email.value = profile.email;
   handle.value = profile.handle ?? '';
+  selectedAvatar = profile.avatar_emoji;
+  displayAvatar(selectedAvatar);
 }
+
+function displayAvatar(emoji) {
+  avatarPreview.textContent = emoji || handle.value.charAt(0).toUpperCase();
+}
+
+function announceAvatar(message, error = false) {
+  avatarStatus.textContent = message;
+  avatarStatus.dataset.error = String(error);
+  avatarStatus.hidden = !message;
+}
+
+function resetAvatarSelection() {
+  avatarForm.elements.avatar_emoji.value = selectedAvatar ?? '';
+  displayAvatar(selectedAvatar);
+}
+
+function buildAvatarChoices(categories) {
+  const fragment = document.createDocumentFragment();
+  for (const category of categories) {
+    const heading = document.createElement('h4');
+    heading.textContent = category.label;
+    const options = document.createElement('div');
+    options.className = 'avatar-grid';
+    for (const [emoji, name] of category.choices) {
+      const option = document.createElement('label');
+      option.className = 'avatar-option';
+      option.title = name;
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'avatar_emoji';
+      input.value = emoji;
+      input.setAttribute('aria-label', name);
+      const symbol = document.createElement('span');
+      symbol.setAttribute('aria-hidden', 'true');
+      symbol.textContent = emoji;
+      option.append(input, symbol);
+      options.append(option);
+    }
+    fragment.append(heading, options);
+  }
+  avatarChoices.replaceChildren(fragment);
+}
+
+async function loadAvatarChoices() {
+  if (loadingAvatarChoices) return;
+  loadingAvatarChoices = true;
+  announceAvatar('');
+  try {
+    const response = await fetch('/static/avatar-emoji.json');
+    if (!response.ok) throw new Error();
+    buildAvatarChoices(await response.json());
+    resetAvatarSelection();
+    saveAvatar.disabled = false;
+  } catch {
+    announceAvatar('이모지 목록을 불러오지 못했습니다. 다시 열어 주세요.', true);
+  } finally {
+    loadingAvatarChoices = false;
+  }
+}
+
+avatarPicker.addEventListener('toggle', () => {
+  if (avatarPicker.open && !avatarChoices.childElementCount) void loadAvatarChoices();
+  else if (avatarChoices.childElementCount) resetAvatarSelection();
+});
+
+avatarForm.addEventListener('change', () => {
+  displayAvatar(avatarForm.elements.avatar_emoji.value);
+  announceAvatar('');
+});
+
+avatarForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (saveAvatar.disabled) return;
+  const fieldset = avatarForm.querySelector('fieldset');
+  const avatar_emoji = avatarForm.elements.avatar_emoji.value || null;
+  saveAvatar.disabled = true;
+  fieldset.disabled = true;
+  announceAvatar('');
+  try {
+    displayProfile(await api('/api/account/profile', { method: 'PUT', body: { avatar_emoji } }));
+    avatarPicker.open = false;
+    avatarPicker.querySelector('summary').focus();
+    announceAvatar('프로필 이미지를 저장했습니다.');
+  } catch (error) {
+    announceAvatar(error.message, true);
+  } finally {
+    fieldset.disabled = false;
+    saveAvatar.disabled = false;
+  }
+});
 
 async function showSection(section) {
   for (const tab of sections) {

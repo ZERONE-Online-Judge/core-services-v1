@@ -8,11 +8,11 @@ from fastapi.testclient import TestClient
 from zoj_sso.credentials import hash_password
 from zoj_sso.main import COOKIE, create_app
 from zoj_sso.settings import Settings
-from zoj_sso.store import connect, digest
+from zoj_sso.store import connect, digest, initialize
 
 ORIGIN = "https://sso.zoj.kr"
 ORIGINS = {
-    "contest": "https://zoj.kr",
+    "contest": "https://contest.zoj.kr",
     "editor": "https://editor.zoj.kr",
     "problems": "https://problems.zoj.kr",
 }
@@ -314,7 +314,7 @@ def test_browser_and_backchannel_trust_boundaries(service):
     assert browser.get("/login?next=%2Faccount%3Fsection%3Dpassword", follow_redirects=False).headers["location"] == "/account?section=password"
 
 
-def test_header_session_reports_only_active_cookie_status(service):
+def test_header_session_reports_only_minimal_registered_account(service):
     browser, settings = service
     response = browser.get("/api/header-session", headers=service_auth("contest"))
     assert response.status_code == 200
@@ -323,14 +323,121 @@ def test_header_session_reports_only_active_cookie_status(service):
     assert not response.headers.get("set-cookie")
 
     otp(browser)
+    assert browser.get("/api/header-session").json() == {"data": {"signed_in": False}}
+    set_handle(browser, "test_identity")
     response = browser.get("/api/header-session")
-    assert response.json() == {"data": {"signed_in": True}}
+    assert response.json() == {"data": {
+        "signed_in": True,
+        "account": {"handle": "test_identity", "email": EMAIL, "avatar_emoji": None},
+    }}
     assert response.headers["cache-control"] == "no-store"
     assert not response.headers.get("set-cookie")
+    assert browser.cookies.get(COOKIE) not in response.text
 
     with connect(settings.database_path, write=True) as db:
         db.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) - 1,))
     assert browser.get("/api/header-session").json() == {"data": {"signed_in": False}}
+
+
+def test_avatar_profile_handles_pick_reject_and_reset(service):
+    browser, _ = service
+    otp(browser)
+    set_handle(browser, "test_avatar")
+    profile = "/api/account/profile"
+    picker = browser.get("/static/avatar-emoji.json").json()
+    choices = {emoji for group in picker for emoji, _ in group["choices"]}
+    assert len(choices) == 80
+    update = browser.put(profile, headers=BROWSER, json={"avatar_emoji": "🦦"})
+    assert update.status_code == 200
+    assert update.json()["data"]["avatar_emoji"] == "🦦"
+    for invalid in ("", "hello", "🐶🐱"):
+        response = browser.put(profile, headers=BROWSER, json={"avatar_emoji": invalid})
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_avatar_emoji"
+    # Older clients can still update fields without resetting the saved emoji.
+    browser.put(profile, headers=BROWSER, json={"display_name": "기존 이름"})
+    assert browser.get("/api/account").json()["data"]["avatar_emoji"] == "🦦"
+    assert browser.get("/api/header-session").json()["data"]["account"]["avatar_emoji"] == "🦦"
+    assert browser.put(profile, headers=BROWSER, json={"avatar_emoji": None}).json()["data"]["avatar_emoji"] is None
+    assert browser.get("/api/header-session").json()["data"]["account"]["avatar_emoji"] is None
+
+
+def test_header_session_cors_is_limited_to_trusted_service_origins(service):
+    browser, settings = service
+    path = "/api/header-session"
+    otp(browser)
+    set_handle(browser, "test_cors")
+
+    for origin in (settings.home_origin, ORIGINS["contest"], ORIGINS["editor"]):
+        response = browser.get(path, headers={"Origin": origin})
+        assert response.status_code == 200
+        assert response.json()["data"]["account"]["handle"] == "test_cors"
+        assert response.headers["Access-Control-Allow-Origin"] == origin
+        assert response.headers["Access-Control-Allow-Credentials"] == "true"
+        assert response.headers["Vary"] == "Origin"
+        assert browser.get("/api/account", headers={"Origin": origin}).headers.get("Access-Control-Allow-Origin") is None
+
+    for origin in ("null", ORIGINS["problems"], "https://unregistered.zoj.kr", ORIGINS["editor"] + ".example"):
+        response = browser.get(path, headers={"Origin": origin})
+        assert response.status_code == 403
+        assert "Access-Control-Allow-Origin" not in response.headers
+        assert EMAIL not in response.text
+
+
+def test_header_logout_checks_origin_revokes_shared_session_and_clears_cookie(service):
+    browser, settings = service
+    otp(browser)
+    set_handle(browser, "test_logout")
+    token = browser.cookies.get(COOKIE)
+    assert call(browser, "contest", "session", {"session_token": token}).status_code == 200
+    logout = "/api/header-session/logout"
+
+    for headers in ({}, {"Origin": ORIGINS["problems"]}, {"Origin": "null"}):
+        assert browser.post(logout, headers=headers).status_code == 403
+        assert browser.cookies.get(COOKIE) == token
+    home = {"Origin": settings.home_origin}
+    preflight = browser.options(logout, headers={
+        **home, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Content-Type",
+    })
+    assert preflight.status_code == 204
+    assert preflight.headers["Access-Control-Allow-Origin"] == settings.home_origin
+    assert preflight.headers["Access-Control-Allow-Credentials"] == "true"
+    assert preflight.headers["Access-Control-Allow-Methods"] == "POST"
+    assert browser.options(logout, headers={
+        **home, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Authorization",
+    }).status_code == 403
+
+    response = browser.post(logout, headers=home)
+    assert response.json() == {"data": {"revoked": True}}
+    assert response.headers["Access-Control-Allow-Origin"] == settings.home_origin
+    assert response.headers["Access-Control-Allow-Credentials"] == "true"
+    assert "Max-Age=0" in response.headers["Set-Cookie"]
+    assert "HttpOnly" in response.headers["Set-Cookie"]
+    assert browser.get("/api/header-session").json() == {"data": {"signed_in": False}}
+    assert call(browser, "contest", "session", {"session_token": token}).status_code == 401
+
+
+def test_add_avatar_column_preserves_existing_accounts(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    with connect(path, write=True) as db:
+        db.execute(
+            "CREATE TABLE accounts (account_id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, "
+            "display_name TEXT NOT NULL, handle TEXT UNIQUE, password_hash TEXT, "
+            "is_service_master INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)"
+        )
+        db.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?, ?)", (
+            "legacy-id", EMAIL, "대회 표시 이름", "legacy_user", None, 1, 100,
+        ))
+    initialize(path)
+    with connect(path, write=True) as db:
+        assert db.execute("SELECT avatar_emoji FROM accounts").fetchone()[0] is None
+        db.execute("UPDATE accounts SET avatar_emoji = ?", ("🦦",))
+    initialize(path)
+    with connect(path) as db:
+        account = db.execute("SELECT * FROM accounts").fetchone()
+        assert (account["handle"], account["display_name"], account["is_service_master"], account["avatar_emoji"]) == (
+            "legacy_user", "대회 표시 이름", 1, "🦦",
+        )
 
 
 def test_shared_account_keeps_a_validated_service_return(service):
