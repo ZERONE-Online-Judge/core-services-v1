@@ -11,7 +11,7 @@ cp .env.example .env
 chmod 600 .env
 # 사이트 주소, 서비스 키, SMTP 또는 Resend 설정을 .env에 입력합니다.
 docker compose config --quiet
-docker compose build sso
+docker compose build sso judge
 docker compose run --rm --no-deps -T sso python -m tools.check_cutover
 docker compose up -d --no-build --wait
 docker compose ps

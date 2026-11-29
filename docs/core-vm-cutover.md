@@ -18,7 +18,7 @@ SSO 및 Judge 주소는 운영 예시입니다. 실제 DNS와 인증서를 준�
 
 ## 환경 변수 확인
 
-`.env.example`을 운영 VM의 `.env`로 복사하고 파일 권한을 `600`으로 설정합니다. `CORE_IMAGE`는 이번 릴리스의 고유 태그로 지정하고 이전 태그도 보관합니다. 계정·메일과 Judge의 볼륨은 각각 `identity-data`, `judge-data`입니다. 기존 VM에서 이전하는 경우 복구에 사용할 볼륨 이름을 유지하도록 Compose 프로젝트 이름 `zoj-sso`를 그대로 씁니다.
+`.env.example`을 운영 VM의 `.env`로 복사하고 파일 권한을 `600`으로 설정합니다. `CORE_SSO_IMAGE`와 `CORE_JUDGE_IMAGE`에 배포할 이미지의 고유 태그를 기록하고 이전 태그도 보관합니다. 이 값을 비워 두면 공통 `CORE_IMAGE`를 사용합니다. 계정·메일과 Judge의 볼륨은 각각 `identity-data`, `judge-data`입니다. 기존 VM에서 이전하는 경우 복구에 사용할 볼륨 이름을 유지하도록 Compose 프로젝트 이름 `zoj-sso`를 그대로 씁니다.
 
 | 공유하는 값 | 대응 설정 |
 | --- | --- |
@@ -36,11 +36,33 @@ SSO 및 Judge 주소는 운영 예시입니다. 실제 DNS와 인증서를 준�
 
 ```sh
 docker compose config --quiet
-docker compose build sso
+docker compose build sso judge
 docker compose run --rm --no-deps -T sso python -m tools.check_cutover
 ```
 
 이 명령은 컨테이너에 적용될 설정의 형식과 등록된 서비스 범위를 확인합니다. 각 제품의 키 일치 여부, DNS·TLS·방화벽 및 메일 제공자는 실제 통합 확인 단계에서 검증합니다.
+
+## 서비스별 배포
+
+SSO와 메일만 갱신할 때는 `CORE_SSO_IMAGE`를 새 태그로 바꿉니다. 기존 `CORE_JUDGE_IMAGE` 태그는 그대로 사용합니다. SSO 설정 검사와 두 프로세스의 기동을 확인합니다.
+
+```sh
+docker compose config --quiet
+docker compose build sso
+docker compose run --rm --no-deps -T sso python -m tools.check_cutover --scope sso
+docker compose up -d --no-build --no-deps --wait sso mail-worker
+```
+
+Judge만 갱신할 때는 `CORE_JUDGE_IMAGE`를 새 태그로 바꾸고 다음 명령을 실행합니다. Judge 오리진과 서비스 키, 관리 키, 에이전트 키를 모두 검사합니다.
+
+```sh
+docker compose config --quiet
+docker compose build judge
+docker compose run --rm --no-deps -T judge python -m tools.check_cutover --scope judge
+docker compose up -d --no-build --no-deps --wait judge
+```
+
+처음 연결할 때는 전체 설정을 확인하기 위해 범위 옵션 없이 `tools.check_cutover`를 실행합니다. 서비스별 롤백에는 복구할 이미지 태그를 지정하고 해당 서비스만 재시작합니다.
 
 ## 기존 계정과 작업 전환
 

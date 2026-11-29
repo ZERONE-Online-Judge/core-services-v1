@@ -2,7 +2,7 @@ name: zoj-sso
 
 x-runtime: &runtime
   build: .
-  image: ${CORE_IMAGE:-zoj-sso:local}
+  image: ${CORE_SSO_IMAGE:-${CORE_IMAGE:-zoj-sso:local}}
   env_file: ${SSO_ENV_FILE:-.env}
   environment:
     SSO_DATABASE_PATH: /data/identity.sqlite3
@@ -39,6 +39,7 @@ services:
 
   judge:
     <<: *runtime
+    image: ${CORE_JUDGE_IMAGE:-${CORE_IMAGE:-zoj-sso:local}}
     command: [uvicorn, zoj_judge.main:app, --host, 0.0.0.0, --port, '8182']
     environment:
       JUDGE_DATABASE_PATH: /data/judge.sqlite3
