@@ -165,9 +165,13 @@
       </form>
     </dialog>
 
-    <dialog class="account-dialog compact-dialog" id="handle-dialog" aria-labelledby="handle-dialog-title">
+    <dialog class="account-dialog compact-dialog" id="handle-dialog" aria-labelledby="handle-dialog-title"
+      aria-describedby="handle-change-limit">
       <div class="dialog-heading">
-        <h2 id="handle-dialog-title" tabindex="-1">아이디 변경</h2>
+        <div>
+          <h2 id="handle-dialog-title" tabindex="-1">아이디 변경</h2>
+          <p id="handle-change-limit">아이디는 30일에 한 번만 변경할 수 있습니다.</p>
+        </div>
       </div>
       <form id="handle-change-form">
         <div id="handle-entry" class="field dialog-content">
@@ -182,10 +186,9 @@
             <div><dt>현재 아이디</dt><dd id="handle-before"></dd></div>
             <div><dt>새 아이디</dt><dd id="handle-after"></dd></div>
           </dl>
-          <p class="handle-warning">이전 아이디로는 로그인할 수 없습니다. 변경 후 30일 동안 아이디를 다시 바꿀 수 없습니다.</p>
+          <p class="handle-warning">변경하면 이전 아이디로는 로그인할 수 없습니다.</p>
         </div>
         <div id="handle-cooldown" class="dialog-content" hidden>
-          <p>아이디는 30일에 한 번 변경할 수 있습니다.</p>
           <p class="hint">다음 변경 가능 <time id="handle-available-at"></time></p>
         </div>
         <p id="handle-dialog-status" class="notice dialog-status" role="status" hidden></p>
