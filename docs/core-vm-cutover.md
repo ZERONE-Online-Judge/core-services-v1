@@ -14,7 +14,7 @@
 
 SSO 및 Judge 주소는 운영 예시입니다. 실제 DNS와 인증서를 준비하거나 배정할 HTTPS 주소를 확정한 뒤, 관련 프론트·API·에이전트 설정을 함께 맞춥니다. Core 호스트의 포트는 기본적으로 루프백 주소에서만 열립니다. 같은 VM에서 호스트 네트워크를 사용하는 Admin API는 `http://127.0.0.1:8180/api`와 `http://127.0.0.1:8182/api`로 연결합니다. Admin 웹 프록시는 쿠키와 브라우저 `Origin`을 전달합니다.
 
-공개 SSO TLS 서버는 [Nginx 설정](../deploy/nginx/sso-locations.conf)을 적용하거나 사용 중인 프록시에 같은 경로 제한을 설정합니다. 공개 호스트의 `/api/internal/admin/*`는 `404`를 반환하며 Admin API는 루프백으로 직접 접근합니다. 클라이언트 IP 제한을 적용할 때는 컨테이너에서 확인한 프록시 주소만 Uvicorn `FORWARDED_ALLOW_IPS`에서 신뢰하도록 설정합니다. Judge 프록시의 요청 크기와 읽기 제한 시간은 배포한 Judge의 자료 파일 한도와 장기 폴링 시간에 맞춥니다.
+공개 SSO TLS 서버는 [Nginx 설정](../deploy/nginx/sso-locations.conf)을 적용하거나 사용 중인 프록시에 같은 경로 제한을 설정합니다. 공개 호스트의 `/api/internal/admin/*`는 `404`를 반환하며 Admin API는 루프백으로 직접 접근합니다. 클라이언트 IP 제한을 적용할 때는 컨테이너에서 확인한 프록시 주소만 Uvicorn `FORWARDED_ALLOW_IPS`에서 신뢰하도록 설정합니다. [Judge Nginx 예시](../deploy/nginx/judge-server.conf)를 적용하고, 제품과 에이전트가 있는 네트워크에서 접근하도록 방화벽을 구성합니다. Judge 프록시의 요청 크기와 읽기 제한 시간은 배포한 Judge의 자료 파일 한도와 장기 폴링 시간에 맞춥니다.
 
 ## 환경 변수 확인
 
