@@ -480,6 +480,12 @@ def test_header_session_reports_only_minimal_registered_account(service):
     assert browser.cookies.get(COOKIE) not in response.text
 
     with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET is_service_master = 1 WHERE email = ?", (EMAIL,))
+    assert browser.get("/api/header-session").json()["data"] == {
+        **response.json()["data"], "can_access_admin": True,
+    }
+
+    with connect(settings.database_path, write=True) as db:
         db.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) - 1,))
     assert browser.get("/api/header-session").json() == {"data": {"signed_in": False}}
 

@@ -509,6 +509,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         if not account["handle"]:
             result["handle_required"] = True
+        elif account["is_service_master"]:
+            result["can_access_admin"] = True
         return envelope(result)
 
     @app.options("/api/header-session", include_in_schema=False)
