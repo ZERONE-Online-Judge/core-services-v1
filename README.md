@@ -1,22 +1,29 @@
 # ZOJ SSO
 
-ZOJ, Editor, Problems의 공통 계정과 로그인 세션을 별도 데이터베이스에 저장합니다. 서비스별 문제, 참가자 권한, 편집 프로젝트 데이터는 각 서비스가 운영합니다. SSO는 로그인과 프로필, 공유 관리자 플래그를 관리합니다.
+ZOJ, Editor, Problems의 공통 계정과 로그인 세션을 별도 VM의 데이터베이스에 저장합니다. 같은 VM에서 세 서비스의 메일 발송도 처리합니다. 각 서비스는 문제, 참가자 권한, 편집 프로젝트를 관리합니다.
 
-## 실행 설정
+## Docker Compose로 실행
 
 `.env.example`에 환경 변수의 형식을 정리했습니다. `SSO_SIGNING_KEY`와 `SSO_CLIENT_SECRETS`의 세 서비스 키는 각각 다른 32자 이상의 난수로 발급합니다. 각 서비스에는 해당 서비스의 키만 설정합니다.
 
 ```sh
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python -m uvicorn zoj_sso.main:app --host 0.0.0.0 --port 8180
+cp .env.example .env
+chmod 600 .env
+# 사이트 주소, 서비스 키, SMTP 또는 Resend 설정을 .env에 입력합니다.
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
 ```
 
-운영에서는 HTTPS를 사용하는 주소를 등록합니다. ZOJ의 신뢰된 서비스들이 다른 서브도메인에서 동작하므로 `SSO_COOKIE_DOMAIN=.zoj.kr`을 설정합니다. SMTP는 STARTTLS 포트 587을 기본으로 사용합니다. 컨테이너의 `/data`에는 SSO 전용 영속 볼륨을 마운트합니다. 별도 VM에서는 데이터베이스 파일과 백업을 SSO 운영 계정만 읽도록 설정합니다.
+`sso`는 로그인·계정·세션·메일 접수 API를 제공합니다. `mail-worker`는 메일 큐에서 메시지를 꺼내 발송합니다. 두 컨테이너는 VM의 `identity-data` 영속 볼륨에 있는 `/data/identity.sqlite3`을 공유합니다. 이 볼륨과 데이터베이스 백업에는 계정 정보와 아직 발송하지 않은 메일이 들어갑니다.
+
+운영 HTTPS 주소와 `SSO_COOKIE_DOMAIN=.zoj.kr`을 설정합니다. 기본 호스트 공개 주소는 `127.0.0.1:8180`이므로 VM의 HTTPS 프록시를 이 포트에 연결합니다. 개발 VM의 VPN 미리보기에서는 `SSO_BIND_ADDRESS=0.0.0.0`을 설정하고 브라우저에서 접속할 주소를 `SSO_PUBLIC_ORIGIN`과 각 서비스 주소에 등록합니다. 기존 계정을 가져올 때는 첫 Compose 기동 전에 [이전 절차](docs/migration.md)를 진행합니다.
+
+`SSO_MAIL_PROVIDER=smtp`는 기존 SMTP 발송을 사용합니다. STARTTLS 포트 587이 기본입니다. `SSO_MAIL_PROVIDER=resend`는 기존 Resend 키와 발신 주소를 사용합니다. 워커는 기본 4개 동시 발송을 처리합니다. `SSO_RESEND_RATE_PER_SECOND`는 기본 초당 10건이며 실제 팀 한도에 맞춰 조정할 수 있습니다. 로그인 코드를 우선 처리하고 유효 시간이 지난 코드는 발송하지 않습니다. 메일 큐의 `sent`는 발송 제공자가 접수한 상태입니다. SMTP는 제공자 접수 직후 워커가 중단되면 재시도 과정에서 중복 전달될 수 있습니다.
 
 대회장처럼 여러 참가자가 같은 IP를 공유할 수 있어 인증 종류별 IP 제한을 10분당 120건으로 설정했습니다. `SSO_AUTH_REQUESTS_PER_ADDRESS`로 조정할 수 있으며 계정별 제한도 함께 적용합니다. 프록시 뒤에서 실행할 때는 신뢰하는 프록시 주소에서 전달한 클라이언트 IP만 사용하도록 Uvicorn을 설정합니다.
 
-개발 환경에서는 동일한 호스트의 다른 포트에서 로컬 서비스를 실행하면 호스트 전용 쿠키로 로그인할 수 있습니다. 브라우저가 실제로 접속하는 호스트와 포트를 `SSO_PUBLIC_ORIGIN` 및 `SSO_CLIENT_ORIGINS`에 지정합니다. SMTP 없이 검증하는 경우 개발 환경에서만 `SSO_ALLOW_DEMO_OTP=true`를 설정해 인증 코드를 화면에 표시할 수 있습니다.
+개발 환경에서는 동일한 호스트의 다른 포트에서 로컬 서비스를 실행하면 호스트 전용 쿠키로 로그인할 수 있습니다. SMTP 없이 로그인만 확인하는 경우 개발 환경에서만 `SSO_ALLOW_DEMO_OTP=true`를 사용합니다. 이 경우 `docker compose up -d --build sso`로 SSO만 실행할 수 있습니다.
 
 ## 브라우저 연결
 
@@ -39,5 +46,10 @@ python -m venv .venv
 | `/accounts/by-email` | `email` | 등록 계정 |
 | `/accounts/by-handle` | `handle` | 등록 계정 |
 | `/accounts/{account_id}` | 없음 | 등록 계정 |
+| `/mail` | `delivery_id`, `recipient`, `subject`, `body_text`, 선택 `body_html`, `expires_at` | 메일 접수 및 발송 상태 |
+| `/mail/{delivery_id}` | 없음 | 해당 서비스의 발송 상태 |
+| `/mail/{delivery_id}/cancel` | 없음 | 대기 중인 발송 취소 및 현재 상태 |
 
 `session_token`으로는 브라우저의 `zoj_identity` HttpOnly 쿠키를 전달합니다. 계정 응답에는 `account_id`, `email`, `display_name`, `handle`, `is_service_master`가 포함됩니다. 세션과 토큰의 만료 시간은 UTC 유닉스 초입니다. 로그아웃이나 비밀번호 변경으로 원래 세션이 폐기되면 연결된 토큰도 폐기됩니다.
+
+메일 발송 요청을 재시도할 때는 같은 서비스 키와 `delivery_id`, 같은 요청 본문을 사용합니다. 상태는 `queued`, `sending`, `sent`, `failed`, `canceled`이며 `sent_at`과 선택 만료 값 `expires_at`은 유닉스 초입니다. 완료한 항목의 본문은 큐에서 지우고 발송 상태는 기본 30일 보관합니다.

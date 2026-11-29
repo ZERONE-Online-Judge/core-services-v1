@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
@@ -48,6 +49,15 @@ class Settings(BaseSettings):
     smtp_from_email: str | None = None
     smtp_use_tls: bool = True
     smtp_timeout_seconds: int = Field(default=15, ge=1, le=60)
+    mail_provider: Literal["smtp", "resend"] = "smtp"
+    resend_api_key: SecretStr | None = None
+    resend_from_email: str | None = None
+    resend_api_url: str = "https://api.resend.com"
+    resend_rate_per_second: float = Field(default=10, ge=0, le=1000)
+    mail_poll_seconds: float = Field(default=0.5, ge=0.1, le=30)
+    mail_max_attempts: int = Field(default=5, ge=1, le=20)
+    mail_receipt_ttl_seconds: int = Field(default=30 * 24 * 3600, ge=86400, le=90 * 86400)
+    mail_concurrency: int = Field(default=4, ge=1, le=16)
 
     @model_validator(mode="after")
     def validate_configuration(self):
@@ -81,6 +91,15 @@ class Settings(BaseSettings):
             )
         ):
             raise ValueError("SSO passkey RP ID must cover the public SSO host")
+        resend = urlsplit(self.resend_api_url)
+        if (
+            resend.scheme not in {"http", "https"} or not resend.hostname
+            or resend.username or resend.password or resend.query or resend.fragment
+            or (self.env == "production" and self.mail_provider == "resend" and resend.scheme != "https")
+        ):
+            raise ValueError("Use a fixed Resend API URL and HTTPS in production")
+        if 0 < self.resend_rate_per_second < 1:
+            raise ValueError("Use 0 to disable pacing or at least 1 Resend request per second")
         if self.env == "production":
             if self.allow_demo_otp:
                 raise ValueError("Demo OTP cannot be enabled in production")

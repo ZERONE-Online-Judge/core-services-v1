@@ -1,24 +1,22 @@
 from contextlib import asynccontextmanager
-from email.message import EmailMessage
 import hashlib
 import hmac
 import secrets
-import smtplib
-import ssl
 import sqlite3
 import time
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Path as PathParameter, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from webauthn.helpers.exceptions import WebAuthnException
 
-from . import passkeys
+from . import mail, passkeys
 from .credentials import (
     email_address,
     hash_password,
@@ -126,6 +124,26 @@ class HandleLookup(Payload):
     handle: str = Field(min_length=1, max_length=24)
 
 
+DELIVERY_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+DeliveryId = Annotated[str, PathParameter(pattern=DELIVERY_ID_PATTERN)]
+
+
+class MailSubmission(Payload):
+    delivery_id: str = Field(pattern=DELIVERY_ID_PATTERN)
+    recipient: EmailStr
+    subject: str = Field(min_length=1, max_length=255)
+    body_text: str = Field(max_length=262144)
+    body_html: str | None = Field(default=None, max_length=262144)
+    expires_at: int | None = Field(default=None, ge=0, le=2**63 - 1)
+
+    @field_validator("subject")
+    @classmethod
+    def clean_subject(cls, value: str) -> str:
+        if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("Invalid mail subject")
+        return value
+
+
 def safe_path(path: str | None) -> str:
     if not path or len(path) > 2048 or path[0] != "/":
         return "/"
@@ -148,30 +166,6 @@ def destination(settings: Settings, client: str | None, path: str | None) -> str
     if not origin:
         fail(400, "unknown_client", "등록되지 않은 서비스입니다.")
     return origin + safe_path(path)
-
-
-def send_code(settings: Settings, email: str, code: str, purpose: str) -> None:
-    if settings.allow_demo_otp:
-        return
-    if not settings.smtp_host or not settings.smtp_from_email:
-        fail(503, "mail_unavailable", "인증 메일 전송이 아직 설정되지 않았습니다.")
-    action = "비밀번호 설정" if purpose == "password" else "로그인"
-    message = EmailMessage()
-    message["From"] = settings.smtp_from_email
-    message["To"] = email
-    message["Subject"] = f"[ZOJ] {action} 인증 코드"
-    message.set_content(f"인증 코드: {code}\n유효 시간: {settings.otp_ttl_seconds // 60}분")
-    try:
-        with smtplib.SMTP(
-            settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds
-        ) as smtp:
-            if settings.smtp_use_tls:
-                smtp.starttls(context=ssl.create_default_context())
-            if settings.smtp_username and settings.smtp_password:
-                smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
-            smtp.send_message(message)
-    except (OSError, smtplib.SMTPException) as error:
-        raise SsoError(503, "mail_unavailable", "인증 메일을 전송할 수 없습니다.") from error
 
 
 def rate_limit(db: sqlite3.Connection, key: str, count: int, window: int, now: int):
@@ -318,6 +312,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health")
     @app.get("/api/health")
     def health():
+        try:
+            with connect(settings.database_path) as db:
+                db.execute("SELECT account_id FROM accounts LIMIT 1").fetchone()
+        except sqlite3.Error:
+            fail(503, "database_unavailable", "공통 계정 데이터베이스를 확인할 수 없습니다.")
         return envelope({"service": "zoj-sso", "status": "ok"})
 
     @app.get("/", include_in_schema=False)
@@ -351,8 +350,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         challenge = secrets.token_urlsafe(24)
         code = f"{secrets.randbelow(1_000_000):06d}"
         session_id = None
-        if not settings.allow_demo_otp and not (settings.smtp_host and settings.smtp_from_email):
+        if not settings.allow_demo_otp and not mail.configured(settings):
             fail(503, "mail_unavailable", "인증 메일 전송이 아직 설정되지 않았습니다.")
+        expires_at = now + settings.otp_ttl_seconds
         with connect(settings.database_path, write=True) as db:
             clean_expired(db, now)
             if purpose == "password":
@@ -366,15 +366,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.execute(
                 "INSERT INTO otp_challenges(challenge_hash,email,code_hash,destination,purpose,session_id,expires_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (digest(challenge), email, otp_digest(challenge, code), target, purpose, session_id, now + settings.otp_ttl_seconds),
+                (digest(challenge), email, otp_digest(challenge, code), target, purpose, session_id, expires_at),
             )
-        if email:
-            try:
-                send_code(settings, email, code, purpose)
-            except SsoError:
-                with connect(settings.database_path, write=True) as db:
-                    db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (digest(challenge),))
-                raise
+            if email and not settings.allow_demo_otp:
+                action = "비밀번호 설정" if purpose == "password" else "로그인"
+                mail.enqueue(
+                    db, sender="sso", delivery_id=uuid4().hex, recipient=email,
+                    subject=f"[ZOJ] {action} 인증 코드",
+                    body_text=f"인증 코드: {code}\n유효 시간: {settings.otp_ttl_seconds // 60}분",
+                    expires_at=expires_at, priority=100,
+                )
         return envelope({
             "challenge_id": challenge,
             "expires_in": settings.otp_ttl_seconds,
@@ -630,8 +631,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/services/{client}/session")
     def service_session(client: str, payload: ClientSession, request: Request):
         require_client(client, request)
-        now = int(time.time())
+        if not payload.issue_access_token:
+            with connect(settings.database_path) as db:
+                row = db.execute(
+                    SESSION_SELECT + " JOIN client_sessions AS links ON links.session_id = sessions.session_id "
+                    "WHERE sessions.token_hash = ? AND links.client = ? AND sessions.expires_at > ?",
+                    (digest(payload.session_token), client, int(time.time())),
+                ).fetchone()
+                if row:
+                    return envelope(account_data(row, session=True))
         with connect(settings.database_path, write=True) as db:
+            now = int(time.time())
             row = session_for_token(db, payload.session_token, now)
             if not row:
                 not_signed_in()
@@ -695,6 +705,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 not_signed_in()
             update_account(db, row, payload)
             return envelope(account_data(session_for_token(db, payload.session_token, now), session=True))
+
+    @app.post("/api/services/{client}/mail", status_code=202)
+    def service_mail_submit(client: str, payload: MailSubmission, request: Request):
+        require_client(client, request)
+        if not mail.configured(settings):
+            fail(503, "mail_unavailable", "서비스 메일 발송이 설정되지 않았습니다.")
+        with connect(settings.database_path, write=True) as db:
+            try:
+                return envelope(mail.enqueue(db, sender=client, **payload.model_dump()))
+            except mail.MailConflict:
+                fail(409, "mail_delivery_conflict", "발송 ID에 저장된 메일과 내용이 다릅니다.")
+
+    @app.post("/api/services/{client}/mail/{delivery_id}")
+    def service_mail_receipt(client: str, delivery_id: DeliveryId, request: Request):
+        require_client(client, request)
+        with connect(settings.database_path) as db:
+            receipt = mail.lookup(db, client, delivery_id)
+        if receipt is None:
+            fail(404, "mail_not_found", "발송 내역을 찾을 수 없습니다.")
+        return envelope(receipt)
+
+    @app.post("/api/services/{client}/mail/{delivery_id}/cancel")
+    def service_mail_cancel(client: str, delivery_id: DeliveryId, request: Request):
+        require_client(client, request)
+        with connect(settings.database_path, write=True) as db:
+            receipt = mail.cancel(db, client, delivery_id)
+        if receipt is None:
+            fail(404, "mail_not_found", "발송 내역을 찾을 수 없습니다.")
+        return envelope(receipt)
 
     def find_account(column: str, value: str):
         with connect(settings.database_path) as db:

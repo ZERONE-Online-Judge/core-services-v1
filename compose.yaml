@@ -1,0 +1,41 @@
+name: zoj-sso
+
+x-runtime: &runtime
+  build: .
+  image: zoj-sso:local
+  env_file: ${SSO_ENV_FILE:-.env}
+  environment:
+    SSO_DATABASE_PATH: /data/identity.sqlite3
+  volumes:
+    - identity-data:/data
+  restart: unless-stopped
+  init: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+
+services:
+  sso:
+    <<: *runtime
+    ports:
+      - "${SSO_BIND_ADDRESS:-127.0.0.1}:${SSO_HOST_PORT:-8180}:8180"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/health', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  mail-worker:
+    <<: *runtime
+    command: [python, -m, zoj_sso.mail_worker]
+    depends_on:
+      sso:
+        condition: service_healthy
+    stop_grace_period: 90s
+
+volumes:
+  identity-data:

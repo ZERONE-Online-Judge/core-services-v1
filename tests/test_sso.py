@@ -82,6 +82,8 @@ def test_otp_opens_all_services_and_checks_audience(service):
     assert call(browser, "editor", "access-token/introspect", {"access_token": token}).status_code == 401
     assert call(browser, "contest", "session", {"session_token": session_token}).status_code == 200
     assert call(browser, "contest", f"sessions/{session_id}/introspect").status_code == 200
+    with connect(settings.database_path, write=True):
+        assert call(browser, "contest", "session", {"session_token": session_token}).status_code == 200
     with connect(settings.database_path) as db:
         assert db.execute("SELECT token_hash FROM sessions").fetchone()[0] == digest(session_token)
         assert db.execute("SELECT token_hash FROM access_tokens").fetchone()[0] == digest(token)
