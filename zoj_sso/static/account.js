@@ -1,22 +1,15 @@
 import { accountRoute, api, configuration, credentialJson, notice, passkeysAvailable, requestOptions } from './shared.js';
 
-const profileForm = document.querySelector('#profile-form');
 const passwordForm = document.querySelector('#password-form');
 const keyList = document.querySelector('#key-list');
 const sections = Array.from(document.querySelectorAll('[data-section]'));
-const name = document.querySelector('#name');
 const email = document.querySelector('#email');
 const handle = document.querySelector('#handle');
 let passwordChallenge;
 
 function displayProfile(profile) {
-  name.value = profile.display_name;
   email.value = profile.email;
   handle.value = profile.handle ?? '';
-  handle.readOnly = Boolean(profile.handle);
-  document.querySelector('#handle-hint').textContent = profile.handle
-    ? '모든 ZOJ 서비스에서 사용하는 로그인 아이디입니다.'
-    : '영문, 숫자, 밑줄로 3~24자를 입력하세요. 저장한 아이디는 로그인에도 사용하며 변경할 수 없습니다.';
 }
 
 async function showSection(section) {
@@ -89,16 +82,6 @@ async function withButton(button, action) {
     button.disabled = false;
   }
 }
-
-profileForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  void withButton(event.submitter, async () => {
-    const body = { display_name: name.value };
-    if (!handle.readOnly && handle.value.trim()) body.handle = handle.value;
-    displayProfile(await api('/api/account/profile', { method: 'PUT', body }));
-    notice('프로필을 저장했습니다.');
-  });
-});
 
 document.querySelector('#request-password-code').addEventListener('click', (event) => {
   void withButton(event.currentTarget, async () => {

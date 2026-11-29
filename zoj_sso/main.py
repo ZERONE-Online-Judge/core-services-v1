@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, Path as PathParameter, Request, Response
@@ -31,6 +31,7 @@ from .store import SESSION_SELECT, account_data, clean_expired, connect, digest,
 
 COOKIE = "zoj_identity"
 STATIC = Path(__file__).parent / "static"
+SIGNUP_PASSWORD_TTL_SECONDS = 600
 
 # The slim runtime does not ship the system WOFF2 MIME mapping.
 mimetypes.add_type("font/woff2", ".woff2")
@@ -54,6 +55,10 @@ def invalid_credentials():
 
 def not_signed_in():
     fail(401, "authentication_required", "ZOJ 로그인이 필요합니다.")
+
+
+def handle_required():
+    fail(401, "account_handle_required", "ZOJ 아이디를 등록해 주세요.")
 
 
 def account_missing():
@@ -87,6 +92,10 @@ class OtpProof(Payload):
 
 
 class PasswordProof(OtpProof):
+    password: str = Field(min_length=8, max_length=128)
+
+
+class SignupPassword(Payload):
     password: str = Field(min_length=8, max_length=128)
 
 
@@ -186,6 +195,24 @@ def browser_return(settings: Settings, client: str | None, target: str) -> str:
     return origin + safe_path(context.get("next", [None])[0]) if origin else settings.home_origin + "/"
 
 
+def auth_route(route: str, client: str | None, path: str | None) -> str:
+    query = {key: value for key, value in (("client", client), ("next", path)) if value}
+    return route + "?" + urlencode(query) if query else route
+
+
+def registration_route(settings: Settings, target: str) -> str:
+    for client, origin in {**settings.client_origins, "home": settings.home_origin}.items():
+        if target.startswith(origin + "/"):
+            return auth_route("/register-id", client, target[len(origin):])
+    return auth_route("/register-id", None, destination(settings, None, target))
+
+
+def auth_result(settings: Settings, account: sqlite3.Row, target: str):
+    if not account["handle"]:
+        return envelope({"next": registration_route(settings, target), "handle_required": True})
+    return envelope({"next": target})
+
+
 def rate_limit(db: sqlite3.Connection, key: str, count: int, window: int, now: int):
     limit = db.execute("SELECT count, window_until FROM rates WHERE key = ?", (key,)).fetchone()
     if limit and limit["window_until"] > now:
@@ -209,15 +236,24 @@ def identity_from_identifier(db: sqlite3.Connection, identifier: str):
     return (account["email"] if account else value if column == "email" else None), account
 
 
-def create_session(db: sqlite3.Connection, settings: Settings, account_id: str, now: int, previous: str | None = None):
+def create_session(
+    db: sqlite3.Connection, settings: Settings, account_id: str, now: int,
+    previous: str | None = None, *, new_signup: bool = False,
+):
     if previous:
         db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(previous),))
+    session_id = uuid4().hex
     token = secrets.token_urlsafe(32)
     db.execute(
         "INSERT INTO sessions(session_id, account_id, token_hash, created_at, expires_at, auth_at) "
         "VALUES (?, ?, ?, ?, ?, ?)",
-        (uuid4().hex, account_id, digest(token), now, now + settings.session_ttl_seconds, now),
+        (session_id, account_id, digest(token), now, now + settings.session_ttl_seconds, now),
     )
+    if new_signup:
+        db.execute(
+            "INSERT INTO signup_password_enrollments(session_id, expires_at) VALUES (?, ?)",
+            (session_id, now + SIGNUP_PASSWORD_TTL_SECONDS),
+        )
     return token
 
 
@@ -340,16 +376,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return RedirectResponse("/account")
 
     @app.get("/login", include_in_schema=False)
+    @app.get("/signup", include_in_schema=False)
     def login_page(request: Request, client: str | None = None, next: str | None = None):
         target = destination(settings, client, next)
         with connect(settings.database_path) as db:
-            if session_for_token(db, request.cookies.get(COOKIE, ""), int(time.time())):
-                return RedirectResponse(target)
+            account = session_for_token(db, request.cookies.get(COOKIE, ""), int(time.time()))
+        if account:
+            return RedirectResponse(target if account["handle"] else registration_route(settings, target))
         return FileResponse(STATIC / "login.html")
 
-    @app.get("/account", include_in_schema=False)
-    def account_page(client: str | None = None, next: str | None = None):
+    @app.get("/register-id", include_in_schema=False)
+    def register_id_page(request: Request, client: str | None = None, next: str | None = None):
         destination(settings, client, next)
+        with connect(settings.database_path) as db:
+            account = session_for_token(db, request.cookies.get(COOKIE, ""), int(time.time()))
+        if not account:
+            return RedirectResponse(auth_route("/login", client, next))
+        return FileResponse(STATIC / "register-id.html")
+
+    @app.get("/account", include_in_schema=False)
+    def account_page(request: Request, client: str | None = None, next: str | None = None):
+        destination(settings, client, next)
+        with connect(settings.database_path) as db:
+            account = session_for_token(db, request.cookies.get(COOKIE, ""), int(time.time()))
+        if account and not account["handle"]:
+            target = "/account"
+            if request.url.query:
+                target += "?" + request.url.query
+            return RedirectResponse(registration_route(settings, target))
         return FileResponse(STATIC / "account.html")
 
     @app.get("/api/browser")
@@ -442,17 +496,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if row:
                 db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (row["challenge_hash"],))
                 email = row["email"]
-                db.execute(
+                created = db.execute(
                     "INSERT INTO accounts(account_id, email, display_name, created_at) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(email) DO NOTHING",
                     (str(uuid4()), email, email.split("@", 1)[0][:120], now),
+                ).rowcount
+                account = db.execute("SELECT account_id, handle FROM accounts WHERE email = ?", (email,)).fetchone()
+                token = create_session(
+                    db, settings, account["account_id"], now, request.cookies.get(COOKIE), new_signup=bool(created),
                 )
-                account = db.execute("SELECT account_id FROM accounts WHERE email = ?", (email,)).fetchone()
-                token = create_session(db, settings, account["account_id"], now, request.cookies.get(COOKIE))
         if not row:
             invalid_credentials()
         set_auth_cookie(response, settings, token)
-        return envelope({"next": row["destination"]})
+        return auth_result(settings, account, row["destination"])
 
     @app.post("/api/auth/password")
     def login_password(payload: PasswordLogin, request: Request, response: Response):
@@ -468,12 +524,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not verify_password(payload.password, encoded):
             invalid_credentials()
         with connect(settings.database_path, write=True) as db:
-            current = db.execute("SELECT password_hash FROM accounts WHERE account_id = ?", (account["account_id"],)).fetchone()
+            current = db.execute(
+                "SELECT password_hash, handle FROM accounts WHERE account_id = ?", (account["account_id"],),
+            ).fetchone()
             if not current or current["password_hash"] != encoded:
                 invalid_credentials()
             token = create_session(db, settings, account["account_id"], now, request.cookies.get(COOKIE))
         set_auth_cookie(response, settings, token)
-        return envelope({"next": target})
+        return auth_result(settings, current, target)
 
     @app.post("/api/account/password/verify")
     def change_password(payload: PasswordProof, request: Request, response: Response):
@@ -520,6 +578,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             update_account(db, row, payload)
             return envelope(account_data(session_for_token(db, token, now)))
 
+    def active_signup(db: sqlite3.Connection, account: sqlite3.Row, now: int) -> bool:
+        return bool(db.execute(
+            "SELECT 1 FROM signup_password_enrollments WHERE session_id = ? AND expires_at > ?",
+            (account["session_id"], now),
+        ).fetchone())
+
+    @app.get("/api/account/onboarding")
+    def onboarding_status(request: Request):
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            account = current_session(db, request, now)
+            signup = active_signup(db, account, now)
+        return envelope({
+            "new_account": signup,
+            "password_available": signup and bool(account["handle"]) and not account["password_hash"],
+        })
+
+    def require_signup_password(db: sqlite3.Connection, request: Request):
+        now = int(time.time())
+        account = current_session(db, request, now)
+        if not account["handle"]:
+            handle_required()
+        if account["password_hash"] or not active_signup(db, account, now):
+            fail(409, "signup_password_unavailable", "계정 설정에서 이메일 인증 후 비밀번호를 설정해 주세요.")
+        return account
+
+    @app.put("/api/account/onboarding/password")
+    def set_signup_password(payload: SignupPassword, request: Request):
+        require_origin(request)
+        try:
+            validate_password(payload.password)
+        except ValueError as error:
+            fail(422, "validation_error", str(error))
+        with connect(settings.database_path) as db:
+            require_signup_password(db, request)
+        encoded = hash_password(payload.password)
+        with connect(settings.database_path, write=True) as db:
+            account = require_signup_password(db, request)
+            db.execute("UPDATE accounts SET password_hash = ? WHERE account_id = ?", (encoded, account["account_id"]))
+            db.execute("DELETE FROM signup_password_enrollments WHERE session_id = ?", (account["session_id"],))
+        return envelope({"saved": True})
+
     @app.post("/api/account/logout")
     def browser_logout(request: Request, response: Response):
         require_origin(request)
@@ -540,7 +640,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_session(payload: SessionToken, request: Request):
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         with connect(settings.database_path) as db:
-            return envelope(account_data(active_master(db, payload.session_token)))
+            account = active_master(db, payload.session_token)
+            if not account["handle"]:
+                not_signed_in()
+            return envelope(account_data(account))
 
     @app.post("/api/internal/admin/logout")
     def admin_logout(payload: SessionToken, request: Request):
@@ -607,9 +710,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "UPDATE passkeys SET sign_count = ?, backed_up = ?, last_used_at = ? WHERE credential_id = ?",
                 (verified.new_sign_count, int(verified.credential_backed_up), now, candidate_id),
             )
+            account = db.execute(
+                "SELECT handle FROM accounts WHERE account_id = ?", (challenge["account_id"],),
+            ).fetchone()
             token = create_session(db, settings, challenge["account_id"], now, request.cookies.get(COOKIE))
         set_auth_cookie(response, settings, token)
-        return envelope({"next": challenge["destination"]})
+        return auth_result(settings, account, challenge["destination"])
 
     @app.get("/api/account/passkeys")
     def browser_passkeys(request: Request):
@@ -692,6 +798,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             now = int(time.time())
             row = session_for_token(db, payload.session_token, now)
             if not row:
+                not_signed_in()
+            # Existing client links can finish their session. A new link requires an ID.
+            if not row["handle"] and not db.execute(
+                "SELECT 1 FROM client_sessions WHERE session_id = ? AND client = ?", (row["session_id"], client),
+            ).fetchone():
                 not_signed_in()
             db.execute(
                 "INSERT INTO client_sessions(session_id, client) VALUES (?, ?) ON CONFLICT DO NOTHING",

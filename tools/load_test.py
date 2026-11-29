@@ -117,13 +117,15 @@ async def measure(args, root, relay, smtp_port):
     timings = defaultdict(list)
 
     async with httpx.AsyncClient(base_url=origin, headers=headers, trust_env=False, limits=limits, timeout=30) as client:
-        async def post(label, route, body, *, service=None, ip=None, status=200):
+        async def post(label, route, body, *, service=None, ip=None, status=200, method="POST", session=None):
             extra = {"Authorization": "Bearer " + keys[service]} if service else {"Origin": origin}
             if ip:
                 extra["X-Forwarded-For"] = ip
+            if session:
+                extra["Cookie"] = "zoj_identity=" + session
             async with request_slots:
                 start_time = time.monotonic()
-                response = await client.post(route, json=body, headers=extra)
+                response = await client.request(method, route, json=body, headers=extra)
                 timings[label].append(time.monotonic() - start_time)
             if response.status_code != status:
                 raise RuntimeError(f"{label} returned HTTP {response.status_code}")
@@ -140,6 +142,9 @@ async def measure(args, root, relay, smtp_port):
             timings["otp_to_relay"].append(delivered_at - started)
             verified = await post("otp_verify", "/api/auth/otp/verify", {"challenge_id": challenge, "code": code}, ip=ip)
             cookie = verified.cookies["zoj_identity"]
+            if verified.json()["data"].get("handle_required"):
+                handle = ("warm" if warm else "load") + str(index)
+                await post("handle_register", "/api/account/profile", {"handle": handle}, method="PUT", session=cookie)
             if not warm:
                 service = CLIENTS[index % len(CLIENTS)]
                 opened = await post("session_open", f"/api/services/{service}/session", {

@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     auth_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS signup_password_enrollments (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS client_sessions (
     session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
     client TEXT NOT NULL,
@@ -137,6 +141,7 @@ def digest(value: str) -> str:
 
 def clean_expired(db: sqlite3.Connection, now: int) -> None:
     db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM signup_password_enrollments WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM otp_challenges WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM passkey_challenges WHERE expires_at <= ?", (now,))

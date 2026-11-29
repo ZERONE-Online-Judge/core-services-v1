@@ -51,7 +51,7 @@ def registration_options(db, rp_id, account):
         rp_name="ZOJ",
         user_id=account["account_id"].encode(),
         user_name=account["email"],
-        user_display_name=account["display_name"],
+        user_display_name=account["handle"] or account["email"],
         timeout=120000,
         authenticator_selection=AuthenticatorSelectionCriteria(
             resident_key=ResidentKeyRequirement.REQUIRED,

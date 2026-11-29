@@ -1,9 +1,11 @@
 import hashlib
 import time
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
+from zoj_sso.credentials import hash_password
 from zoj_sso.main import COOKIE, create_app
 from zoj_sso.settings import Settings
 from zoj_sso.store import connect, digest
@@ -61,20 +63,29 @@ def otp(browser, *, identifier=EMAIL, client="contest", path="/contests/19"):
     return result
 
 
+def set_handle(browser, handle):
+    response = browser.put("/api/account/profile", headers=BROWSER, json={"handle": handle})
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
 def test_otp_opens_all_services_and_checks_audience(service):
     browser, settings = service
     signed = otp(browser)
-    assert signed.json() == {"data": {"next": ORIGINS["contest"] + "/contests/19"}}
     session_token = browser.cookies.get(COOKIE)
     assert session_token not in signed.text
     assert "no-store" in signed.headers["cache-control"]
+    pending = call(browser, "problems", "session", {"session_token": session_token, "issue_access_token": True})
+    assert pending.status_code == 401
+    assert pending.json()["error"]["code"] == "authentication_required"
+    assert set_handle(browser, "test_identity")["handle"] == "test_identity"
     data = call(browser, "problems", "session", {
         "session_token": session_token, "issue_access_token": True,
     }).json()["data"]
     token = data["access_token"]
     session_id = data["session_id"]
     assert data["email"] == EMAIL
-    assert data["handle"] is None
+    assert data["handle"] == "test_identity"
     assert not data["is_service_master"]
     assert data["access_expires_at"] <= data["expires_at"]
     assert call(browser, "editor", f"sessions/{session_id}/introspect").status_code == 401
@@ -118,6 +129,8 @@ def test_admin_key_only_checks_and_revokes_active_master_sessions(tmp_path):
         with connect(settings.database_path, write=True) as db:
             db.execute("UPDATE accounts SET is_service_master = 1 WHERE email = ?", (EMAIL,))
 
+        assert browser.post(session_path, headers=admin_headers, json=payload).status_code == 401
+        set_handle(browser, "service_master")
         account = browser.post(session_path, headers=admin_headers, json=payload).json()["data"]
         assert account["email"] == EMAIL and account["is_service_master"] is True
         assert "session_id" not in account
@@ -180,6 +193,88 @@ def test_legacy_password_hash_and_password_change(service):
     assert browser.post("/api/auth/password", headers=BROWSER, json={"identifier": EMAIL, "password": "Changed2!"}).status_code == 200
 
 
+def test_existing_password_account_without_handle_resumes_login(service):
+    browser, settings = service
+    with connect(settings.database_path, write=True) as db:
+        db.execute(
+            "INSERT INTO accounts(account_id,email,display_name,password_hash,created_at) VALUES (?,?,?,?,?)",
+            ("legacy-id", EMAIL, "기존 사용자", hash_password(PASSWORD), int(time.time())),
+        )
+    result = browser.post("/api/auth/password", headers=BROWSER, json={
+        "identifier": EMAIL, "password": PASSWORD, "client": "editor", "next": "/problems/8?version=3#statement",
+    })
+    assert result.status_code == 200
+    data = result.json()["data"]
+    assert data["handle_required"] is True
+    target = urlsplit(data["next"])
+    assert target.path == "/register-id"
+    assert parse_qs(target.query) == {"client": ["editor"], "next": ["/problems/8?version=3#statement"]}
+    assert browser.get("/api/account/onboarding").json()["data"] == {"new_account": False, "password_available": False}
+    assert set_handle(browser, "legacy_user")["display_name"] == "기존 사용자"
+    assert browser.get("/login" + "?" + target.query, follow_redirects=False).headers["location"] == (
+        ORIGINS["editor"] + "/problems/8?version=3#statement"
+    )
+
+
+def test_public_signup_requires_handle_and_keeps_destination(service):
+    browser, _ = service
+    assert browser.get("/signup", params={"client": "editor", "next": "/projects"}).status_code == 200
+    anonymous = browser.get("/register-id", params={"client": "editor", "next": "/projects"}, follow_redirects=False)
+    assert anonymous.headers["location"] == "/login?client=editor&next=%2Fprojects"
+
+    path = "/projects/8?view=edit#statement"
+    result = otp(browser, identifier="uninvited@example.org", client="editor", path=path).json()["data"]
+    register = result["next"]
+    parsed = urlsplit(register)
+    assert result["handle_required"] is True
+    assert parsed.path == "/register-id"
+    assert parse_qs(parsed.query) == {"client": ["editor"], "next": [path]}
+    assert browser.get("/login", params={"client": "editor", "next": path}, follow_redirects=False).headers["location"] == register
+    assert browser.get("/signup", params={"client": "editor", "next": path}, follow_redirects=False).headers["location"] == register
+    assert browser.get(register).status_code == 200
+    assert browser.get("/api/browser?" + parsed.query).json()["data"]["next"] == ORIGINS["editor"] + path
+
+    account = "/account?client=editor&next=%2Fprojects%2F8&section=password"
+    direct = browser.get(account, follow_redirects=False)
+    assert parse_qs(urlsplit(direct.headers["location"]).query) == {"next": [account]}
+    assert browser.get("/api/account").json()["data"]["email"] == "uninvited@example.org"
+    set_handle(browser, "uninvited")
+    assert browser.get("/login", params={"client": "editor", "next": path}, follow_redirects=False).headers["location"] == ORIGINS["editor"] + path
+    assert browser.get(account).status_code == 200
+
+
+def test_optional_signup_password_uses_fresh_one_time_email_proof(service):
+    browser, settings = service
+    prepare = "/api/account/onboarding"
+    password_path = prepare + "/password"
+    assert browser.get(prepare).status_code == 401
+    assert browser.put(password_path, headers=BROWSER, json={"password": PASSWORD}).status_code == 401
+    otp(browser)
+    assert browser.get(prepare).json()["data"] == {"new_account": True, "password_available": False}
+    assert browser.put(password_path, headers=BROWSER, json={"password": PASSWORD}).status_code == 401
+    set_handle(browser, "test_signup")
+    assert browser.get(prepare).json()["data"] == {"new_account": True, "password_available": True}
+    assert browser.put(password_path, headers={"Origin": "https://elsewhere.test"}, json={"password": PASSWORD}).status_code == 403
+    assert browser.put(password_path, headers=BROWSER, json={"password": "justletters"}).status_code == 422
+    assert browser.put(password_path, headers=BROWSER, json={"password": PASSWORD}).json()["data"] == {"saved": True}
+    assert browser.get(prepare).json()["data"] == {"new_account": False, "password_available": False}
+    assert browser.put(password_path, headers=BROWSER, json={"password": "Changed2!"}).status_code == 409
+    signed = browser.post("/api/auth/password", headers=BROWSER, json={
+        "identifier": "test_signup", "password": PASSWORD, "client": "editor", "next": "/projects",
+    })
+    assert signed.json()["data"] == {"next": ORIGINS["editor"] + "/projects"}
+
+    otp(browser, identifier="expired@example.org")
+    set_handle(browser, "expired")
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE signup_password_enrollments SET expires_at = ?", (int(time.time()) - 1,))
+    assert browser.get(prepare).json()["data"] == {"new_account": False, "password_available": False}
+    assert browser.put(password_path, headers=BROWSER, json={"password": PASSWORD}).status_code == 409
+    assert otp(browser, identifier="expired").json()["data"]["next"] == ORIGINS["contest"] + "/contests/19"
+    assert browser.get(prepare).json()["data"] == {"new_account": False, "password_available": False}
+    assert browser.put(password_path, headers=BROWSER, json={"password": PASSWORD}).status_code == 409
+
+
 def test_otp_single_use_and_failed_proof_limit(service):
     browser, _ = service
     challenge = browser.post("/api/auth/otp/request", headers=BROWSER, json={"identifier": EMAIL}).json()["data"]
@@ -213,6 +308,8 @@ def test_browser_and_backchannel_trust_boundaries(service):
     for path in ("https://external.example", "//external.example", "/%2Fexternal.example", "/%5cexternal.example", "/%0Aexternal.example"):
         result = browser.get("/api/browser", params={"client": "editor", "next": path})
         assert result.json()["data"]["next"] == ORIGINS["editor"] + "/"
+    otp(browser)
+    set_handle(browser, "test_identity")
     assert otp(browser, client="editor", path="/problem/9?view=edit").json()["data"]["next"] == ORIGINS["editor"] + "/problem/9?view=edit"
     assert browser.get("/login?next=%2Faccount%3Fsection%3Dpassword", follow_redirects=False).headers["location"] == "/account?section=password"
 
@@ -253,6 +350,8 @@ def test_shared_account_keeps_a_validated_service_return(service):
     response = browser.get("/api/browser", params={"next": "/account?client=unknown&next=//elsewhere.test"})
     assert response.json()["data"]["return_to"] == "https://zoj.kr/"
 
+    otp(browser)
+    set_handle(browser, "test_identity")
     assert otp(browser, client="home", path="/support/help/").json()["data"]["next"] == "https://zoj.kr/support/help/"
     token = browser.cookies.get(COOKIE)
     denied = browser.post(
@@ -267,10 +366,12 @@ def test_shared_account_keeps_a_validated_service_return(service):
 def test_existing_passkeys_have_legacy_user_binding_and_one_use_challenges(service):
     browser, _ = service
     otp(browser)
+    set_handle(browser, "test_passkey")
     registration = browser.post("/api/account/passkeys/options", headers=BROWSER)
     assert registration.status_code == 200, registration.text
     data = registration.json()["data"]
     assert data["options"]["rp"]["id"] == "zoj.kr"
+    assert data["options"]["user"]["displayName"] == "test_passkey"
     assert data["options"]["authenticatorSelection"]["userVerification"] == "required"
     assert data["options"]["authenticatorSelection"]["residentKey"] == "required"
     malformed = {"challenge_id": data["challenge_id"], "credential": {}}

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
-    <title>내 계정 · ZOJ SSO</title>
+    <title>ZOJ SSO | 내 계정</title>
     <link rel="icon" href="/static/logo.png">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/header.css">
@@ -50,24 +50,17 @@
       </nav>
       <article class="card settings-card" id="profile" hidden>
         <h2>공통 프로필</h2>
-        <form id="profile-form">
-          <div class="fields">
-            <div class="field">
-              <label for="name">표시 이름</label>
-              <input id="name" name="display_name" maxlength="120" autocomplete="name" required>
-            </div>
-            <div class="field">
-              <label for="email">이메일</label>
-              <input id="email" type="email" readonly>
-            </div>
-          </div>
+        <div class="fields">
           <div class="field">
             <label for="handle">아이디</label>
-            <input id="handle" name="handle" maxlength="24" minlength="3" pattern="[a-zA-Z0-9][a-zA-Z0-9_]{2,23}" autocapitalize="none" spellcheck="false" aria-describedby="handle-hint">
-            <p class="hint" id="handle-hint">영문, 숫자, 밑줄로 3~24자를 입력하세요. 저장한 아이디는 로그인에도 사용하며 변경할 수 없습니다.</p>
+            <input id="handle" autocomplete="username" readonly aria-describedby="handle-hint">
+            <p class="hint" id="handle-hint">모든 ZOJ 서비스에서 사용하는 아이디입니다.</p>
           </div>
-          <div class="actions"><button class="primary" type="submit">프로필 저장</button></div>
-        </form>
+          <div class="field">
+            <label for="email">이메일</label>
+            <input id="email" type="email" readonly>
+          </div>
+        </div>
       </article>
       <article class="card settings-card" id="password" hidden>
         <h2>비밀번호 설정</h2>
