@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
+import mimetypes
 import secrets
 import sqlite3
 import time
@@ -30,6 +31,9 @@ from .store import SESSION_SELECT, account_data, clean_expired, connect, digest,
 
 COOKIE = "zoj_identity"
 STATIC = Path(__file__).parent / "static"
+
+# The slim runtime does not ship the system WOFF2 MIME mapping.
+mimetypes.add_type("font/woff2", ".woff2")
 
 
 class SsoError(Exception):
