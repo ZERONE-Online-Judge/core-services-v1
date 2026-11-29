@@ -1,0 +1,217 @@
+import hashlib
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from zoj_sso.main import COOKIE, create_app
+from zoj_sso.settings import Settings
+from zoj_sso.store import connect, digest
+
+ORIGIN = "https://sso.zoj.kr"
+ORIGINS = {
+    "contest": "https://zoj.kr",
+    "editor": "https://editor.zoj.kr",
+    "problems": "https://problems.zoj.kr",
+}
+SECRETS = {client: client * 12 for client in ORIGINS}
+EMAIL = "test.identity@example.org"
+PASSWORD = "Password1!"
+BROWSER = {"Origin": ORIGIN}
+
+
+@pytest.fixture
+def service(tmp_path):
+    settings = Settings(
+        database_path=tmp_path / "identity.sqlite3",
+        public_origin=ORIGIN,
+        client_origins=ORIGINS,
+        client_secrets=SECRETS,
+        allow_demo_otp=True,
+        passkey_rp_id="zoj.kr",
+    )
+    with TestClient(create_app(settings), base_url=ORIGIN) as client:
+        yield client, settings
+
+
+def service_auth(client):
+    return {"Authorization": "Bearer " + SECRETS[client]}
+
+
+def call(browser, client, action, body=None):
+    return browser.post(
+        f"/api/services/{client}/{action}",
+        json=body,
+        headers=service_auth(client),
+    )
+
+
+def otp(browser, *, identifier=EMAIL, client="contest", path="/contests/19"):
+    otp = browser.post("/api/auth/otp/request", headers=BROWSER, json={
+        "identifier": identifier, "client": client, "next": path,
+    })
+    assert otp.status_code == 200, otp.text
+    challenge = otp.json()["data"]
+    result = browser.post("/api/auth/otp/verify", headers=BROWSER, json={
+        "challenge_id": challenge["challenge_id"], "code": challenge["demo_code"],
+    })
+    assert result.status_code == 200, result.text
+    assert COOKIE + "=" in result.headers["set-cookie"]
+    assert "HttpOnly" in result.headers["set-cookie"]
+    return result
+
+
+def test_otp_opens_all_services_and_checks_audience(service):
+    browser, settings = service
+    signed = otp(browser)
+    assert signed.json() == {"data": {"next": ORIGINS["contest"] + "/contests/19"}}
+    session_token = browser.cookies.get(COOKIE)
+    assert session_token not in signed.text
+    assert "no-store" in signed.headers["cache-control"]
+    data = call(browser, "problems", "session", {
+        "session_token": session_token, "issue_access_token": True,
+    }).json()["data"]
+    token = data["access_token"]
+    session_id = data["session_id"]
+    assert data["email"] == EMAIL
+    assert data["handle"] is None
+    assert not data["is_service_master"]
+    assert data["access_expires_at"] <= data["expires_at"]
+    assert call(browser, "editor", f"sessions/{session_id}/introspect").status_code == 401
+    assert call(browser, "problems", "access-token/introspect", {"access_token": token}).status_code == 200
+    assert call(browser, "editor", "access-token/introspect", {"access_token": token}).status_code == 401
+    assert call(browser, "contest", "session", {"session_token": session_token}).status_code == 200
+    assert call(browser, "contest", f"sessions/{session_id}/introspect").status_code == 200
+    with connect(settings.database_path) as db:
+        assert db.execute("SELECT token_hash FROM sessions").fetchone()[0] == digest(session_token)
+        assert db.execute("SELECT token_hash FROM access_tokens").fetchone()[0] == digest(token)
+    assert call(browser, "editor", "logout", {"session_token": session_token}).json()["data"]["revoked"]
+    assert call(browser, "contest", f"sessions/{session_id}/introspect").status_code == 401
+    assert call(browser, "problems", "access-token/introspect", {"access_token": token}).status_code == 401
+    assert call(browser, "problems", "session", {"session_token": session_token}).status_code == 401
+
+
+def test_profile_handle_remains_global_and_immutable(service):
+    browser, _ = service
+    otp(browser)
+    token = browser.cookies.get(COOKIE)
+    changed = call(browser, "editor", "profile", {
+        "session_token": token, "handle": "Shared_User", "display_name": "공통 이름",
+    })
+    assert changed.status_code == 200
+    account = changed.json()["data"]
+    assert account["handle"] == "shared_user"
+    assert call(browser, "contest", "accounts/by-handle", {"handle": "SHARED_USER"}).json()["data"]["display_name"] == "공통 이름"
+    assert call(browser, "problems", "accounts/" + account["account_id"], {}).json()["data"]["email"] == EMAIL
+    assert call(browser, "contest", "profile", {"session_token": token, "handle": "different"}).json()["error"]["code"] == "handle_already_set"
+    assert call(browser, "editor", "profile", {"session_token": token, "is_service_master": True}).status_code == 422
+    otp(browser, identifier="SHARED_USER", client="editor", path="/projects")
+    assert browser.get("/api/account").json()["data"]["handle"] == "shared_user"
+    otp(browser, identifier="another.identity@example.org")
+    with_conflict = call(browser, "editor", "profile", {
+        "session_token": browser.cookies.get(COOKIE), "handle": "shared_user",
+    })
+    assert with_conflict.status_code == 409
+    assert with_conflict.json()["error"]["code"] == "handle_taken"
+
+
+def test_legacy_password_hash_and_password_change(service):
+    browser, settings = service
+    salt = bytes.fromhex("aa" * 16)
+    expected_hash = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), salt, 600_000).hex()
+    password_hash = f"pbkdf2-sha256-v1${600_000}${salt.hex()}${expected_hash}"
+    with connect(settings.database_path, write=True) as db:
+        db.execute(
+            "INSERT INTO accounts(account_id,email,display_name,handle,password_hash,created_at) VALUES (?,?,?,?,?,?)",
+            ("legacy-id", EMAIL, "기존 사용자", "legacy_user", password_hash, int(time.time())),
+        )
+    result = browser.post("/api/auth/password", headers=BROWSER, json={
+        "identifier": "LEGACY_USER", "password": PASSWORD, "client": "editor", "next": "/problems/8",
+    })
+    assert result.status_code == 200
+    assert browser.get("/api/account").json()["data"]["account_id"] == "legacy-id"
+    previous = browser.cookies.get(COOKIE)
+    otp_response = browser.post("/api/account/password/request", headers=BROWSER).json()["data"]
+    changed = browser.post("/api/account/password/verify", headers=BROWSER, json={
+        "challenge_id": otp_response["challenge_id"],
+        "code": otp_response["demo_code"],
+        "password": "Changed2!",
+    })
+    assert changed.status_code == 200
+    assert call(browser, "contest", "session", {"session_token": previous}).status_code == 401
+    assert browser.post("/api/auth/password", headers=BROWSER, json={"identifier": EMAIL, "password": PASSWORD}).status_code == 401
+    assert browser.post("/api/auth/password", headers=BROWSER, json={"identifier": EMAIL, "password": "Changed2!"}).status_code == 200
+
+
+def test_otp_single_use_and_failed_proof_limit(service):
+    browser, _ = service
+    challenge = browser.post("/api/auth/otp/request", headers=BROWSER, json={"identifier": EMAIL}).json()["data"]
+    wrong = "000000" if challenge["demo_code"] != "000000" else "000001"
+    verify = {"challenge_id": challenge["challenge_id"], "code": wrong}
+    for _ in range(5):
+        assert browser.post("/api/auth/otp/verify", headers=BROWSER, json=verify).status_code == 401
+    verify["code"] = challenge["demo_code"]
+    assert browser.post("/api/auth/otp/verify", headers=BROWSER, json=verify).status_code == 401
+    challenge = browser.post("/api/auth/otp/request", headers=BROWSER, json={"identifier": EMAIL}).json()["data"]
+    verify = {"challenge_id": challenge["challenge_id"], "code": challenge["demo_code"]}
+    assert browser.post("/api/auth/otp/verify", headers=BROWSER, json=verify).status_code == 200
+    assert browser.post("/api/auth/otp/verify", headers=BROWSER, json=verify).status_code == 401
+
+
+def test_browser_and_backchannel_trust_boundaries(service):
+    browser, _ = service
+    assert browser.post("/api/auth/otp/request", json={"identifier": EMAIL}).status_code == 403
+    assert browser.post("/api/auth/otp/request", headers={"Origin": "https://other.zoj.kr"}, json={"identifier": EMAIL}).status_code == 403
+    assert browser.post("/api/services/editor/accounts/by-email", json={"email": EMAIL}, headers=service_auth("contest")).status_code == 401
+    assert browser.get("/login?client=unknown").status_code == 400
+    for path in ("https://external.example", "//external.example", "/%2Fexternal.example", "/%5cexternal.example", "/%0Aexternal.example"):
+        result = browser.get("/api/browser", params={"client": "editor", "next": path})
+        assert result.json()["data"]["next"] == ORIGINS["editor"] + "/"
+    assert otp(browser, client="editor", path="/problem/9?view=edit").json()["data"]["next"] == ORIGINS["editor"] + "/problem/9?view=edit"
+    assert browser.get("/login?next=%2Faccount%3Fsection%3Dpassword", follow_redirects=False).headers["location"] == "/account?section=password"
+
+
+def test_existing_passkeys_have_legacy_user_binding_and_one_use_challenges(service):
+    browser, _ = service
+    otp(browser)
+    registration = browser.post("/api/account/passkeys/options", headers=BROWSER)
+    assert registration.status_code == 200, registration.text
+    data = registration.json()["data"]
+    assert data["options"]["rp"]["id"] == "zoj.kr"
+    assert data["options"]["authenticatorSelection"]["userVerification"] == "required"
+    assert data["options"]["authenticatorSelection"]["residentKey"] == "required"
+    malformed = {"challenge_id": data["challenge_id"], "credential": {}}
+    assert browser.post("/api/account/passkeys", headers=BROWSER, json=malformed).status_code == 400
+    assert browser.post("/api/account/passkeys", headers=BROWSER, json=malformed).status_code == 400
+    auth = browser.post("/api/auth/passkey/options", headers=BROWSER, json={"identifier": EMAIL})
+    assert auth.status_code == 200
+    assert auth.json()["data"]["options"]["rpId"] == "zoj.kr"
+    assert auth.json()["data"]["options"]["userVerification"] == "required"
+
+
+def test_production_rejects_demo_mode():
+    with pytest.raises(ValueError, match="Demo OTP"):
+        Settings(env="production", allow_demo_otp=True)
+
+
+def test_production_cookie_is_scoped_and_secure(tmp_path):
+    settings = Settings(
+        database_path=tmp_path / "identity.sqlite3",
+        env="production",
+        public_origin=ORIGIN,
+        client_origins=ORIGINS,
+        client_secrets=SECRETS,
+        cookie_domain=".zoj.kr",
+        signing_key="production-separate-cookie-key-for-testing-2026",
+    )
+    with TestClient(create_app(settings), base_url=ORIGIN) as browser:
+        from fastapi import Response
+        from zoj_sso.main import set_auth_cookie
+        response = Response()
+        set_auth_cookie(response, settings, "sample")
+        cookie = response.headers["set-cookie"]
+        assert "Domain=.zoj.kr" in cookie
+        assert "Secure" in cookie
+        assert "HttpOnly" in cookie
+        assert "SameSite=lax" in cookie
+        assert browser.get("/health").status_code == 200

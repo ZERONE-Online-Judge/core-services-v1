@@ -1,0 +1,97 @@
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+CLIENTS = {"contest", "editor", "problems"}
+
+
+def normalized_origin(value: str) -> str:
+    url = urlsplit(value)
+    if (
+        url.scheme not in {"http", "https"}
+        or not url.hostname
+        or url.username
+        or url.password
+        or url.path not in {"", "/"}
+        or url.query
+        or url.fragment
+        or any(character.isspace() or character == "\\" for character in value)
+    ):
+        raise ValueError("Use an HTTP or HTTPS origin without a path")
+    if url.port is not None and url.port <= 0:
+        raise ValueError("Use a valid origin port")
+    return value.rstrip("/")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SSO_", env_file=".env", extra="ignore")
+
+    env: str = "development"
+    database_path: Path = Path("data/identity.sqlite3")
+    public_origin: str = "http://localhost:8180"
+    client_origins: dict[str, str] = Field(default_factory=dict)
+    client_secrets: dict[str, SecretStr] = Field(default_factory=dict)
+    cookie_domain: str | None = None
+    signing_key: SecretStr | None = None
+    session_ttl_seconds: int = Field(default=14 * 24 * 3600, ge=300, le=30 * 24 * 3600)
+    access_token_ttl_seconds: int = Field(default=900, ge=30, le=3600)
+    otp_ttl_seconds: int = Field(default=300, ge=30, le=900)
+    allow_demo_otp: bool = False
+    passkey_rp_id: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    smtp_timeout_seconds: int = Field(default=15, ge=1, le=60)
+
+    @model_validator(mode="after")
+    def validate_configuration(self):
+        self.public_origin = normalized_origin(self.public_origin)
+        if self.env not in {"development", "production"}:
+            raise ValueError("SSO_ENV must be development or production")
+        if set(self.client_secrets) - CLIENTS or set(self.client_origins) - CLIENTS:
+            raise ValueError("Unknown SSO client")
+        self.client_origins = {
+            client: normalized_origin(origin) for client, origin in self.client_origins.items()
+        }
+        secrets = [value.get_secret_value() for value in self.client_secrets.values()]
+        if any(len(secret) < 32 for secret in secrets) or len(secrets) != len(set(secrets)):
+            raise ValueError("Each SSO client needs its own secret of at least 32 characters")
+        if self.signing_key and (
+            len(self.signing_key.get_secret_value()) < 32 or self.signing_key.get_secret_value() in secrets
+        ):
+            raise ValueError("Use an independent signing key of at least 32 characters")
+        domain = self.cookie_domain.lstrip(".").lower() if self.cookie_domain else None
+        if domain:
+            for origin in [self.public_origin, *self.client_origins.values()]:
+                host = urlsplit(origin).hostname or ""
+                if host != domain and not host.endswith("." + domain):
+                    raise ValueError("SSO cookie domain must cover the SSO host and all configured client origins")
+        if self.passkey_rp_id and (
+            not self.passkey_rp_id.strip()
+            or any(character in self.passkey_rp_id for character in "/:@")
+            or (
+                urlsplit(self.public_origin).hostname != self.passkey_rp_id
+                and not (urlsplit(self.public_origin).hostname or "").endswith("." + self.passkey_rp_id)
+            )
+        ):
+            raise ValueError("SSO passkey RP ID must cover the public SSO host")
+        if self.env == "production":
+            if self.allow_demo_otp:
+                raise ValueError("Demo OTP cannot be enabled in production")
+            if not self.signing_key:
+                raise ValueError("SSO_SIGNING_KEY is required in production")
+            if not all(origin.startswith("https://") for origin in [self.public_origin, *self.client_origins.values()]):
+                raise ValueError("Production SSO origins must use HTTPS")
+            if set(self.client_origins) != set(self.client_secrets):
+                raise ValueError("Every configured client origin must have a matching secret")
+            if not domain and any(
+                urlsplit(origin).hostname != urlsplit(self.public_origin).hostname
+                for origin in self.client_origins.values()
+            ):
+                raise ValueError("SSO_COOKIE_DOMAIN is required when clients use different hosts")
+        return self

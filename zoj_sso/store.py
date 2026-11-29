@@ -1,0 +1,143 @@
+import hashlib
+import os
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id TEXT PRIMARY KEY NOT NULL,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    handle TEXT UNIQUE COLLATE NOCASE,
+    password_hash TEXT,
+    is_service_master INTEGER NOT NULL DEFAULT 0 CHECK (is_service_master IN (0, 1)),
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id TEXT PRIMARY KEY NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    auth_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS client_sessions (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    client TEXT NOT NULL,
+    PRIMARY KEY (session_id, client)
+);
+CREATE TABLE IF NOT EXISTS access_tokens (
+    token_hash TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    client TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS access_tokens_expiry ON access_tokens(expires_at);
+CREATE TABLE IF NOT EXISTS otp_challenges (
+    challenge_hash TEXT PRIMARY KEY NOT NULL,
+    email TEXT,
+    code_hash TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS otp_challenges_expiry ON otp_challenges(expires_at);
+CREATE TABLE IF NOT EXISTS rates (
+    key TEXT PRIMARY KEY NOT NULL,
+    count INTEGER NOT NULL,
+    window_until INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rates_expiry ON rates(window_until);
+CREATE TABLE IF NOT EXISTS passkeys (
+    credential_id TEXT PRIMARY KEY NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    public_key TEXT NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    transports TEXT NOT NULL DEFAULT '[]',
+    backed_up INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS passkeys_account ON passkeys(account_id);
+CREATE TABLE IF NOT EXISTS passkey_challenges (
+    challenge_hash TEXT PRIMARY KEY NOT NULL,
+    challenge TEXT NOT NULL,
+    account_id TEXT,
+    destination TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS passkey_challenges_expiry ON passkey_challenges(expires_at);
+"""
+
+
+@contextmanager
+def connect(path: str | Path, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    connection = sqlite3.connect(path, timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        with connection:
+            if write:
+                connection.execute("BEGIN IMMEDIATE")
+            yield connection
+    finally:
+        connection.close()
+
+
+def initialize(path: str | Path) -> None:
+    Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(descriptor)
+    with connect(path) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.executescript(SCHEMA)
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def clean_expired(db: sqlite3.Connection, now: int) -> None:
+    db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM otp_challenges WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM passkey_challenges WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM rates WHERE window_until <= ?", (now,))
+
+
+SESSION_SELECT = """
+SELECT accounts.*, sessions.session_id, sessions.expires_at, sessions.auth_at
+FROM sessions JOIN accounts USING(account_id)
+"""
+
+
+def session_for_token(db: sqlite3.Connection, token: str, now: int):
+    return db.execute(
+        SESSION_SELECT + " WHERE sessions.token_hash = ? AND sessions.expires_at > ?",
+        (digest(token), now),
+    ).fetchone()
+
+
+def account_data(row: sqlite3.Row, *, session: bool = False) -> dict:
+    result = {
+        "account_id": row["account_id"],
+        "email": row["email"],
+        "display_name": row["display_name"],
+        "handle": row["handle"],
+        "is_service_master": bool(row["is_service_master"]),
+    }
+    if session:
+        result.update(session_id=row["session_id"], expires_at=row["expires_at"])
+    return result

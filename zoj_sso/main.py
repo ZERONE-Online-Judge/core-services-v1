@@ -1,0 +1,732 @@
+from contextlib import asynccontextmanager
+from email.message import EmailMessage
+import hashlib
+import hmac
+import secrets
+import smtplib
+import ssl
+import sqlite3
+import time
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+from uuid import uuid4
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from webauthn.helpers.exceptions import WebAuthnException
+
+from . import passkeys
+from .credentials import (
+    email_address,
+    hash_password,
+    normalize_handle,
+    normalize_identifier,
+    validate_password,
+    verify_password,
+)
+from .settings import Settings
+from .store import SESSION_SELECT, account_data, clean_expired, connect, digest, initialize, session_for_token
+
+COOKIE = "zoj_identity"
+STATIC = Path(__file__).parent / "static"
+
+
+class SsoError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def fail(status: int, code: str, message: str):
+    raise SsoError(status, code, message)
+
+
+def invalid_credentials():
+    fail(401, "invalid_credentials", "로그인 정보가 올바르지 않거나 만료되었습니다.")
+
+
+def not_signed_in():
+    fail(401, "authentication_required", "ZOJ 로그인이 필요합니다.")
+
+
+def account_missing():
+    fail(404, "account_not_found", "계정을 찾을 수 없습니다.")
+
+
+def envelope(value):
+    return {"data": value}
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Destination(Payload):
+    client: str | None = Field(default=None, max_length=20)
+    next: str | None = Field(default=None, max_length=2048)
+
+
+class Identifier(Destination):
+    identifier: str = Field(min_length=1, max_length=254)
+
+
+class PasswordLogin(Identifier):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class OtpProof(Payload):
+    challenge_id: str = Field(min_length=32, max_length=128)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class PasswordProof(OtpProof):
+    password: str = Field(min_length=8, max_length=128)
+
+
+class PasskeyProof(Payload):
+    challenge_id: str = Field(min_length=32, max_length=128)
+    credential: dict
+
+
+class PasskeyRegistration(PasskeyProof):
+    name: str = Field(default="내 패스키", max_length=80)
+
+
+class SessionToken(Payload):
+    session_token: str = Field(min_length=1, max_length=512)
+
+
+class ClientSession(SessionToken):
+    issue_access_token: bool = False
+
+
+class AccessToken(Payload):
+    access_token: str = Field(min_length=1, max_length=512)
+
+
+class Profile(Payload):
+    handle: str | None = Field(default=None, max_length=24)
+    display_name: str | None = Field(default=None, max_length=120)
+
+
+class ClientProfile(SessionToken, Profile):
+    pass
+
+
+class EmailLookup(Payload):
+    email: str = Field(min_length=1, max_length=254)
+
+
+class HandleLookup(Payload):
+    handle: str = Field(min_length=1, max_length=24)
+
+
+def safe_path(path: str | None) -> str:
+    if not path or len(path) > 2048 or path[0] != "/":
+        return "/"
+    for candidate in (path, unquote(path)):
+        if (
+            candidate.startswith("//")
+            or "\\" in candidate
+            or any(ord(value) < 32 or ord(value) == 127 for value in candidate)
+            or urlsplit(candidate).netloc
+        ):
+            return "/"
+    return path
+
+
+def destination(settings: Settings, client: str | None, path: str | None) -> str:
+    if not client:
+        target = safe_path(path)
+        return target if urlsplit(target).path == "/account" else "/account"
+    origin = settings.client_origins.get(client)
+    if not origin:
+        fail(400, "unknown_client", "등록되지 않은 서비스입니다.")
+    return origin + safe_path(path)
+
+
+def send_code(settings: Settings, email: str, code: str, purpose: str) -> None:
+    if settings.allow_demo_otp:
+        return
+    if not settings.smtp_host or not settings.smtp_from_email:
+        fail(503, "mail_unavailable", "인증 메일 전송이 아직 설정되지 않았습니다.")
+    action = "비밀번호 설정" if purpose == "password" else "로그인"
+    message = EmailMessage()
+    message["From"] = settings.smtp_from_email
+    message["To"] = email
+    message["Subject"] = f"[ZOJ] {action} 인증 코드"
+    message.set_content(f"인증 코드: {code}\n유효 시간: {settings.otp_ttl_seconds // 60}분")
+    try:
+        with smtplib.SMTP(
+            settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds
+        ) as smtp:
+            if settings.smtp_use_tls:
+                smtp.starttls(context=ssl.create_default_context())
+            if settings.smtp_username and settings.smtp_password:
+                smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
+            smtp.send_message(message)
+    except (OSError, smtplib.SMTPException) as error:
+        raise SsoError(503, "mail_unavailable", "인증 메일을 전송할 수 없습니다.") from error
+
+
+def rate_limit(db: sqlite3.Connection, key: str, count: int, window: int, now: int):
+    limit = db.execute("SELECT count, window_until FROM rates WHERE key = ?", (key,)).fetchone()
+    if limit and limit["window_until"] > now:
+        if limit["count"] >= count:
+            fail(429, "rate_limited", "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.")
+        db.execute("UPDATE rates SET count = count + 1 WHERE key = ?", (key,))
+    else:
+        db.execute(
+            "INSERT INTO rates(key, count, window_until) VALUES (?, 1, ?) "
+            "ON CONFLICT(key) DO UPDATE SET count = 1, window_until = excluded.window_until",
+            (key, now + window),
+        )
+
+
+def identity_from_identifier(db: sqlite3.Connection, identifier: str):
+    try:
+        column, value = normalize_identifier(identifier)
+    except ValueError as error:
+        fail(422, "invalid_identifier", str(error))
+    account = db.execute(f"SELECT * FROM accounts WHERE {column} = ?", (value,)).fetchone()
+    return (account["email"] if account else value if column == "email" else None), account
+
+
+def create_session(db: sqlite3.Connection, settings: Settings, account_id: str, now: int, previous: str | None = None):
+    if previous:
+        db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(previous),))
+    token = secrets.token_urlsafe(32)
+    db.execute(
+        "INSERT INTO sessions(session_id, account_id, token_hash, created_at, expires_at, auth_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (uuid4().hex, account_id, digest(token), now, now + settings.session_ttl_seconds, now),
+    )
+    return token
+
+
+def set_auth_cookie(response: Response, settings: Settings, token: str):
+    response.set_cookie(
+        COOKIE, token, max_age=settings.session_ttl_seconds, httponly=True,
+        secure=settings.env == "production", samesite="lax", domain=settings.cookie_domain, path="/",
+    )
+
+
+def clear_auth_cookie(response: Response, settings: Settings):
+    response.delete_cookie(
+        COOKIE, httponly=True, secure=settings.env == "production",
+        samesite="lax", domain=settings.cookie_domain, path="/",
+    )
+
+
+def update_account(db: sqlite3.Connection, current: sqlite3.Row, changes: Profile):
+    handle, name = current["handle"], current["display_name"]
+    if changes.handle is not None:
+        try:
+            candidate = normalize_handle(changes.handle)
+        except ValueError as error:
+            fail(422, "validation_error", str(error))
+        if handle and handle != candidate:
+            fail(409, "handle_already_set", "등록한 아이디는 변경할 수 없습니다.")
+        handle = candidate
+    if changes.display_name is not None:
+        name = changes.display_name.strip()
+        if not name or any(ord(char) < 32 for char in name):
+            fail(422, "validation_error", "이름을 올바르게 입력해 주세요.")
+    try:
+        db.execute(
+            "UPDATE accounts SET handle = ?, display_name = ? WHERE account_id = ?",
+            (handle, name, current["account_id"]),
+        )
+    except sqlite3.IntegrityError:
+        fail(409, "handle_taken", "이미 사용 중인 아이디입니다.")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+    signing_key = (
+        settings.signing_key.get_secret_value().encode()
+        if settings.signing_key else secrets.token_bytes(32)
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        initialize(settings.database_path)
+        yield
+
+    app = FastAPI(
+        title="ZOJ SSO", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if not request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            )
+        return response
+
+    @app.exception_handler(SsoError)
+    def known_error(_request: Request, error: SsoError):
+        return JSONResponse(
+            status_code=error.status, content={"error": {"code": error.code, "message": error.message}}
+        )
+
+    @app.exception_handler(RequestValidationError)
+    def validation_error(_request: Request, _error: RequestValidationError):
+        return JSONResponse(
+            status_code=422, content={"error": {"code": "validation_error", "message": "입력값을 확인해 주세요."}}
+        )
+
+    def require_origin(request: Request):
+        if request.headers.get("origin") != settings.public_origin:
+            fail(403, "origin_denied", "허용되지 않은 요청입니다.")
+
+    def require_client(client: str, request: Request):
+        expected = settings.client_secrets.get(client)
+        scheme, _, presented = request.headers.get("authorization", "").partition(" ")
+        if (
+            not expected
+            or client not in settings.client_origins
+            or scheme.lower() != "bearer"
+            or not hmac.compare_digest(expected.get_secret_value().encode(), presented.encode())
+        ):
+            fail(401, "client_unauthorized", "등록된 서비스 인증이 필요합니다.")
+
+    def remote_address(request: Request):
+        return request.client.host if request.client else "unknown"
+
+    def otp_digest(challenge: str, code: str) -> str:
+        return hmac.new(signing_key, f"otp:{challenge}:{code}".encode(), hashlib.sha256).hexdigest()
+
+    def current_session(db: sqlite3.Connection, request: Request, now: int):
+        row = session_for_token(db, request.cookies.get(COOKIE, ""), now)
+        if not row:
+            not_signed_in()
+        return row
+
+    @app.get("/health")
+    @app.get("/api/health")
+    def health():
+        return envelope({"service": "zoj-sso", "status": "ok"})
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return RedirectResponse("/account")
+
+    @app.get("/login", include_in_schema=False)
+    def login_page(request: Request, client: str | None = None, next: str | None = None):
+        target = destination(settings, client, next)
+        with connect(settings.database_path) as db:
+            if session_for_token(db, request.cookies.get(COOKIE, ""), int(time.time())):
+                return RedirectResponse(target)
+        return FileResponse(STATIC / "login.html")
+
+    @app.get("/account", include_in_schema=False)
+    def account_page(client: str | None = None, next: str | None = None):
+        destination(settings, client, next)
+        return FileResponse(STATIC / "account.html")
+
+    @app.get("/api/browser")
+    def browser_configuration(client: str | None = None, next: str | None = None):
+        return envelope({
+            "next": destination(settings, client, next),
+            "client": client,
+            "passkeys": bool(settings.passkey_rp_id),
+        })
+
+    def request_otp(request: Request, *, identifier: str | None, target: str, purpose: str):
+        require_origin(request)
+        now = int(time.time())
+        challenge = secrets.token_urlsafe(24)
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        session_id = None
+        if not settings.allow_demo_otp and not (settings.smtp_host and settings.smtp_from_email):
+            fail(503, "mail_unavailable", "인증 메일 전송이 아직 설정되지 않았습니다.")
+        with connect(settings.database_path, write=True) as db:
+            clean_expired(db, now)
+            if purpose == "password":
+                row = current_session(db, request, now)
+                email = row["email"]
+                session_id = row["session_id"]
+            else:
+                email, _ = identity_from_identifier(db, identifier or "")
+            rate_limit(db, f"otp-address:{digest(remote_address(request))}", 10, 600, now)
+            rate_limit(db, f"otp-account:{digest(email or (identifier or '').lower())}", 5, 600, now)
+            db.execute(
+                "INSERT INTO otp_challenges(challenge_hash,email,code_hash,destination,purpose,session_id,expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (digest(challenge), email, otp_digest(challenge, code), target, purpose, session_id, now + settings.otp_ttl_seconds),
+            )
+        if email:
+            try:
+                send_code(settings, email, code, purpose)
+            except SsoError:
+                with connect(settings.database_path, write=True) as db:
+                    db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (digest(challenge),))
+                raise
+        return envelope({
+            "challenge_id": challenge,
+            "expires_in": settings.otp_ttl_seconds,
+            **({"demo_code": code} if settings.allow_demo_otp and email else {}),
+        })
+
+    @app.post("/api/auth/otp/request")
+    def request_login_otp(payload: Identifier, request: Request):
+        return request_otp(
+            request, identifier=payload.identifier,
+            target=destination(settings, payload.client, payload.next), purpose="login",
+        )
+
+    @app.post("/api/account/password/request")
+    def request_password_otp(request: Request):
+        return request_otp(request, identifier=None, target="/account", purpose="password")
+
+    def match_otp(db: sqlite3.Connection, payload: OtpProof, now: int, purpose: str):
+        row = db.execute(
+            "SELECT * FROM otp_challenges WHERE challenge_hash = ? AND purpose = ? AND expires_at > ?",
+            (digest(payload.challenge_id), purpose, now),
+        ).fetchone()
+        if not row or row["attempts"] >= 5:
+            return None
+        matches = hmac.compare_digest(row["code_hash"], otp_digest(payload.challenge_id, payload.code))
+        if matches and row["email"]:
+            return row
+        db.execute("UPDATE otp_challenges SET attempts = attempts + 1 WHERE challenge_hash = ?", (row["challenge_hash"],))
+        return None
+
+    @app.post("/api/auth/otp/verify")
+    def verify_login_otp(payload: OtpProof, request: Request, response: Response):
+        require_origin(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            rate_limit(db, f"otp-verify:{digest(remote_address(request))}", 30, 600, now)
+            row = match_otp(db, payload, now, "login")
+            if row:
+                db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (row["challenge_hash"],))
+                email = row["email"]
+                db.execute(
+                    "INSERT INTO accounts(account_id, email, display_name, created_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(email) DO NOTHING",
+                    (str(uuid4()), email, email.split("@", 1)[0][:120], now),
+                )
+                account = db.execute("SELECT account_id FROM accounts WHERE email = ?", (email,)).fetchone()
+                token = create_session(db, settings, account["account_id"], now, request.cookies.get(COOKIE))
+        if not row:
+            invalid_credentials()
+        set_auth_cookie(response, settings, token)
+        return envelope({"next": row["destination"]})
+
+    @app.post("/api/auth/password")
+    def login_password(payload: PasswordLogin, request: Request, response: Response):
+        require_origin(request)
+        target = destination(settings, payload.client, payload.next)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            clean_expired(db, now)
+            email, account = identity_from_identifier(db, payload.identifier)
+            rate_limit(db, f"password-address:{digest(remote_address(request))}", 20, 600, now)
+            rate_limit(db, f"password-account:{digest(email or payload.identifier.lower())}", 8, 600, now)
+        encoded = account["password_hash"] if account else None
+        if not verify_password(payload.password, encoded):
+            invalid_credentials()
+        with connect(settings.database_path, write=True) as db:
+            current = db.execute("SELECT password_hash FROM accounts WHERE account_id = ?", (account["account_id"],)).fetchone()
+            if not current or current["password_hash"] != encoded:
+                invalid_credentials()
+            token = create_session(db, settings, account["account_id"], now, request.cookies.get(COOKIE))
+        set_auth_cookie(response, settings, token)
+        return envelope({"next": target})
+
+    @app.post("/api/account/password/verify")
+    def change_password(payload: PasswordProof, request: Request, response: Response):
+        require_origin(request)
+        try:
+            validate_password(payload.password)
+        except ValueError as error:
+            fail(422, "validation_error", str(error))
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            account = current_session(db, request, now)
+            rate_limit(db, f"otp-verify:{digest(remote_address(request))}", 30, 600, now)
+            row = match_otp(db, payload, now, "password")
+            if row and row["session_id"] == account["session_id"] and row["email"] == account["email"]:
+                db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (row["challenge_hash"],))
+            else:
+                row = None
+        if not row:
+            invalid_credentials()
+        encoded = hash_password(payload.password)
+        with connect(settings.database_path, write=True) as db:
+            current = current_session(db, request, now)
+            if current["session_id"] != account["session_id"]:
+                invalid_credentials()
+            db.execute("UPDATE accounts SET password_hash = ? WHERE account_id = ?", (encoded, account["account_id"]))
+            db.execute("DELETE FROM sessions WHERE account_id = ?", (account["account_id"],))
+            token = create_session(db, settings, account["account_id"], now)
+        set_auth_cookie(response, settings, token)
+        return envelope({"saved": True})
+
+    @app.get("/api/account")
+    def browser_account(request: Request):
+        with connect(settings.database_path) as db:
+            row = current_session(db, request, int(time.time()))
+            return envelope(account_data(row))
+
+    @app.put("/api/account/profile")
+    def browser_update_profile(payload: Profile, request: Request):
+        require_origin(request)
+        now = int(time.time())
+        token = request.cookies.get(COOKIE, "")
+        with connect(settings.database_path, write=True) as db:
+            row = current_session(db, request, now)
+            update_account(db, row, payload)
+            return envelope(account_data(session_for_token(db, token, now)))
+
+    @app.post("/api/account/logout")
+    def browser_logout(request: Request, response: Response):
+        require_origin(request)
+        with connect(settings.database_path, write=True) as db:
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(request.cookies.get(COOKIE, "")),))
+        clear_auth_cookie(response, settings)
+        return envelope({"revoked": True})
+
+    def require_passkeys():
+        if not settings.passkey_rp_id:
+            fail(404, "passkeys_unavailable", "패스키 로그인이 설정되지 않았습니다.")
+
+    def passkey_failed():
+        fail(400, "invalid_passkey", "패스키 인증을 완료하지 못했습니다. 다시 시도해 주세요.")
+
+    def require_recent_session(db: sqlite3.Connection, request: Request, now: int):
+        account = current_session(db, request, now)
+        if account["auth_at"] + 300 <= now:
+            fail(403, "recent_login_required", "패스키를 변경하려면 로그아웃한 뒤 다시 로그인해 주세요.")
+        return account
+
+    @app.post("/api/auth/passkey/options")
+    def login_passkey_options(payload: Identifier, request: Request):
+        require_origin(request)
+        require_passkeys()
+        target = destination(settings, payload.client, payload.next)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            clean_expired(db, now)
+            rate_limit(db, f"passkey-options:{digest(remote_address(request))}", 20, 600, now)
+            _, account = identity_from_identifier(db, payload.identifier)
+            options = passkeys.authentication_options(settings.passkey_rp_id)
+            return envelope(passkeys.new_challenge(
+                db, options, account["account_id"] if account else None, target, "login", None, now,
+            ))
+
+    @app.post("/api/auth/passkey/verify")
+    def login_passkey_verify(payload: PasskeyProof, request: Request, response: Response):
+        require_origin(request)
+        require_passkeys()
+        now = int(time.time())
+        challenge = passkeys.take_challenge(settings.database_path, payload.challenge_id, "login", now)
+        if not challenge or not challenge["account_id"]:
+            passkey_failed()
+        with connect(settings.database_path, write=True) as db:
+            candidate_id = payload.credential.get("id")
+            if not isinstance(candidate_id, str) or len(candidate_id) > 1024:
+                passkey_failed()
+            credential = db.execute(
+                "SELECT * FROM passkeys WHERE credential_id = ? AND account_id = ?",
+                (candidate_id, challenge["account_id"]),
+            ).fetchone()
+            if not credential:
+                passkey_failed()
+            try:
+                verified = passkeys.verify_assertion(
+                    payload.credential, challenge, credential,
+                    rp_id=settings.passkey_rp_id, origin=settings.public_origin,
+                )
+            except (WebAuthnException, ValueError, TypeError, KeyError):
+                passkey_failed()
+            db.execute(
+                "UPDATE passkeys SET sign_count = ?, backed_up = ?, last_used_at = ? WHERE credential_id = ?",
+                (verified.new_sign_count, int(verified.credential_backed_up), now, candidate_id),
+            )
+            token = create_session(db, settings, challenge["account_id"], now, request.cookies.get(COOKIE))
+        set_auth_cookie(response, settings, token)
+        return envelope({"next": challenge["destination"]})
+
+    @app.get("/api/account/passkeys")
+    def browser_passkeys(request: Request):
+        require_passkeys()
+        with connect(settings.database_path) as db:
+            account = current_session(db, request, int(time.time()))
+            return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
+
+    @app.post("/api/account/passkeys/options")
+    def register_passkey_options(request: Request):
+        require_origin(request)
+        require_passkeys()
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            clean_expired(db, now)
+            account = require_recent_session(db, request, now)
+            rate_limit(db, f"passkey-registration:{account['account_id']}", 10, 600, now)
+            if len(passkeys.passkey_rows(db, account["account_id"])) >= 10:
+                fail(409, "passkey_limit", "패스키는 최대 10개까지 등록할 수 있습니다.")
+            options = passkeys.registration_options(db, settings.passkey_rp_id, account)
+            return envelope(passkeys.new_challenge(
+                db, options, account["account_id"], "/account", "register", account["session_id"], now,
+            ))
+
+    @app.post("/api/account/passkeys")
+    def register_passkey(payload: PasskeyRegistration, request: Request):
+        require_origin(request)
+        require_passkeys()
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            account = require_recent_session(db, request, now)
+        challenge = passkeys.take_challenge(settings.database_path, payload.challenge_id, "register", now)
+        if not challenge or challenge["session_id"] != account["session_id"]:
+            passkey_failed()
+        try:
+            verified = passkeys.verify_attestation(
+                payload.credential, challenge, rp_id=settings.passkey_rp_id, origin=settings.public_origin,
+            )
+        except (WebAuthnException, ValueError, TypeError, KeyError):
+            passkey_failed()
+        with connect(settings.database_path, write=True) as db:
+            current = require_recent_session(db, request, int(time.time()))
+            if current["session_id"] != challenge["session_id"]:
+                passkey_failed()
+            if len(passkeys.passkey_rows(db, account["account_id"])) >= 10:
+                fail(409, "passkey_limit", "패스키는 최대 10개까지 등록할 수 있습니다.")
+            try:
+                passkeys.insert_credential(
+                    db, payload.credential, verified, account["account_id"], payload.name.strip() or "내 패스키", now,
+                )
+            except sqlite3.IntegrityError:
+                fail(409, "passkey_exists", "이미 등록한 패스키입니다.")
+            return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
+
+    @app.delete("/api/account/passkeys/{credential_id}")
+    def delete_passkey(credential_id: str, request: Request):
+        require_origin(request)
+        require_passkeys()
+        with connect(settings.database_path, write=True) as db:
+            account = require_recent_session(db, request, int(time.time()))
+            db.execute(
+                "DELETE FROM passkeys WHERE account_id = ? AND credential_id = ?",
+                (account["account_id"], credential_id),
+            )
+            return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
+
+    @app.post("/api/services/{client}/session")
+    def service_session(client: str, payload: ClientSession, request: Request):
+        require_client(client, request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            row = session_for_token(db, payload.session_token, now)
+            if not row:
+                not_signed_in()
+            db.execute(
+                "INSERT INTO client_sessions(session_id, client) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                (row["session_id"], client),
+            )
+            data = account_data(row, session=True)
+            if payload.issue_access_token:
+                db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
+                access_token = secrets.token_urlsafe(32)
+                expires = min(row["expires_at"], now + settings.access_token_ttl_seconds)
+                db.execute(
+                    "INSERT INTO access_tokens(token_hash, session_id, client, expires_at) VALUES (?, ?, ?, ?)",
+                    (digest(access_token), row["session_id"], client, expires),
+                )
+                data.update(access_token=access_token, access_expires_at=expires)
+            return envelope(data)
+
+    @app.post("/api/services/{client}/sessions/{session_id}/introspect")
+    def service_introspection(client: str, session_id: str, request: Request):
+        require_client(client, request)
+        with connect(settings.database_path) as db:
+            row = db.execute(
+                SESSION_SELECT + " JOIN client_sessions AS links ON links.session_id = sessions.session_id "
+                "WHERE sessions.session_id = ? AND links.client = ? AND sessions.expires_at > ?",
+                (session_id, client, int(time.time())),
+            ).fetchone()
+            if not row:
+                not_signed_in()
+            return envelope(account_data(row, session=True))
+
+    @app.post("/api/services/{client}/access-token/introspect")
+    def service_access_introspection(client: str, payload: AccessToken, request: Request):
+        require_client(client, request)
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            row = db.execute(
+                SESSION_SELECT + " JOIN access_tokens AS tokens ON tokens.session_id = sessions.session_id "
+                "WHERE tokens.token_hash = ? AND tokens.client = ? AND tokens.expires_at > ? AND sessions.expires_at > ?",
+                (digest(payload.access_token), client, now, now),
+            ).fetchone()
+            if not row:
+                not_signed_in()
+            return envelope(account_data(row, session=True))
+
+    @app.post("/api/services/{client}/logout")
+    def service_logout(client: str, payload: SessionToken, request: Request):
+        require_client(client, request)
+        with connect(settings.database_path, write=True) as db:
+            result = db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(payload.session_token),))
+            return envelope({"revoked": bool(result.rowcount)})
+
+    @app.post("/api/services/{client}/profile")
+    def service_profile(client: str, payload: ClientProfile, request: Request):
+        require_client(client, request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            row = session_for_token(db, payload.session_token, now)
+            if not row:
+                not_signed_in()
+            update_account(db, row, payload)
+            return envelope(account_data(session_for_token(db, payload.session_token, now), session=True))
+
+    def find_account(column: str, value: str):
+        with connect(settings.database_path) as db:
+            row = db.execute(f"SELECT * FROM accounts WHERE {column} = ?", (value,)).fetchone()
+            if not row:
+                account_missing()
+            return envelope(account_data(row))
+
+    @app.post("/api/services/{client}/accounts/by-email")
+    def service_lookup_email(client: str, payload: EmailLookup, request: Request):
+        require_client(client, request)
+        try:
+            value = email_address(payload.email)
+        except ValueError:
+            account_missing()
+        return find_account("email", value)
+
+    @app.post("/api/services/{client}/accounts/by-handle")
+    def service_lookup_handle(client: str, payload: HandleLookup, request: Request):
+        require_client(client, request)
+        try:
+            value = normalize_handle(payload.handle)
+        except ValueError:
+            account_missing()
+        return find_account("handle", value)
+
+    @app.post("/api/services/{client}/accounts/{account_id}")
+    def service_lookup_account(client: str, account_id: str, request: Request):
+        require_client(client, request)
+        return find_account("account_id", account_id)
+
+    return app
+
+
+app = create_app()
