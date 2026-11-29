@@ -361,7 +361,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 session_id = row["session_id"]
             else:
                 email, _ = identity_from_identifier(db, identifier or "")
-            rate_limit(db, f"otp-address:{digest(remote_address(request))}", 10, 600, now)
+            rate_limit(db, f"otp-address:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
             rate_limit(db, f"otp-account:{digest(email or (identifier or '').lower())}", 5, 600, now)
             db.execute(
                 "INSERT INTO otp_challenges(challenge_hash,email,code_hash,destination,purpose,session_id,expires_at) "
@@ -410,7 +410,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_origin(request)
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
-            rate_limit(db, f"otp-verify:{digest(remote_address(request))}", 30, 600, now)
+            rate_limit(db, f"otp-verify:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
             row = match_otp(db, payload, now, "login")
             if row:
                 db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (row["challenge_hash"],))
@@ -435,7 +435,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path, write=True) as db:
             clean_expired(db, now)
             email, account = identity_from_identifier(db, payload.identifier)
-            rate_limit(db, f"password-address:{digest(remote_address(request))}", 20, 600, now)
+            rate_limit(db, f"password-address:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
             rate_limit(db, f"password-account:{digest(email or payload.identifier.lower())}", 8, 600, now)
         encoded = account["password_hash"] if account else None
         if not verify_password(payload.password, encoded):
@@ -458,7 +458,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
             account = current_session(db, request, now)
-            rate_limit(db, f"otp-verify:{digest(remote_address(request))}", 30, 600, now)
+            rate_limit(db, f"otp-verify:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
             row = match_otp(db, payload, now, "password")
             if row and row["session_id"] == account["session_id"] and row["email"] == account["email"]:
                 db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (row["challenge_hash"],))
@@ -522,7 +522,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
             clean_expired(db, now)
-            rate_limit(db, f"passkey-options:{digest(remote_address(request))}", 20, 600, now)
+            rate_limit(db, f"passkey-options:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
             _, account = identity_from_identifier(db, payload.identifier)
             options = passkeys.authentication_options(settings.passkey_rp_id)
             return envelope(passkeys.new_challenge(

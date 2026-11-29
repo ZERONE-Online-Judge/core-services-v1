@@ -158,6 +158,15 @@ def test_otp_single_use_and_failed_proof_limit(service):
     assert browser.post("/api/auth/otp/verify", headers=BROWSER, json=verify).status_code == 401
 
 
+def test_shared_venue_address_and_account_limits(service):
+    browser, _ = service
+    for participant in range(12):
+        otp(browser, identifier=f"participant{participant}@example.org")
+    for _ in range(5):
+        assert browser.post("/api/auth/otp/request", headers=BROWSER, json={"identifier": EMAIL}).status_code == 200
+    assert browser.post("/api/auth/otp/request", headers=BROWSER, json={"identifier": EMAIL}).status_code == 429
+
+
 def test_browser_and_backchannel_trust_boundaries(service):
     browser, _ = service
     assert browser.post("/api/auth/otp/request", json={"identifier": EMAIL}).status_code == 403

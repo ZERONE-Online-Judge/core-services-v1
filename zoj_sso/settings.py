@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     session_ttl_seconds: int = Field(default=14 * 24 * 3600, ge=300, le=30 * 24 * 3600)
     access_token_ttl_seconds: int = Field(default=900, ge=30, le=3600)
     otp_ttl_seconds: int = Field(default=300, ge=30, le=900)
+    auth_requests_per_address: int = Field(default=120, ge=1, le=1500)
     allow_demo_otp: bool = False
     passkey_rp_id: str | None = None
     smtp_host: str | None = None
