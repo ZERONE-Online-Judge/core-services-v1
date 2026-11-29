@@ -490,7 +490,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return envelope({"signed_in": False})
         with connect(settings.database_path) as db:
             account = session_for_token(db, token, int(time.time()))
-        if not account or not account["handle"]:
+            # Honor existing sign-ins without exposing an unfinished sign-up as active.
+            if account and not account["handle"] and not db.execute(
+                "SELECT 1 FROM client_sessions WHERE session_id = ? LIMIT 1", (account["session_id"],),
+            ).fetchone():
+                account = None
+        if not account:
             return envelope({"signed_in": False})
         return envelope({
             "signed_in": True,

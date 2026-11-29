@@ -483,6 +483,45 @@ def test_header_session_reports_only_minimal_registered_account(service):
     assert browser.get("/api/header-session").json() == {"data": {"signed_in": False}}
 
 
+def test_header_session_recognizes_legacy_sessions_linked_to_editor_and_contest(service):
+    browser, settings = service
+    route = "/api/header-session"
+    otp(browser)
+    token = browser.cookies.get(COOKIE)
+    payload = {"session_token": token}
+    clients = ("editor", "contest")
+    assert browser.get(route).json() == {"data": {"signed_in": False}}
+    for client in clients:
+        assert call(browser, client, "session", payload).status_code == 401
+
+    # Existing links may predate the ID enrollment requirement.
+    with connect(settings.database_path, write=True) as db:
+        row = db.execute("SELECT session_id FROM sessions WHERE token_hash = ?", (digest(token),)).fetchone()
+        db.executemany(
+            "INSERT INTO client_sessions(session_id, client) VALUES (?, ?)",
+            ((row["session_id"], client) for client in clients),
+        )
+    for client in clients:
+        active = call(browser, client, "session", payload)
+        assert active.status_code == 200
+        assert active.json()["data"]["handle"] is None
+    home = browser.get(route, headers={"Origin": settings.home_origin})
+    assert home.json() == {"data": {
+        "signed_in": True,
+        "account": {"handle": None, "email": EMAIL, "avatar_emoji": None},
+    }}
+    assert home.headers["Cache-Control"] == "no-store"
+    assert home.headers["Access-Control-Allow-Origin"] == settings.home_origin
+    assert browser.get(route).json() == home.json()  # Home's proxy sends no Origin.
+    assert call(browser, "problems", "session", payload).status_code == 401
+    settings_page = browser.get("/account?client=home", follow_redirects=False)
+    assert settings_page.headers["Location"].startswith("/register-id?")
+
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", (int(time.time()) - 1, digest(token)))
+    assert browser.get(route).json() == {"data": {"signed_in": False}}
+
+
 def test_avatar_profile_handles_pick_reject_and_reset(service):
     browser, _ = service
     otp(browser)
