@@ -101,6 +101,17 @@ docker compose up -d --no-build --no-deps --wait judge
 7. 나머지 에이전트는 각각 기존 임대를 마친 뒤 차례대로 옮깁니다. 구형 Contest 쪽의 직접 배정 경로를 닫기 전에 기존 임대와 구형 Editor 작업의 상태를 확인합니다. 구형 게이트웨이에서는 Editor의 문제 전송과 기존 실행 결과 조회에 필요한 `/api/editor/*` 경로를 유지합니다.
 8. 참가자·편집자·서비스 마스터가 SSO 로그인 후 원래 화면으로 돌아오는지 확인합니다. 기존 비밀번호·패스키, 테스트 수신자의 로그인 메일·서비스 발송 메일과 Admin의 Contest·Editor 연결을 확인합니다. Problems 전환 전에는 미설정으로 표시됩니다. 스테이징에서 각 제품 API를 하나씩 멈춰 다른 제품의 로그인과 채점, Admin 상태가 독립적으로 동작하는지 점검합니다.
 
+### 이전한 에이전트 재부팅과 업데이트
+
+이전한 노드의 실행 설정은 `~/zoj-maintenance/core-queue-pilot/core.compose.json`에 고정되어 있습니다. Docker 서비스가 부팅 시 시작되고 컨테이너가 `restart: unless-stopped`이면 VM 재부팅 후 기존 컨테이너의 Core 주소, CA 마운트, 채점 설정이 그대로 사용됩니다. 재부팅 뒤에는 관리자에서 같은 노드의 하트비트가 갱신되는지 확인합니다.
+
+```sh
+docker inspect --format '{{ index .Config.Labels "com.docker.compose.project.config_files" }} {{ .HostConfig.RestartPolicy.Name }}' deploy-judge-agent-1
+docker compose -p deploy -f "$HOME/zoj-maintenance/core-queue-pilot/core.compose.json" config --quiet
+```
+
+일반 `~/judge-agent-v1/deploy/update.sh`는 예전 체크아웃의 `deploy/compose.yaml`로 컨테이너를 다시 생성합니다. 위 Core 설정을 사용하는 노드는 현재 파일을 바탕으로 검증한 새 이미지 digest만 바꿔 배포합니다. 재생성 전에 활성 임대를 마치고 이전 Core 설정과 digest를 보관합니다. 배포 직후 Core 등록과 하트비트, 테스트 작업 결과를 확인합니다. 문제가 있으면 보관한 Core 설정으로 해당 노드만 복구합니다. 같은 폴더의 `legacy.compose.json`은 전체 채점 경로를 구형 큐로 되돌릴 때 사용합니다.
+
 ## 백업과 되돌리기
 
 신규 작업 접수와 계정 변경을 일시 중지하고 실행 중인 채점 및 발송을 마무리합니다. 작업이 비워진 뒤 Core를 멈추고 각 볼륨의 일관된 스냅샷을 만듭니다. Judge DB와 자료 디렉터리는 같은 볼륨에 있어 같이 복사합니다. 이전 이미지 태그와 해당 릴리스의 제한된 환경 파일도 별도로 보관합니다.
