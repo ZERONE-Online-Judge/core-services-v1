@@ -1,0 +1,162 @@
+"""Convert a verified Editor-style snapshot to a judge-agent assignment."""
+import hashlib
+import re
+import stat
+import struct
+import zipfile
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .languages import LANGUAGES
+from .limits import agent_problem
+from .problem_package import ResourceLimit
+
+HASH = r"^[a-f0-9]{64}$"
+MAX_CONTENT = 512 * 1024**2
+MAX_ENTRIES = 2102
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Source(Strict):
+    name: str = Field(min_length=1, max_length=150)
+    language: Literal["cpp17", "python311", "python313", "c99", "java8", "pypy3", "kotlin"]
+    sha256: str = Field(pattern=HASH)
+
+
+class Case(Strict):
+    index: int = Field(ge=1, le=1000000)
+    input_sha: str = Field(pattern=HASH)
+    answer_sha: str = Field(pattern=HASH)
+    time_limit_ms_override: int | None = Field(default=None, ge=100, le=10000)
+    memory_limit_mb_override: int | None = Field(default=None, ge=16, le=1024)
+
+    def limits(self):
+        return self.model_dump(include={"time_limit_ms_override", "memory_limit_mb_override"}, exclude_none=True)
+
+
+class Resource(Strict):
+    name: str = Field(min_length=1, max_length=150)
+    role: Literal["checker", "package-resource"]
+    sha256: str = Field(pattern=HASH)
+
+    @field_validator("name")
+    @classmethod
+    def safe_name(cls, value):
+        if value in {".", ".."} or any(c in value for c in ("/", "\\")) or any(ord(c) < 32 for c in value):
+            raise ValueError("Unsafe resource filename")
+        return value
+
+
+class Snapshot(Strict):
+    format: Literal["zoj-editor-judge-v1"]
+    operation_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    project_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    context_hash: str = Field(pattern=HASH)
+    source: Source
+    time_limit_ms: int = Field(ge=100, le=10000)
+    memory_limit_mb: int = Field(ge=16, le=1024)
+    collect_all_results: bool = False
+    scoring_mode: Literal["icpc", "ioi"] = "icpc"
+    reference_output: bool = False
+    language_resource_limits: dict[str, ResourceLimit] = Field(default_factory=dict, max_length=7)
+
+    @field_validator("language_resource_limits")
+    @classmethod
+    def known_limit_languages(cls, value):
+        if set(value) - set(LANGUAGES):
+            raise ValueError("Unknown language resource limits")
+        return value
+
+    testcases: list[Case] = Field(min_length=1, max_length=1000)
+    resources: list[Resource] = Field(min_length=1, max_length=100)
+
+
+def assignment_from_snapshot(source, expected_id, put_artifact):
+    source.seek(0, 2)
+    size = source.tell()
+    if size > MAX_CONTENT:
+        raise ValueError("Snapshot exceeds 512MiB")
+    source.seek(max(0, size - 65557))
+    trailer = source.read()
+    end = trailer.rfind(b"PK\x05\x06")
+    if end < 0 or len(trailer) - end < 22:
+        raise ValueError("Invalid ZIP directory")
+    _, disk, directory_disk, disk_entries, count, directory_size, _, comment_size = struct.unpack("<4s4H2LH", trailer[end:end + 22])
+    if disk or directory_disk or disk_entries != count or count > MAX_ENTRIES or directory_size > MAX_ENTRIES * 512 or len(trailer) - end != 22 + comment_size:
+        raise ValueError("Invalid ZIP directory")
+    source.seek(0)
+    try:
+        with zipfile.ZipFile(source) as archive:
+            entries = archive.infolist()
+            names = {entry.filename for entry in entries}
+            if len(entries) > MAX_ENTRIES or len(names) != len(entries) or sum(entry.file_size for entry in entries) > MAX_CONTENT:
+                raise ValueError("Invalid snapshot file list")
+            for entry in entries:
+                mode = stat.S_IFMT(entry.external_attr >> 16)
+                if entry.flag_bits & 1 or mode not in {0, stat.S_IFREG} or entry.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+                    raise ValueError("Invalid snapshot file entry")
+                if entry.filename != "manifest.json" and not re.fullmatch(r"blobs/[a-f0-9]{64}", entry.filename):
+                    raise ValueError("Invalid snapshot path")
+            if archive.getinfo("manifest.json").file_size > 2 * 1024**2:
+                raise ValueError("Snapshot manifest too large")
+            snapshot = Snapshot.model_validate_json(archive.read("manifest.json"))
+            if snapshot.operation_id != expected_id or len({case.index for case in snapshot.testcases}) != len(snapshot.testcases):
+                raise ValueError("Snapshot operation or case IDs are invalid")
+            if len({item.name for item in snapshot.resources}) != len(snapshot.resources) or sum(item.role == "checker" for item in snapshot.resources) != 1:
+                raise ValueError("Snapshot requires exactly one checker and unique names")
+            if snapshot.scoring_mode == "ioi" and not snapshot.collect_all_results:
+                raise ValueError("IOI judge requires full case results")
+            if snapshot.reference_output and (not snapshot.collect_all_results or len(snapshot.testcases) != 1):
+                raise ValueError("Reference output requires one case with full results")
+            tests = {value for case in snapshot.testcases for value in (case.input_sha, case.answer_sha)}
+            hashes = tests | {snapshot.source.sha256, *(item.sha256 for item in snapshot.resources)}
+            if names != {"manifest.json", *("blobs/" + sha for sha in hashes)}:
+                raise ValueError("Snapshot files do not match its manifest")
+            code = ""
+            for sha in sorted(hashes):
+                entry = archive.getinfo("blobs/" + sha)
+                limit = 1024**2 if sha == snapshot.source.sha256 else 128 * 1024**2
+                if entry.file_size > limit:
+                    raise ValueError("Snapshot file exceeds the size limit")
+                content = archive.read(entry)
+                if hashlib.sha256(content).hexdigest() != sha:
+                    raise ValueError("Snapshot content checksum mismatch")
+                if sha == snapshot.source.sha256:
+                    code = content.decode("utf-8-sig")
+                elif sha in tests:
+                    content.decode("utf-8-sig")
+                if sha in tests or any(item.sha256 == sha for item in snapshot.resources):
+                    if put_artifact(content) != sha:
+                        raise ValueError("Snapshot artifact checksum mismatch")
+    except (KeyError, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
+        raise ValueError("Invalid snapshot archive") from error
+
+    problem = agent_problem({
+        "problem_id": snapshot.project_id, "time_limit_ms": snapshot.time_limit_ms,
+        "memory_limit_mb": snapshot.memory_limit_mb, "language_resource_limits": snapshot.language_resource_limits,
+    })
+    capabilities = []
+    if snapshot.source.language in {"python311", "pypy3", "kotlin"}:
+        capabilities.append("judge-zoj-runtime-v1")
+    if snapshot.collect_all_results:
+        capabilities.append("editor-judge-full-v1")
+    if snapshot.scoring_mode == "ioi":
+        capabilities.append("zoj-judge-subtasks-v1")
+    if snapshot.reference_output:
+        capabilities.append("editor-reference-output-v1")
+    return {
+        "submission": {"submission_id": expected_id, "submission_kind": "editor_verification",
+                       "language": snapshot.source.language, "source_code": code},
+        "problem": problem, "collect_all_results": snapshot.collect_all_results,
+        "scoring_mode": snapshot.scoring_mode, "reference_output": snapshot.reference_output,
+        "testcases": [{"display_order": case.index, "input_url": f"artifact://{case.input_sha}",
+                       "output_url": f"artifact://{case.answer_sha}", "input_storage_key": case.input_sha,
+                       "output_storage_key": case.answer_sha, **case.limits()}
+                      for case in sorted(snapshot.testcases, key=lambda item: item.index)],
+        "package_files": [{"asset_id": item.sha256, "original_filename": item.name, "role": item.role,
+                           "storage_key": item.sha256, "url": f"artifact://{item.sha256}"} for item in snapshot.resources],
+    }, capabilities

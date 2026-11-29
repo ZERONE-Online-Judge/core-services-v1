@@ -6,6 +6,7 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CLIENTS = {"contest", "editor", "problems"}
+BROWSER_CLIENTS = CLIENTS | {"admin"}
 
 
 def normalized_origin(value: str) -> str:
@@ -64,7 +65,7 @@ class Settings(BaseSettings):
         self.public_origin = normalized_origin(self.public_origin)
         if self.env not in {"development", "production"}:
             raise ValueError("SSO_ENV must be development or production")
-        if set(self.client_secrets) - CLIENTS or set(self.client_origins) - CLIENTS:
+        if set(self.client_secrets) - CLIENTS or set(self.client_origins) - BROWSER_CLIENTS:
             raise ValueError("Unknown SSO client")
         self.client_origins = {
             client: normalized_origin(origin) for client, origin in self.client_origins.items()
@@ -107,7 +108,7 @@ class Settings(BaseSettings):
                 raise ValueError("SSO_SIGNING_KEY is required in production")
             if not all(origin.startswith("https://") for origin in [self.public_origin, *self.client_origins.values()]):
                 raise ValueError("Production SSO origins must use HTTPS")
-            if set(self.client_origins) != set(self.client_secrets):
+            if set(self.client_origins) & CLIENTS != set(self.client_secrets):
                 raise ValueError("Every configured client origin must have a matching secret")
             if not domain and any(
                 urlsplit(origin).hostname != urlsplit(self.public_origin).hostname

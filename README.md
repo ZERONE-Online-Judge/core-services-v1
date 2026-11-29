@@ -1,6 +1,6 @@
 # ZOJ SSO
 
-ZOJ, Editor, Problems의 공통 계정과 로그인 세션을 별도 VM의 데이터베이스에 저장합니다. 같은 VM에서 세 서비스의 메일 발송도 처리합니다. 각 서비스는 문제, 참가자 권한, 편집 프로젝트를 관리합니다.
+ZOJ, Editor, Problems의 공통 계정과 로그인 세션을 별도 VM의 데이터베이스에 저장합니다. 같은 VM에서 공통 메일 발송, Judge 작업 배정, 통합 관리자 API도 처리합니다. 각 서비스는 문제, 참가자 권한, 편집 프로젝트를 관리합니다.
 
 ## Docker Compose로 실행
 
@@ -55,3 +55,5 @@ docker compose ps
 메일 발송 요청을 재시도할 때는 같은 서비스 키와 `delivery_id`, 같은 요청 본문을 사용합니다. 상태는 `queued`, `sending`, `sent`, `failed`, `canceled`이며 `sent_at`과 선택 만료 값 `expires_at`은 유닉스 초입니다. 완료한 항목의 본문은 큐에서 지우고 발송 상태는 기본 30일 보관합니다.
 
 [동시 로그인·세션 확인·공통 메일 부하 테스트 결과 및 재현 절차](docs/load-test.md)
+
+[공용 Judge와 admin.zoj.kr 연결 안내](docs/judge-and-admin.md)
