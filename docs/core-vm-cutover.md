@@ -21,6 +21,14 @@ Nginx Proxy Manager에서 여러 도메인이 한 점검 Proxy Host에 남아 �
 
 이 구성에서 공개 SSO는 로그인 화면과 브라우저 API를 제공하고, `/api/services/*`는 제품 VM에서만 접근하는 TLS 경로로 전달합니다. 사설 IP로 연결할 때에도 TLS 서버 이름은 `sso.zoj.kr`로 검증합니다. `judge.zoj.kr`은 테스트 에이전트에서 등록과 결과 제출을 검증한 뒤 전환합니다.
 
+### 두 단계 NPM 경로
+
+외부 NPM이 기존 인증서로 HTTPS 연결을 받고, 요청을 Tailgate NPM으로 HTTP 전달합니다. Tailgate는 원래 Host에 맞춰 각 서비스의 내부망 HTTP 포트에 연결합니다. 이 경로의 두 NPM 설정은 각각 `/data/nginx/custom/http_top.conf`에서 포함합니다.
+
+외부 NPM이 클라이언트 정보를 새로 쓰고, Tailgate는 게이트웨이임을 확인한 요청에서만 그 정보를 사용합니다. 게이트웨이 확인용 헤더는 내부 서비스로 넘기지 않습니다. 브라우저의 공개 SSO 경로, 제품 전용 SSO API, 내부 Admin API의 접근 범위는 각각 다릅니다.
+
+외부 경로를 바꾸기 전에 Tailgate에서 Host별로 HTTP 응답과 인접 VM의 상태를 확인합니다. 전환 직전 설정은 두 NPM의 사용자 설정 폴더에 백업합니다. 되돌릴 때는 외부 NPM 설정을 먼저 복원하고 `nginx -t` 확인 후 리로드합니다. 이전 외부 경로를 복원한 뒤 기존 Editor가 Tailgate에 의존하는 경로를 함께 확인합니다.
+
 ## 환경 변수 확인
 
 `.env.example`을 운영 VM의 `.env`로 복사하고 파일 권한을 `600`으로 설정합니다. `CORE_SSO_IMAGE`와 `CORE_JUDGE_IMAGE`에 배포할 이미지의 고유 태그를 기록하고 이전 태그도 보관합니다. 이 값을 비워 두면 공통 `CORE_IMAGE`를 사용합니다. 계정·메일과 Judge의 볼륨은 각각 `identity-data`, `judge-data`입니다. 기존 VM에서 이전하는 경우 복구에 사용할 볼륨 이름을 유지하도록 Compose 프로젝트 이름 `zoj-sso`를 그대로 씁니다.
