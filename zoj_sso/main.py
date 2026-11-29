@@ -286,16 +286,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.headers.get("origin") != settings.public_origin:
             fail(403, "origin_denied", "허용되지 않은 요청입니다.")
 
-    def require_client(client: str, request: Request):
-        expected = settings.client_secrets.get(client)
+    def verify_client(request: Request, expected, *, error_code="client_unauthorized"):
         scheme, _, presented = request.headers.get("authorization", "").partition(" ")
-        if (
-            not expected
-            or client not in settings.client_origins
-            or scheme.lower() != "bearer"
-            or not hmac.compare_digest(expected.get_secret_value().encode(), presented.encode())
-        ):
-            fail(401, "client_unauthorized", "등록된 서비스 인증이 필요합니다.")
+        if not (expected and scheme.lower() == "bearer"
+                and hmac.compare_digest(expected.get_secret_value().encode(), presented.encode())):
+            fail(401, error_code, "등록된 서비스 인증이 필요합니다.")
+
+    def require_client(client: str, request: Request):
+        verify_client(request, settings.client_secrets.get(client) if client in settings.client_origins else None)
 
     def remote_address(request: Request):
         return request.client.host if request.client else "unknown"
@@ -500,6 +498,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path, write=True) as db:
             db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(request.cookies.get(COOKIE, "")),))
         clear_auth_cookie(response, settings)
+        return envelope({"revoked": True})
+
+    def active_master(db, token):
+        account = session_for_token(db, token, int(time.time()))
+        if not account:
+            not_signed_in()
+        if not account["is_service_master"]:
+            fail(403, "service_master_required", "서비스 마스터만 접근할 수 있습니다.")
+        return account
+
+    @app.post("/api/internal/admin/session")
+    def admin_session(payload: SessionToken, request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        with connect(settings.database_path) as db:
+            return envelope(account_data(active_master(db, payload.session_token)))
+
+    @app.post("/api/internal/admin/logout")
+    def admin_logout(payload: SessionToken, request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        with connect(settings.database_path, write=True) as db:
+            active_master(db, payload.session_token)
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(payload.session_token),))
         return envelope({"revoked": True})
 
     def require_passkeys():

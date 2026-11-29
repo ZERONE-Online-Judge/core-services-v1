@@ -1,5 +1,6 @@
 .git
 .env
+.env.*
 data/
 *.sqlite*
 **/__pycache__/

@@ -1,17 +1,19 @@
-# ZOJ SSO
+# ZOJ Core Services
 
-ZOJ, Editor, Problems의 공통 계정과 로그인 세션을 별도 VM의 데이터베이스에 저장합니다. 같은 VM에서 공통 메일 발송, Judge 작업 배정, 통합 관리자 API도 처리합니다. 각 서비스는 문제, 참가자 권한, 편집 프로젝트를 관리합니다.
+ZOJ Contest, Editor, Problems의 공통 계정과 로그인 세션을 별도 VM의 데이터베이스에 저장합니다. 공통 메일 발송과 Judge 작업 배정을 함께 제공합니다. 통합 관리자 API는 별도 Compose에서 Core의 내부 API로 연결합니다. 각 서비스는 문제, 참가자 권한, 편집 프로젝트를 관리합니다.
 
 ## Docker Compose로 실행
 
-`.env.example`에 환경 변수의 형식을 정리했습니다. `SSO_SIGNING_KEY`와 `SSO_CLIENT_SECRETS`의 세 서비스 키는 각각 다른 32자 이상의 난수로 발급합니다. 각 서비스에는 해당 서비스의 키만 설정합니다.
+`.env.example`은 Contest·Editor·Admin의 기본 운영 주소와 환경 변수 형식을 담고 있습니다. `SSO_SIGNING_KEY`, `SSO_ADMIN_CLIENT_SECRET`, `SSO_CLIENT_SECRETS`의 서비스 키는 각각 다른 32자 이상의 난수로 발급합니다. 각 서비스에는 해당 서비스의 키만 설정합니다. 운영에서 처음 전환할 때는 [Core VM 전환 절차](docs/core-vm-cutover.md)를 따라 계정 이관과 각 연결을 확인합니다.
 
 ```sh
 cp .env.example .env
 chmod 600 .env
 # 사이트 주소, 서비스 키, SMTP 또는 Resend 설정을 .env에 입력합니다.
 docker compose config --quiet
-docker compose up -d --build
+docker compose build sso
+docker compose run --rm --no-deps -T sso python -m tools.check_cutover
+docker compose up -d --no-build --wait
 docker compose ps
 ```
 

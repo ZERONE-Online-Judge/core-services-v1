@@ -93,6 +93,41 @@ def test_otp_opens_all_services_and_checks_audience(service):
     assert call(browser, "problems", "session", {"session_token": session_token}).status_code == 401
 
 
+def test_admin_key_only_checks_and_revokes_active_master_sessions(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        database_path=tmp_path / "identity.sqlite3",
+        public_origin=ORIGIN,
+        client_origins={**ORIGINS, "admin": "https://admin.zoj.kr"},
+        client_secrets=SECRETS,
+        admin_client_secret="dedicated-admin-test-key" * 2,
+        allow_demo_otp=True,
+    )
+    admin_headers = {"Authorization": "Bearer " + settings.admin_client_secret.get_secret_value()}
+    with TestClient(create_app(settings), base_url=ORIGIN) as browser:
+        otp(browser, client="admin", path="/")
+        payload = {"session_token": browser.cookies.get(COOKIE)}
+        session_path = "/api/internal/admin/session"
+        unauthorized = browser.post(session_path, headers=service_auth("contest"), json=payload)
+        assert unauthorized.status_code == 401
+        assert unauthorized.json()["error"]["code"] == "admin_client_unauthorized"
+        assert browser.post(session_path, headers=admin_headers, json=payload).status_code == 403
+        assert browser.post("/api/internal/admin/logout", headers=admin_headers, json=payload).status_code == 403
+        assert browser.get("/api/account").status_code == 200
+
+        with connect(settings.database_path, write=True) as db:
+            db.execute("UPDATE accounts SET is_service_master = 1 WHERE email = ?", (EMAIL,))
+
+        account = browser.post(session_path, headers=admin_headers, json=payload).json()["data"]
+        assert account["email"] == EMAIL and account["is_service_master"] is True
+        assert "session_id" not in account
+        assert browser.post("/api/services/admin/session", headers=admin_headers, json=payload).status_code == 401
+        assert browser.post("/api/services/contest/session", headers=admin_headers, json=payload).status_code == 401
+        assert browser.post("/api/internal/admin/logout", headers=admin_headers, json=payload).json()["data"]["revoked"]
+        assert browser.post(session_path, headers=admin_headers, json=payload).status_code == 401
+        assert browser.get("/api/account").status_code == 401
+
+
 def test_profile_handle_remains_global_and_immutable(service):
     browser, _ = service
     otp(browser)

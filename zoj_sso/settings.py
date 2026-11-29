@@ -28,13 +28,14 @@ def normalized_origin(value: str) -> str:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="SSO_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="SSO_", env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     env: str = "development"
     database_path: Path = Path("data/identity.sqlite3")
     public_origin: str = "http://localhost:8180"
     client_origins: dict[str, str] = Field(default_factory=dict)
     client_secrets: dict[str, SecretStr] = Field(default_factory=dict)
+    admin_client_secret: SecretStr | None = None
     cookie_domain: str | None = None
     signing_key: SecretStr | None = None
     session_ttl_seconds: int = Field(default=14 * 24 * 3600, ge=300, le=30 * 24 * 3600)
@@ -77,6 +78,13 @@ class Settings(BaseSettings):
             len(self.signing_key.get_secret_value()) < 32 or self.signing_key.get_secret_value() in secrets
         ):
             raise ValueError("Use an independent signing key of at least 32 characters")
+        if self.admin_client_secret is not None:
+            admin_secret = self.admin_client_secret.get_secret_value()
+            if (
+                "admin" not in self.client_origins or len(admin_secret) < 32 or admin_secret in secrets
+                or (self.signing_key and self.signing_key.get_secret_value() == admin_secret)
+            ):
+                raise ValueError("Register the Admin origin and a dedicated Admin SSO secret of at least 32 characters")
         domain = self.cookie_domain.lstrip(".").lower() if self.cookie_domain else None
         if domain:
             for origin in [self.public_origin, *self.client_origins.values()]:

@@ -11,10 +11,10 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && adduser --system --ingroup zoj zoj \
     && install -d -o zoj -g zoj -m 0700 /data
 COPY zoj_sso ./zoj_sso
-COPY zoj_admin ./zoj_admin
 COPY zoj_judge ./zoj_judge
 COPY zoj_judge_formats ./zoj_judge_formats
+COPY tools/__init__.py tools/check_cutover.py ./tools/
 
 USER zoj
-EXPOSE 8180
+EXPOSE 8180 8182
 CMD ["uvicorn", "zoj_sso.main:app", "--host", "0.0.0.0", "--port", "8180"]

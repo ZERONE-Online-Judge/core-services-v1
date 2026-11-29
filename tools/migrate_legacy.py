@@ -171,6 +171,7 @@ def plan_import(identities, handles, passwords, staff, passkeys, editors):
     stats["accounts"] = len(accounts)
     stats["handles"] = sum(account["handle"] is not None for account in accounts.values())
     stats["passwords"] = sum(account["password_hash"] is not None for account in accounts.values())
+    stats["service_masters"] = sum(account["is_service_master"] for account in accounts.values())
     stats["passkeys"] = len(imported_passkeys)
     stats["unmatched_passwords"] = len(set(password_by_email) - set(accounts))
     return list(accounts.values()), imported_passkeys, dict(stats)

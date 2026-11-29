@@ -47,6 +47,7 @@ def test_preserves_existing_ids_and_protects_links(tmp_path):
     assert by_email["only@example.com"]["handle"] == "new_editor"
     assert by_email["collision@example.com"]["handle"] is None
     assert summary["editor_handles_pending"] == 1
+    assert summary["service_masters"] == 1
     assert passkeys[0]["sign_count"] == 7 and passkeys[0]["account_id"] == account_id
     target = tmp_path / "new" / "sso.sqlite3"
     assert transfer(target, accounts, passkeys) == (3, 1)

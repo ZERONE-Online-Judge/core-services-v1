@@ -2,7 +2,7 @@ name: zoj-sso
 
 x-runtime: &runtime
   build: .
-  image: zoj-sso:local
+  image: ${CORE_IMAGE:-zoj-sso:local}
   env_file: ${SSO_ENV_FILE:-.env}
   environment:
     SSO_DATABASE_PATH: /data/identity.sqlite3
@@ -36,15 +36,6 @@ services:
       sso:
         condition: service_healthy
     stop_grace_period: 90s
-
-  admin:
-    <<: *runtime
-    command: [uvicorn, zoj_admin.main:app, --host, 0.0.0.0, --port, '8181']
-    environment:
-      SSO_DATABASE_PATH: /data/identity.sqlite3
-      ADMIN_JUDGE_API_URL: http://judge:8182/api
-    ports:
-      - "${ADMIN_BIND_ADDRESS:-127.0.0.1}:${ADMIN_HOST_PORT:-8181}:8181"
 
   judge:
     <<: *runtime
