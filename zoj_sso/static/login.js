@@ -1,10 +1,11 @@
-import { api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js';
+import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js';
 
 const form = document.querySelector('#sign-in');
 const identifier = document.querySelector('#identifier');
 const password = document.querySelector('#password');
 const passwordField = document.querySelector('#password-field');
 const passwordToggle = document.querySelector('#login-password-toggle');
+const passwordRecovery = document.querySelector('#login-password-recovery');
 const code = document.querySelector('#code');
 const codeField = document.querySelector('#code-field');
 const expiry = document.querySelector('#login-code-expiry');
@@ -34,6 +35,7 @@ const resendDelaySeconds = 10;
 let method = 'identifier';
 let busy = false;
 let passkeyEnabled = false;
+let recoveringPassword = false;
 let challenge;
 let timer;
 let remembered = readRemembered();
@@ -194,6 +196,10 @@ function updateForm() {
   password.required = method === 'password';
   password.readOnly = busy;
   if (passwordToggle) passwordToggle.hidden = method !== 'password';
+  if (passwordRecovery) {
+    passwordRecovery.hidden = method !== 'password';
+    passwordRecovery.disabled = busy;
+  }
   codeField.hidden = !checkingCode;
   code.required = checkingCode;
   code.readOnly = busy;
@@ -207,13 +213,13 @@ function updateForm() {
 
   const headings = {
     identifier: initialHint,
-    otp: '이메일로 받은 인증번호를 입력해 주세요.',
+    otp: recoveringPassword ? '비밀번호를 다시 설정하려면 이메일 인증을 완료해 주세요.' : '이메일로 받은 인증번호를 입력해 주세요.',
     password: '등록한 이메일 또는 아이디와 비밀번호로 로그인하세요.',
     passkey: '이 계정에 등록한 패스키로 인증해 주세요.',
   };
   const labels = {
     identifier: '다음',
-    otp: '로그인',
+    otp: recoveringPassword ? '본인 확인' : '로그인',
     password: '비밀번호로 로그인',
     passkey: '패스키로 로그인',
   };
@@ -239,6 +245,7 @@ function updateForm() {
 
 function changeMethod(value) {
   method = value;
+  if (method !== 'otp') recoveringPassword = false;
   password.value = '';
   password.type = 'password';
   passwordToggle?.setAttribute('aria-label', '비밀번호 보기');
@@ -278,13 +285,21 @@ async function run(action) {
   }
 }
 
-function finish(result) {
+function finish(destination) {
   remember(identifier.value);
-  location.assign(result.next);
+  location.assign(destination);
 }
 
-function startOtp(resending = false) {
+function passwordSettings() {
+  const route = new URL(accountRoute('/account'), location.origin);
+  route.searchParams.set('section', 'password');
+  route.hash = 'password';
+  return route;
+}
+
+function startOtp({ resending = false, recoverPassword = false } = {}) {
   if (!resending && challenge && secondsUntil(challenge.expiresAt)) {
+    recoveringPassword = recoverPassword;
     changeMethod('otp');
     code.focus();
     return;
@@ -298,6 +313,7 @@ function startOtp(resending = false) {
       resendAt: now + resendDelaySeconds * 1000,
     };
     code.value = '';
+    recoveringPassword = recoverPassword;
     changeMethod('otp');
     if (response.demo_code) notice('로컬 테스트 인증 코드 ' + response.demo_code);
     clearInterval(timer);
@@ -316,7 +332,7 @@ function startPasskey() {
     const result = await api('/api/auth/passkey/verify', {
       method: 'POST', body: { challenge_id: options.challenge_id, credential: credentialJson(credential) },
     });
-    finish(result);
+    finish(result.next);
   });
 }
 
@@ -332,14 +348,14 @@ form.addEventListener('submit', (event) => {
       const result = await api('/api/auth/password', {
         method: 'POST', body: { ...requestBody(), password: password.value },
       });
-      finish(result);
+      finish(result.next);
     });
   } else {
     void run(async () => {
       const result = await api('/api/auth/otp/verify', {
         method: 'POST', body: { challenge_id: challenge.id, code: code.value.trim() },
       });
-      finish(result);
+      finish(recoveringPassword ? passwordSettings() : result.next);
     });
   }
 });
@@ -357,7 +373,8 @@ for (const button of methodButtons) {
   });
 }
 passkeyShortcut?.addEventListener('click', startPasskey);
-resend.addEventListener('click', () => startOtp(true));
+passwordRecovery?.addEventListener('click', () => startOtp({ recoverPassword: true }));
+resend.addEventListener('click', () => startOtp({ resending: true, recoverPassword: recoveringPassword }));
 reset.addEventListener('click', () => {
   challenge = undefined;
   code.value = '';
