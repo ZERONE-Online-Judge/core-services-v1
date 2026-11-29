@@ -1,6 +1,7 @@
 import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js';
 
 const form = document.querySelector('#sign-in');
+const returnLink = document.querySelector('#login-return');
 const identifier = document.querySelector('#identifier');
 const password = document.querySelector('#password');
 const passwordField = document.querySelector('#password-field');
@@ -465,6 +466,7 @@ identifier.value ||= remembered.identifiers[0] || '';
 updateForm();
 try {
   const config = await configuration();
+  if (config.client) returnLink.href = new URL('/', config.next).href;
   passkeyEnabled = config.passkeys && passkeysAvailable();
   updateForm();
 } catch (error) {

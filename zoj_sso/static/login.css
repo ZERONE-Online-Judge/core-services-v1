@@ -970,7 +970,7 @@ button:not(:disabled) {
   color: #991b1b;
 }
 
-/* The public HeaderShell presentation, with service links kept cross-origin. */
+/* The service wordmark and cancel link share the public header proportions. */
 .site-header {
   position: sticky;
   top: 0;
@@ -980,154 +980,80 @@ button:not(:disabled) {
   backdrop-filter: blur(16px);
 }
 .site-header-inner {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 28px;
+  justify-content: space-between;
+  gap: 20px;
   width: calc(100% - 64px);
   min-height: 68px;
   margin-inline: auto;
-  padding-block: 10px;
 }
 .site-header-brand {
   display: inline-flex;
-  flex-shrink: 0;
   align-items: center;
   gap: 9px;
   min-height: 44px;
+  white-space: nowrap;
 }
 .site-brand-icon {
+  flex: none;
   width: 32px;
   height: 32px;
   object-fit: contain;
 }
 .site-brand-name {
-  color: #25243e;
-  font-size: 20px;
+  color: #1d2433;
+  font-size: 19px;
   font-weight: 750;
   letter-spacing: -0.04em;
 }
-.site-desktop-nav ul {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.site-desktop-nav a,
-.site-login-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 38px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  color: #666779;
-  font-size: 13px;
+.site-brand-name span {
+  color: #645b99;
   font-weight: 550;
-  white-space: nowrap;
 }
-.site-desktop-nav a:hover,
-.site-login-link:hover,
-.site-menu-toggle:hover {
-  color: #3d355b;
-  background: #f5f5f9;
+.site-brand-description {
+  margin-inline-start: 3px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid #dfe2ed;
+  color: var(--zoj-muted);
+  font-size: 11px;
 }
-.site-header :is(a, summary):focus-visible {
-  outline: 2px solid var(--zoj-focus);
-  outline-offset: 3px;
-}
-.site-desktop-nav .site-nav-shortcut {
-  margin-left: 8px;
-  color: #737488;
-  font-size: 12px;
-}
-.site-login-link {
-  margin-inline-start: auto;
+.site-return-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
   min-width: 44px;
   min-height: 44px;
-  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: #666779;
   font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
 }
-.site-mobile-menu {
-  display: none;
+.site-return-link:hover {
+  color: #3d355b;
+  background: #f5f5f9;
+}
+.site-return-link:focus-visible {
+  outline: 2px solid var(--zoj-focus);
+  outline-offset: 3px;
 }
 .zoj-footer {
   margin-top: auto;
 }
 
-@media (min-width: 901px) and (max-width: 1100px) {
+@media (max-width: 1100px) {
   .site-header-inner {
     width: calc(100% - 40px);
-    gap: 18px;
-  }
-  .site-desktop-nav ul {
-    gap: 2px;
-  }
-  .site-desktop-nav a {
-    padding-inline: 8px;
   }
 }
-@media (max-width: 900px) {
-  .site-header {
-    position: relative;
-  }
+@media (max-width: 1039px) {
   .site-header-inner {
-    width: calc(100% - 40px);
     gap: 10px;
-  }
-  .site-desktop-nav,
-  .site-login-link span {
-    display: none;
-  }
-  .site-login-link {
-    width: 44px;
-    padding: 0;
-  }
-  .site-mobile-menu {
-    display: block;
-  }
-  .site-menu-toggle {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 8px;
-    color: #666779;
-    cursor: pointer;
-    list-style: none;
-  }
-  .site-menu-toggle::-webkit-details-marker {
-    display: none;
-  }
-  .site-mobile-menu[open] > nav {
-    position: absolute;
-    z-index: 1;
-    top: 100%;
-    inset-inline: 0;
-    display: grid;
-    padding: 6px;
-    border: 1px solid var(--zoj-border);
-    border-radius: var(--zoj-radius-control);
-    background: #fff;
-    box-shadow: 0 10px 28px #1e1b4b14;
-  }
-  .site-mobile-menu nav a {
-    min-height: 44px;
-    padding: 11px 14px;
-    border-radius: 8px;
-    font-size: 14px;
-    color: #5e6074;
-  }
-  .site-mobile-menu nav a:hover {
-    background: #f5f5f9;
-  }
-}
-@media (max-width: 767px) {
-  .site-header-inner {
-    min-height: 60px;
+    min-height: 64px;
   }
 }
 @media (max-width: 480px) {
@@ -1135,11 +1061,22 @@ button:not(:disabled) {
     width: calc(100% - 32px);
     gap: 8px;
   }
+  .site-header-brand {
+    gap: 7px;
+  }
   .site-brand-icon {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
   }
   .site-brand-name {
     font-size: 18px;
+  }
+  .site-brand-description {
+    margin-inline-start: 0;
+    padding-inline-start: 8px;
+  }
+  .site-return-link {
+    gap: 6px;
+    padding-inline: 8px;
   }
 }

@@ -12,38 +12,7 @@
   <body id="top">
     <header class="site-header">
       <div class="site-header-inner">
-        <details class="site-mobile-menu">
-          <summary class="site-menu-toggle" aria-label="메뉴">
-            <svg
-              aria-hidden="true"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-            >
-              <path d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </summary>
-          <nav aria-label="주 메뉴">
-            <a href="https://zoj.kr/about/">ZOJ 소개</a>
-            <a href="https://zoj.kr/services/editor/">Editor 소개</a>
-            <a href="https://contest.zoj.kr/contests">대회 목록</a>
-            <a href="https://zoj.kr/notices/">공지사항</a>
-            <a href="https://zoj.kr/judge-status/">채점 안내</a>
-            <a href="https://zoj.kr/support/">지원 안내</a>
-            <a href="https://editor.zoj.kr/"
-              >에디터 바로가기 <span aria-hidden="true">↗</span></a
-            >
-          </nav>
-        </details>
-        <a
-          class="site-header-brand"
-          href="https://zoj.kr/"
-          aria-label="Zerone Online Judge 홈"
-        >
+        <div class="site-header-brand">
           <img
             class="site-brand-icon"
             src="/static/logo.png"
@@ -51,24 +20,10 @@
             height="32"
             alt=""
           />
-          <span class="site-brand-name">ZOJ</span>
-        </a>
-        <nav class="site-desktop-nav" aria-label="주 메뉴">
-          <ul>
-            <li><a href="https://zoj.kr/about/">ZOJ 소개</a></li>
-            <li><a href="https://zoj.kr/services/editor/">Editor 소개</a></li>
-            <li><a href="https://contest.zoj.kr/contests">대회 목록</a></li>
-            <li><a href="https://zoj.kr/notices/">공지사항</a></li>
-            <li><a href="https://zoj.kr/judge-status/">채점 안내</a></li>
-            <li><a href="https://zoj.kr/support/">지원 안내</a></li>
-            <li>
-              <a class="site-nav-shortcut" href="https://editor.zoj.kr/"
-                >에디터 바로가기 <span aria-hidden="true">↗</span></a
-              >
-            </li>
-          </ul>
-        </nav>
-        <a class="site-login-link" href="#login-card-title" aria-label="로그인">
+          <span class="site-brand-name">ZOJ <span>SSO</span></span>
+          <span class="site-brand-description">통합 로그인</span>
+        </div>
+        <a class="site-return-link" id="login-return" href="https://zoj.kr/">
           <svg
             aria-hidden="true"
             width="17"
@@ -78,11 +33,11 @@
             stroke="currentColor"
             stroke-width="1.6"
             stroke-linecap="round"
+            stroke-linejoin="round"
           >
-            <circle cx="12" cy="7" r="3" />
-            <path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2" />
+            <path d="M20 12H4m7 7-7-7 7-7" />
           </svg>
-          <span>로그인</span>
+          <span>돌아가기</span>
         </a>
       </div>
     </header>
