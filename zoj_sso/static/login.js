@@ -44,12 +44,17 @@ let browseAll = false;
 let activeIndex = -1;
 let visibleIdentifiers = [];
 
-function normalizeRemembered(value) {
+function normalizeIdentifier(value) {
   if (typeof value !== 'string') return '';
   const normalized = value.trim().toLowerCase();
-  if (normalized.length > 254 || normalized.endsWith('@score.zoj.kr')) return '';
+  if (normalized.length > 254) return '';
   if (/^[a-z0-9][a-z0-9_]{2,23}$/.test(normalized) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) return normalized;
   return '';
+}
+
+function normalizeRemembered(value) {
+  const normalized = normalizeIdentifier(value);
+  return normalized.endsWith('@score.zoj.kr') ? '' : normalized;
 }
 
 function readRemembered(fallback = { enabled: false, identifiers: [] }) {
@@ -214,7 +219,9 @@ function updateForm() {
   const headings = {
     identifier: initialHint,
     otp: recoveringPassword ? '비밀번호를 다시 설정하려면 이메일 인증을 완료해 주세요.' : '이메일로 받은 인증번호를 입력해 주세요.',
-    password: '등록한 이메일 또는 아이디와 비밀번호로 로그인하세요.',
+    password: identifier.value.includes('@')
+      ? '등록한 이메일과 비밀번호로 로그인하세요.'
+      : '등록한 아이디와 비밀번호로 로그인하세요.',
     passkey: '이 계정에 등록한 패스키로 인증해 주세요.',
   };
   const labels = {
@@ -297,6 +304,21 @@ function passwordSettings() {
   return route;
 }
 
+function startPassword() {
+  if (busy || !identifier.value.trim()) return;
+  if (!normalizeIdentifier(identifier.value)) {
+    const message = identifier.value.includes('@')
+      ? '올바른 이메일 주소를 입력해 주세요.'
+      : '올바른 이메일 또는 아이디를 입력해 주세요.';
+    showIdentifierError(message);
+    identifier.focus();
+    return;
+  }
+  showIdentifierError('');
+  changeMethod('password');
+  password.focus();
+}
+
 function startOtp({ resending = false, recoverPassword = false } = {}) {
   if (!resending && challenge && secondsUntil(challenge.expiresAt)) {
     recoveringPassword = recoverPassword;
@@ -340,7 +362,7 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (submit.disabled) return;
   if (method === 'identifier') {
-    startOtp();
+    startPassword();
   } else if (method === 'passkey') {
     startPasskey();
   } else if (method === 'password') {
@@ -366,10 +388,7 @@ for (const button of methodButtons) {
     const choice = button.dataset.method;
     if (choice === 'passkey') startPasskey();
     else if (choice === 'otp') startOtp();
-    else {
-      changeMethod('password');
-      password.focus();
-    }
+    else startPassword();
   });
 }
 passkeyShortcut?.addEventListener('click', startPasskey);
