@@ -405,6 +405,11 @@ def create_app(settings: Settings | None = None):
         authenticate(request, settings.admin_secret)
         return envelope(store.update_node(node_id, data.enabled, data.services))
 
+    @app.get("/api/judge/v1/admin/nodes/{node_id}/logs")
+    def admin_node_logs(node_id: ID, request: Request, limit: Annotated[int, Query(ge=1, le=200)] = 200):
+        authenticate(request, settings.admin_secret)
+        return envelope(store.list_node_logs(node_id, limit))
+
     @app.delete("/api/judge/v1/admin/{service}/jobs/{job_id}")
     def admin_cancel(service: Service, job_id: ID, request: Request):
         authenticate(request, settings.admin_secret)

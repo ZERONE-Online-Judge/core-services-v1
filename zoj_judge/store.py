@@ -228,6 +228,16 @@ class Store:
             """, (node_id, node_id))
         return {"accepted": len(data.logs)}
 
+    def list_node_logs(self, node_id, limit):
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM nodes WHERE id=?", (node_id,)).fetchone() is None:
+                raise JudgeError(404, "node_not_found")
+            rows = db.execute("""
+                SELECT id, level, message, created_at FROM node_logs
+                WHERE node_id=? ORDER BY id DESC LIMIT ?
+            """, (node_id, limit))
+            return [dict(row) for row in rows]
+
     def artifact_path(self, service, checksum):
         return self.settings.artifact_dir / service / checksum
 

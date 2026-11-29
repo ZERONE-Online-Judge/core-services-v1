@@ -72,6 +72,20 @@ def final(client, job, **values):
     })
 
 
+def test_admin_node_logs_require_admin_and_hide_agent_key(client):
+    node = register(client)
+    assert client.post(f"{AGENT}/nodes/{node}/logs", json={
+        "node_secret": NODE_SECRET,
+        "logs": [{"message": "ready"}, {"level": "warning", "message": "received " + NODE_SECRET}],
+    }).status_code == 200
+    path = f"{PREFIX}/admin/nodes/{node}/logs"
+    assert client.get(path, headers=headers("contest")).status_code == 401
+    response = client.get(path + "?limit=1", headers=ADMIN)
+    assert response.status_code == 200
+    assert [row["message"] for row in response.json()["data"]] == ["received [redacted]"]
+    assert client.get(f"{PREFIX}/admin/nodes/missing/logs", headers=ADMIN).status_code == 404
+
+
 def test_scoped_immutable_jobs_and_reserved_slots(client):
     assert client.get("/health").status_code == 200
     assert submit(client, "editor", "same", assignment("editor")).status_code == 202
