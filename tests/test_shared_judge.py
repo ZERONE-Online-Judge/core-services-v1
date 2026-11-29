@@ -1,0 +1,189 @@
+from hashlib import sha256
+from urllib.parse import urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+
+from zoj_judge.main import create_app
+from zoj_judge.settings import Settings
+from zoj_judge.store import Store
+
+
+PREFIX = "/api/judge/v1"
+AGENT = "/api/internal/judge"
+KEYS = {"contest": "c" * 32, "editor": "e" * 32, "problems": "p" * 32}
+NODE_SECRET = "n" * 32
+ADMIN = {"Authorization": f"Bearer {'a' * 32}"}
+
+
+def headers(service):
+    return {"Authorization": f"Bearer {KEYS[service]}"}
+
+
+def assignment(output="yes"):
+    return {
+        "submission": {"submission_id": "sample", "language": "python311", "source_code": f"print({output!r})"},
+        "problem": {"time_limit_ms": 1000, "memory_limit_mb": 128},
+        "testcases": [{"display_order": 1, "input_text": "", "output_text": output + "\n"}],
+    }
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return Settings(database_path=tmp_path / "judge.sqlite3", artifact_dir=tmp_path / "files",
+                    public_origin="http://judge.test", client_secrets=KEYS, node_secrets={"runner": NODE_SECRET},
+                    admin_secret="a" * 32, inline_result_bytes=1024)
+
+
+@pytest.fixture
+def client(settings):
+    with TestClient(create_app(settings)) as browser:
+        yield browser
+
+
+def submit(client, service, job_id, value=None, capabilities=None, queue="normal"):
+    return client.post(f"{PREFIX}/{service}/jobs", headers=headers(service), json={
+        "id": job_id, "assignment": value or assignment(), "required_capabilities": capabilities or [], "queue": queue,
+    })
+
+
+def status(client, service, job_id):
+    return client.get(f"{PREFIX}/{service}/jobs/{job_id}", headers=headers(service))
+
+
+def register(client, slots=3, capabilities=None):
+    response = client.post(AGENT + "/nodes/register", json={
+        "node_name": "runner", "node_secret": NODE_SECRET, "total_slots": slots, "agent_version": "agent-test",
+        "execution_capabilities": capabilities or [], "execution_revision": "revision1",
+    })
+    assert response.status_code == 200, response.text
+    return response.json()["data"]["judge_node_id"]
+
+
+def claim(client, node, count=10):
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={"node_secret": NODE_SECRET, "max_count": count})
+    assert response.status_code == 200, response.text
+    return response.json()["data"]["jobs"]
+
+
+def final(client, job, **values):
+    return client.post(f"{AGENT}/jobs/{job['judge_job_id']}/result", json={
+        "node_secret": NODE_SECRET, "lease_token": job["lease_token"], "final_status": "accepted", **values,
+    })
+
+
+def test_scoped_immutable_jobs_and_reserved_slots(client):
+    assert client.get("/health").status_code == 200
+    assert submit(client, "editor", "same", assignment("editor")).status_code == 202
+    assert submit(client, "problems", "same", assignment("problems")).status_code == 202
+    assert submit(client, "problems", "other", assignment("background"), queue="bulk").status_code == 202
+    assert submit(client, "editor", "same", assignment("editor")).status_code == 202
+    assert submit(client, "editor", "same", assignment("modified")).status_code == 409
+    unauthorized = client.get(f"{PREFIX}/editor/jobs/same", headers=headers("problems"))
+    assert unauthorized.status_code == 401
+    assert status(client, "contest", "same").status_code == 404
+    invalid = assignment()
+    invalid["bundle_url"] = "http://127.0.0.1/private"
+    assert submit(client, "editor", "invalid", invalid).status_code == 422
+
+    node = register(client)
+    claimed = claim(client, node)
+    assert [item["submission"]["source_code"] for item in claimed] == ["print('problems')", "print('editor')"]
+    assert claim(client, node) == []
+    assert submit(client, "contest", "same", assignment("contest")).status_code == 202
+    [urgent] = claim(client, node)
+    assert urgent["submission"]["source_code"] == "print('contest')"
+    assert final(client, urgent).status_code == 200
+    assert final(client, urgent).status_code == 200
+    assert final(client, urgent, runtime_ms=4).status_code == 409
+    assert status(client, "contest", "same").json()["data"]["result"]["final_status"] == "accepted"
+    assert client.get(f"{PREFIX}/admin/stats", headers=headers("contest")).status_code == 401
+    summary = client.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]
+    assert summary["services"]["contest"]["completed"] == 1
+    assert summary["services"]["editor"]["active"] == 1
+    assert summary["nodes"][0]["online"] is True
+    assert "source_code" not in str(summary)
+
+
+def test_out_of_order_progress_and_obsolete_leases(client, settings):
+    assert submit(client, "contest", "run").status_code == 202
+    node = register(client)
+    [job] = claim(client, node)
+    credentials = {"node_secret": NODE_SECRET, "lease_token": job["lease_token"]}
+    route = f"{AGENT}/jobs/{job['judge_job_id']}"
+    progress = {**credentials, "status": "judging", "progress_current": 1, "progress_total": 2,
+                "testcase_result": {"index": 1, "final_status": "accepted", "output_base64": "eWVz"}}
+    assert client.post(route + "/progress", json=progress).status_code == 200
+    response = client.post(route + "/progress", json={**credentials, "status": "preparing", "progress_current": 0})
+    assert response.status_code == 200
+    report = status(client, "contest", "run").json()["data"]
+    assert report["status"] == "judging" and report["progress_current"] == 1
+    assert report["testcase_results"] == [{"index": 1, "final_status": "accepted"}]
+
+    with Store(settings).connect(write=True) as db:
+        db.execute("UPDATE jobs SET lease_until=0 WHERE core_id=?", (job["judge_job_id"],))
+    [retry] = claim(client, node)
+    assert retry["judge_job_id"] == job["judge_job_id"] and retry["lease_token"] != job["lease_token"]
+    assert client.post(route + "/lease:renew", json=credentials).status_code == 409
+    assert final(client, job).status_code == 409
+    cancel = client.delete(f"{PREFIX}/admin/contest/jobs/run", headers=ADMIN)
+    assert cancel.json()["data"]["status"] == "cancelled"
+    assert final(client, retry).status_code == 409
+
+
+def test_artifact_ticket_and_editor_result_without_product_backend(client):
+    contents = b"editor binary zip fixture"
+    checksum = sha256(contents).hexdigest()
+    upload_path = f"{PREFIX}/editor/artifacts/{checksum}"
+    assert client.put(upload_path, headers=headers("editor"), content=b"wrong").status_code == 422
+    assert client.put(upload_path, headers=headers("editor"), content=contents).status_code == 200
+    task = {"task_type": "editor-execute-v1", "submission": {"submission_id": "prepare-1"}, "runtime": "runtime",
+            "input_url": "artifact://" + checksum, "input_sha256": checksum}
+    assert submit(client, "editor", "prepare-1", task).status_code == 202
+    assert claim(client, register(client)) == []
+    node = register(client, capabilities=["editor-execute-v1"])
+    [job] = claim(client, node)
+    parsed = urlsplit(job["input_url"])
+    assert parsed.netloc == "judge.test"
+    attachment = parsed.path + "?" + parsed.query
+    assert client.get(attachment).content == contents
+    assert client.get(parsed.path + "?ticket=" + "0" * 64).status_code == 403
+    assert status(client, "editor", "prepare-1").json()["data"]["status"] == "running"
+    value = {"result": {"status": "ok", "stdout": "x" * 4096}}
+    route = f"{AGENT}/editor-tasks/{job['judge_job_id']}/result"
+    auth = {"X-Judge-Node-Secret": NODE_SECRET, "X-Judge-Lease": job["lease_token"]}
+    assert client.post(route, headers=auth, json=value).status_code == 200
+    assert client.post(route, headers=auth, json=value).status_code == 200
+    assert client.get(attachment).status_code == 404
+    report = status(client, "editor", "prepare-1").json()["data"]
+    assert report["result_available"] and report["result"] is None and report["status"] == "completed"
+    assert client.get(f"{PREFIX}/editor/jobs/prepare-1/result", headers=headers("editor")).json() == value
+
+
+def test_queue_pause_persists_across_restart_and_keeps_other_queue_available(settings):
+    with TestClient(create_app(settings)) as first:
+        assert submit(first, "contest", "contest-job", assignment("contest")).status_code == 202
+        assert submit(first, "problems", "problems-job", assignment("problems")).status_code == 202
+        pause = first.put(f"{PREFIX}/admin/queues/contest", headers=ADMIN, json={"paused": True})
+        assert pause.status_code == 200 and pause.json()["data"]["paused"]
+        node = register(first)
+    with TestClient(create_app(settings)) as second:
+        [job] = claim(second, node)
+        assert job["submission"]["source_code"] == "print('problems')"
+        assert second.put(f"{PREFIX}/admin/queues/contest", headers=ADMIN, json={"paused": False}).status_code == 200
+        [job] = claim(second, node)
+        assert job["submission"]["source_code"] == "print('contest')"
+
+
+def test_node_drain_allows_current_lease_to_finish(client):
+    node = register(client)
+    assert submit(client, "contest", "live").status_code == 202
+    [job] = claim(client, node)
+    route = f"{PREFIX}/admin/nodes/{node}"
+    assert client.put(route, headers=ADMIN, json={"enabled": False}).status_code == 200
+    assert submit(client, "contest", "waiting").status_code == 202
+    assert claim(client, node) == []
+    assert final(client, job).status_code == 200
+    assert client.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]["nodes"][0]["enabled"] is False
+    assert client.put(route, headers=ADMIN, json={"enabled": True}).status_code == 200
+    assert len(claim(client, node)) == 1

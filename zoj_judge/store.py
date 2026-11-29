@@ -1,0 +1,580 @@
+"""Persistent shared work queues and fenced leases for the judge agents."""
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from .settings import SERVICES, Settings
+
+
+ACTIVE = ("preparing", "judging", "running")
+ACTIVE_SQL = "('preparing','judging','running')"
+ARTIFACT_KEYS = {"input_url", "output_url", "bundle_url", "url"}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS queues (
+    service TEXT PRIMARY KEY,
+    paused INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS nodes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    slots INTEGER NOT NULL,
+    free_slots INTEGER NOT NULL,
+    running_jobs INTEGER NOT NULL DEFAULT 0,
+    version TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    revision TEXT,
+    last_seen_at REAL NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    next_background TEXT NOT NULL DEFAULT 'problems'
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    core_id TEXT PRIMARY KEY,
+    service TEXT NOT NULL,
+    id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    assignment TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    queue TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    node_id TEXT REFERENCES nodes(id),
+    lease_hash TEXT,
+    lease_until REAL,
+    node_name TEXT,
+    agent_version TEXT,
+    execution_revision TEXT,
+    current INTEGER,
+    total INTEGER,
+    phase TEXT,
+    evidence TEXT,
+    result TEXT,
+    result_file TEXT,
+    result_size INTEGER NOT NULL DEFAULT 0,
+    result_fingerprint TEXT,
+    error TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    finished_at REAL,
+    UNIQUE(service, id)
+);
+CREATE INDEX IF NOT EXISTS judge_jobs_queue ON jobs(service, status, queue, created_at);
+CREATE INDEX IF NOT EXISTS judge_jobs_lease ON jobs(status, lease_until);
+CREATE INDEX IF NOT EXISTS judge_jobs_node ON jobs(node_id, status);
+CREATE INDEX IF NOT EXISTS judge_jobs_finished ON jobs(finished_at);
+CREATE TABLE IF NOT EXISTS artifacts (
+    service TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY(service, hash)
+);
+CREATE TABLE IF NOT EXISTS job_artifacts (
+    core_id TEXT NOT NULL REFERENCES jobs(core_id) ON DELETE CASCADE,
+    service TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    PRIMARY KEY(core_id, hash),
+    FOREIGN KEY(service, hash) REFERENCES artifacts(service, hash)
+);
+CREATE INDEX IF NOT EXISTS judge_artifact_refs ON job_artifacts(service, hash);
+CREATE TABLE IF NOT EXISTS node_logs (
+    id INTEGER PRIMARY KEY,
+    node_id TEXT NOT NULL REFERENCES nodes(id),
+    level TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS judge_node_logs ON node_logs(node_id, id);
+"""
+
+
+class JudgeError(Exception):
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+def dump(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def authorized(provided, expected):
+    return bool(expected and hmac.compare_digest(provided.encode(), expected.get_secret_value().encode()))
+
+
+def artifact_link(core_id, checksum, lease_hash):
+    return hmac.new(lease_hash.encode(), f"{core_id}/{checksum}".encode(), hashlib.sha256).hexdigest()
+
+
+def rewrite_urls(payload, transform):
+    if isinstance(payload, list):
+        return [rewrite_urls(value, transform) for value in payload]
+    if isinstance(payload, dict):
+        return {
+            key: transform(value) if key in ARTIFACT_KEYS and value is not None else rewrite_urls(value, transform)
+            for key, value in payload.items()
+        }
+    return payload
+
+
+def public(row, *, include_result=True):
+    return {
+        "id": row["id"], "service": row["service"], "kind": row["kind"], "queue": row["queue"],
+        "status": row["status"], "progress_current": row["current"], "progress_total": row["total"],
+        "progress_phase": row["phase"], "node_name": row["node_name"], "agent_version": row["agent_version"],
+        "execution_revision": row["execution_revision"], "created_at": row["created_at"],
+        "updated_at": row["updated_at"], "finished_at": row["finished_at"], "attempts": row["attempts"],
+        "result_available": bool(row["result"] or row["result_file"]),
+        **({"error": row["error"], "result": json.loads(row["result"]) if row["result"] else None,
+            "testcase_results": json.loads(row["evidence"]) if row["evidence"] else []} if include_result else {}),
+    }
+
+
+class Store:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    @contextmanager
+    def connect(self, *, write=False):
+        db = sqlite3.connect(self.settings.database_path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        try:
+            with db:
+                if write:
+                    db.execute("BEGIN IMMEDIATE")
+                yield db
+        finally:
+            db.close()
+
+    def initialize(self):
+        self.settings.database_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        try:
+            file_descriptor = os.open(self.settings.database_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(file_descriptor)
+        self.settings.artifact_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        for folder in (*SERVICES, "results", "incoming"):
+            (self.settings.artifact_dir / folder).mkdir(mode=0o700, exist_ok=True)
+        with self.connect() as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.executescript(SCHEMA)
+            db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
+        with self.connect(write=True) as db:
+            if "enabled" not in {row["name"] for row in db.execute("PRAGMA table_info(nodes)")}:
+                db.execute("ALTER TABLE nodes ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+
+    def node(self, db, node_id, secret):
+        node = db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
+        if not node:
+            raise JudgeError(404, "node_not_found")
+        if not authorized(secret, self.settings.node_secrets.get(node["name"])):
+            raise JudgeError(403, "node_secret_invalid")
+        return node
+
+    def register(self, data):
+        if not authorized(data.node_secret, self.settings.node_secrets.get(data.node_name)):
+            raise JudgeError(403, "node_secret_invalid")
+        with self.connect(write=True) as db:
+            node = db.execute("""
+                INSERT INTO nodes(id, name, slots, free_slots, version, capabilities, revision, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET slots = excluded.slots, free_slots = excluded.free_slots,
+                    version = excluded.version, capabilities = excluded.capabilities, revision = excluded.revision,
+                    last_seen_at = excluded.last_seen_at
+                RETURNING id
+            """, (uuid4().hex, data.node_name, data.total_slots, data.total_slots, data.agent_version,
+                  dump(sorted(set(data.execution_capabilities))), data.execution_revision, time.time())).fetchone()
+            return {"judge_node_id": node["id"], "heartbeat_interval_seconds": 2}
+
+    def heartbeat(self, node_id, data):
+        with self.connect(write=True) as db:
+            self.node(db, node_id, data.node_secret)
+            db.execute("""
+                UPDATE nodes SET slots = ?, free_slots = ?, running_jobs = ?, version = COALESCE(?, version), last_seen_at = ?
+                WHERE id = ?
+            """, (data.total_slots, data.free_slots, data.running_job_count, data.agent_version, time.time(), node_id))
+        return {"judge_node_id": node_id}
+
+    def record_logs(self, node_id, data):
+        with self.connect(write=True) as db:
+            self.node(db, node_id, data.node_secret)
+            now = time.time()
+            db.executemany("INSERT INTO node_logs(node_id,level,message,created_at) VALUES (?,?,?,?)", [
+                (node_id, item.level, item.message.replace(data.node_secret, "[redacted]"), now) for item in data.logs
+            ])
+            db.execute("""
+                DELETE FROM node_logs WHERE node_id = ? AND id IN (
+                    SELECT id FROM node_logs WHERE node_id = ? ORDER BY id DESC LIMIT -1 OFFSET 200
+                )
+            """, (node_id, node_id))
+        return {"accepted": len(data.logs)}
+
+    def artifact_path(self, service, checksum):
+        return self.settings.artifact_dir / service / checksum
+
+    def store_artifact(self, service, checksum, source: Path, size):
+        with self.connect(write=True) as db:
+            entry = db.execute("SELECT size FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
+            if not entry:
+                used = db.execute("SELECT COALESCE(SUM(size),0) FROM artifacts WHERE service=?", (service,)).fetchone()[0]
+                if used + size > self.settings.artifact_quota_bytes:
+                    raise JudgeError(507, "artifact_quota_exceeded")
+            if not entry or not self.artifact_path(service, checksum).is_file():
+                os.replace(source, self.artifact_path(service, checksum))
+            db.execute("""
+                INSERT INTO artifacts(service, hash, size, updated_at) VALUES(?,?,?,?)
+                ON CONFLICT(service,hash) DO UPDATE SET updated_at=excluded.updated_at
+            """, (service, checksum, size, time.time()))
+        return {"sha256": checksum, "size": size}
+
+    def create(self, service, data, hashes):
+        body = dump(data.model_dump())
+        fingerprint = digest(body)
+        assignment = dump(data.assignment)
+        with self.connect(write=True) as db:
+            row = self.find(db, service, data.id, required=False)
+            if row:
+                if not hmac.compare_digest(row["fingerprint"], fingerprint):
+                    raise JudgeError(409, "job_conflict")
+                return public(row)
+            pending = db.execute("SELECT COUNT(*) FROM jobs WHERE service=? AND status='waiting'", (service,)).fetchone()[0]
+            if pending >= self.settings.pending_limit:
+                raise JudgeError(429, "queue_capacity_exceeded")
+            for checksum in hashes:
+                exists = db.execute("SELECT 1 FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
+                if not exists or not self.artifact_path(service, checksum).is_file():
+                    raise JudgeError(409, "artifact_missing")
+            now = time.time()
+            core_id = uuid4().hex
+            row = db.execute("""
+                INSERT INTO jobs(core_id, service, id, fingerprint, assignment, capabilities, queue, kind, created_at, updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING *
+            """, (core_id, service, data.id, fingerprint, assignment, dump(data.required_capabilities),
+                  data.queue, data.assignment.get("task_type", "judge"), now, now)).fetchone()
+            db.executemany("INSERT INTO job_artifacts(core_id, service, hash) VALUES(?,?,?)", [(core_id, service, h) for h in hashes])
+            return public(row)
+
+    def find(self, db, service, job_id, *, required=True):
+        row = db.execute("SELECT * FROM jobs WHERE service=? AND id=?", (service, job_id)).fetchone()
+        if required and row is None:
+            raise JudgeError(404, "job_not_found")
+        return row
+
+    def status(self, service, job_id):
+        with self.connect() as db:
+            return public(self.find(db, service, job_id))
+
+    def cancel(self, service, job_id):
+        with self.connect(write=True) as db:
+            row = self.find(db, service, job_id)
+            if row["status"] == "waiting" or row["status"] in ACTIVE:
+                now = time.time()
+                row = db.execute("""
+                    UPDATE jobs SET status='cancelled', lease_hash=NULL, lease_until=NULL, assignment='{}',
+                        finished_at=?, updated_at=? WHERE core_id=? RETURNING *
+                """, (now, now, row["core_id"])).fetchone()
+                db.execute("DELETE FROM job_artifacts WHERE core_id=?", (row["core_id"],))
+            return public(row)
+
+    def pause(self, service, paused):
+        with self.connect(write=True) as db:
+            db.execute("UPDATE queues SET paused=? WHERE service=?", (paused, service))
+        return {"service": service, "paused": paused, "active_limit": self.limit(service)}
+
+    def set_node_enabled(self, node_id, enabled):
+        with self.connect(write=True) as db:
+            result = db.execute("UPDATE nodes SET enabled=? WHERE id=?", (enabled, node_id))
+            if not result.rowcount:
+                raise JudgeError(404, "node_not_found")
+        return {"id": node_id, "enabled": enabled}
+
+    def limit(self, service):
+        return self.settings.concurrent_limits.get(service, 1024)
+
+    def recover(self, db, now):
+        db.execute(f"""
+            UPDATE jobs SET status='waiting', node_id=NULL, node_name=NULL, agent_version=NULL,
+                execution_revision=NULL, lease_hash=NULL, lease_until=NULL, current=NULL, total=NULL,
+                phase=NULL, evidence=NULL, updated_at=?
+            WHERE status IN {ACTIVE_SQL} AND lease_until <= ? AND attempts < ?
+        """, (now, now, self.settings.max_attempts))
+        expired = db.execute(f"""
+            UPDATE jobs SET status='failed', lease_hash=NULL, lease_until=NULL, assignment='{{}}',
+                finished_at=?, updated_at=?, error='judge_lease_exhausted',
+                result=CASE WHEN kind='judge' THEN '{{"final_status":"system_error","judge_message":"Judge lease expired repeatedly."}}' ELSE NULL END
+            WHERE status IN {ACTIVE_SQL} AND lease_until <= ? RETURNING core_id
+        """, (now, now, now)).fetchall()
+        db.executemany("DELETE FROM job_artifacts WHERE core_id=?", [(row["core_id"],) for row in expired])
+
+    def claim(self, node_id, secret, max_count):
+        with self.connect() as db:
+            node = self.node(db, node_id, secret)
+            if not node["enabled"]:
+                return []
+            due = db.execute(f"""
+                SELECT 1 FROM jobs WHERE status='waiting' OR (status IN {ACTIVE_SQL} AND lease_until <= ?) LIMIT 1
+            """, (time.time(),)).fetchone()
+            if not due:
+                return []
+        with self.connect(write=True) as db:
+            now = time.time()
+            node = self.node(db, node_id, secret)
+            if not node["enabled"]:
+                return []
+            self.recover(db, now)
+            eligible = set(self.settings.node_pools.get(node["name"], SERVICES))
+            eligible -= {row["service"] for row in db.execute("SELECT service FROM queues WHERE paused=1")}
+            actual = {row["service"]: row["n"] for row in db.execute(f"""
+                SELECT service,COUNT(*) AS n FROM jobs WHERE node_id=? AND status IN {ACTIVE_SQL} GROUP BY service
+            """, (node_id,))}
+            total = {row["service"]: row["n"] for row in db.execute(f"""
+                SELECT service,COUNT(*) AS n FROM jobs WHERE status IN {ACTIVE_SQL} GROUP BY service
+            """)}
+            capacity = min(max_count, self.settings.claim_batch_limit, node["free_slots"], node["slots"] - sum(actual.values()))
+            reserved = min(self.settings.contest_reserved_slots, max(node["slots"] - 1, 0)) if "contest" in self.settings.node_pools.get(node["name"], SERVICES) else 0
+            background = actual.get("editor", 0) + actual.get("problems", 0)
+            next_background = node["next_background"]
+            claimed = []
+            claim_size = 0
+            for _ in range(capacity):
+                other = "editor" if next_background == "problems" else "problems"
+                for service in ("contest", next_background, other):
+                    if service not in eligible or total.get(service, 0) >= self.limit(service):
+                        continue
+                    if service != "contest" and background >= node["slots"] - reserved:
+                        continue
+                    row = db.execute("""
+                        SELECT * FROM jobs WHERE service=? AND status='waiting' AND NOT EXISTS (
+                            SELECT 1 FROM json_each(jobs.capabilities) AS required
+                            WHERE required.value NOT IN (SELECT value FROM json_each(?))
+                        ) ORDER BY CASE queue WHEN 'normal' THEN 0 ELSE 1 END, created_at, core_id LIMIT 1
+                    """, (service, node["capabilities"])).fetchone()
+                    if row:
+                        break
+                else:
+                    break
+                size = len(row["assignment"].encode())
+                if claimed and claim_size + size > self.settings.max_assignment_bytes:
+                    break
+                claim_size += size
+                token = secrets.token_urlsafe(32)
+                lease_hash = digest(token)
+                status = "running" if row["kind"] == "editor-execute-v1" else "preparing"
+                db.execute("""
+                    UPDATE jobs SET status=?,node_id=?,node_name=?,agent_version=?,execution_revision=?,
+                       lease_hash=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE core_id=?
+                """, (status, node_id, node["name"], node["version"], node["revision"], lease_hash,
+                      now + self.settings.lease_seconds, now, row["core_id"]))
+                total[service] = total.get(service, 0) + 1
+                if service != "contest":
+                    background += 1
+                    next_background = "editor" if service == "problems" else "problems"
+
+                def resolve(value):
+                    if not value.startswith("artifact://"):
+                        return value
+                    checksum = value.removeprefix("artifact://")
+                    url = f"{self.settings.public_origin}/api/internal/judge/jobs/{row['core_id']}/artifacts/{checksum}"
+                    return f"{url}?ticket={artifact_link(row['core_id'], checksum, lease_hash)}"
+
+                claimed.append({**rewrite_urls(json.loads(row["assignment"]), resolve), "judge_job_id": row["core_id"], "lease_token": token})
+            if claimed:
+                db.execute("UPDATE nodes SET next_background=? WHERE id=?", (next_background, node_id))
+            return claimed
+
+    def leased(self, db, core_id, node_secret, token, *, finished=False):
+        row = db.execute("SELECT * FROM jobs WHERE core_id=?", (core_id,)).fetchone()
+        if row is None:
+            raise JudgeError(404, "job_not_found")
+        if not row["node_id"]:
+            raise JudgeError(409, "lease_conflict")
+        self.node(db, row["node_id"], node_secret)
+        if not row["lease_hash"] or not hmac.compare_digest(row["lease_hash"], digest(token)):
+            raise JudgeError(409, "lease_conflict")
+        if finished and row["result_fingerprint"]:
+            return row
+        if row["status"] not in ACTIVE or row["lease_until"] <= time.time():
+            raise JudgeError(409, "lease_conflict")
+        return row
+
+    def renew(self, core_id, node_secret, token):
+        with self.connect(write=True) as db:
+            self.leased(db, core_id, node_secret, token)
+            now = time.time()
+            db.execute("UPDATE jobs SET lease_until=? WHERE core_id=?", (now + self.settings.lease_seconds, core_id))
+        return {"accepted": True}
+
+    def progress(self, core_id, data):
+        with self.connect(write=True) as db:
+            row = self.leased(db, core_id, data.node_secret, data.lease_token)
+            if row["kind"] != "judge":
+                raise JudgeError(409, "job_kind_conflict")
+            now = time.time()
+            current = max((value for value in (row["current"], data.progress_current) if value is not None), default=None)
+            total = data.progress_total if data.progress_total is not None else row["total"]
+            if current is not None and total is not None and current > total:
+                raise JudgeError(422, "invalid_progress")
+            status = "judging" if "judging" in (row["status"], data.status) else "preparing"
+            evidence = row["evidence"]
+            incoming = [*(data.testcase_results or []), *([data.testcase_result] if data.testcase_result else [])]
+            if incoming:
+                by_order = {case["index"]: case for case in (json.loads(evidence) if evidence else [])}
+                # Full reference output is returned in the final result. Keeping
+                # it out of progress keeps heartbeats small for large test data.
+                by_order.update({case.index: case.model_dump(exclude={"output_base64"}, exclude_unset=True) for case in incoming})
+                evidence = dump([by_order[index] for index in sorted(by_order)])
+                if len(evidence.encode()) > self.settings.max_assignment_bytes:
+                    raise JudgeError(413, "progress_evidence_too_large")
+            db.execute("""
+                UPDATE jobs SET status=?,current=?,total=?,phase=?,evidence=?,updated_at=?,lease_until=? WHERE core_id=?
+            """, (status, current, total, data.progress_phase, evidence, now, now + self.settings.lease_seconds, core_id))
+        return {"accepted": True}
+
+    def finish(self, core_id, node_secret, token, *, kind, value, error=None, raw_file=None,
+               raw_size=0, raw_fingerprint=None):
+        payload = dump(value) if value is not None else None
+        fingerprint = raw_fingerprint or digest(dump({"result": value, "error": error}))
+        with self.connect(write=True) as db:
+            row = self.leased(db, core_id, node_secret, token, finished=True)
+            if row["kind"] != kind:
+                raise JudgeError(409, "job_kind_conflict")
+            if row["result_fingerprint"]:
+                if not hmac.compare_digest(row["result_fingerprint"], fingerprint):
+                    raise JudgeError(409, "lease_conflict")
+                return {"accepted": True}
+            now = time.time()
+            result_file = None
+            if raw_file is not None:
+                result_file = core_id + "-" + fingerprint + ".json"
+                used = db.execute("SELECT COALESCE(SUM(result_size),0) FROM jobs WHERE service=?", (row["service"],)).fetchone()[0]
+                if used + raw_size > self.settings.artifact_quota_bytes:
+                    raise JudgeError(507, "result_quota_exceeded")
+                os.replace(raw_file, self.settings.artifact_dir / "results" / result_file)
+            if payload and len(payload.encode()) > self.settings.inline_result_bytes and raw_file is not None:
+                payload = None
+            db.execute("""
+                UPDATE jobs SET status=?, result=?, result_file=?, result_size=?, result_fingerprint=?, error=?,
+                    assignment='{}', evidence=NULL, phase=NULL, lease_until=NULL, finished_at=?, updated_at=? WHERE core_id=?
+            """, ("failed" if error else "completed", payload, result_file, raw_size, fingerprint, error, now, now, core_id))
+            db.execute("DELETE FROM job_artifacts WHERE core_id=?", (core_id,))
+        return {"accepted": True}
+
+    def result(self, service, job_id):
+        with self.connect() as db:
+            row = self.find(db, service, job_id)
+            if row["result_file"]:
+                return self.settings.artifact_dir / "results" / row["result_file"]
+            if row["result"]:
+                return {"result": json.loads(row["result"])}
+            raise JudgeError(404, "result_not_available")
+
+    def download(self, core_id, checksum, ticket):
+        with self.connect() as db:
+            row = db.execute("""
+                SELECT jobs.service, status, lease_hash, lease_until FROM jobs JOIN job_artifacts USING(core_id)
+                WHERE core_id=? AND hash=?
+            """, (core_id, checksum)).fetchone()
+            if not row or row["status"] not in ACTIVE or row["lease_until"] <= time.time():
+                raise JudgeError(404, "artifact_not_available")
+            expected = artifact_link(core_id, checksum, row["lease_hash"])
+            if not hmac.compare_digest(ticket, expected):
+                raise JudgeError(403, "artifact_access_denied")
+            path = self.artifact_path(row["service"], checksum)
+            if not path.is_file():
+                raise JudgeError(404, "artifact_not_available")
+            return path
+
+    def online(self, node, now):
+        return node["name"] in self.settings.node_secrets and node["last_seen_at"] >= now - self.settings.node_online_seconds
+
+    def capabilities(self, service):
+        now = time.time()
+        with self.connect() as db:
+            online = [dict(node) for node in db.execute("SELECT * FROM nodes") if self.online(node, now)
+                      and node["enabled"] and service in self.settings.node_pools.get(node["name"], SERVICES)]
+        editor_nodes = [node for node in online if "editor-execute-v1" in json.loads(node["capabilities"]) and node["revision"]]
+        revision = digest(dump(sorted((node["version"], node["revision"]) for node in editor_nodes)))[:20]
+        node_capabilities = [set(json.loads(node["capabilities"])) for node in online]
+        full = {"editor-judge-full-v1"}
+        subtask = {*full, "zoj-judge-subtasks-v1", "editor-zoj-runtime-v1"}
+        return {"protocol": "editor-execute-v1", "online_nodes": len(editor_nodes if service == "editor" else online),
+                "runtime_revision": "editor-agent-" + revision,
+                "full_suite_online_nodes": sum(full <= values for values in node_capabilities),
+                "subtask_online_nodes": sum(subtask <= values for values in node_capabilities),
+                "reference_output_online_nodes": sum("editor-reference-output-v1" in values for values in node_capabilities),
+                "job_kinds": ["prepare", "verify", "validator-tests", "checker-tests", "stress", "package", "render"]}
+
+    def stats(self):
+        now = time.time()
+        with self.connect() as db:
+            services = {
+                item: {"waiting": 0, "active": 0, "completed": 0, "failed": 0, "cancelled": 0,
+                       "paused": False, "active_limit": self.limit(item)} for item in SERVICES
+            }
+            for row in db.execute("SELECT service,status,COUNT(*) AS n FROM jobs GROUP BY service,status"):
+                key = "active" if row["status"] in ACTIVE else row["status"]
+                services[row["service"]][key] += row["n"]
+            for row in db.execute("SELECT service,paused FROM queues"):
+                services[row["service"]]["paused"] = bool(row["paused"])
+            for service in SERVICES:
+                jobs = db.execute("""
+                    SELECT id,service,kind,queue,status,current,total,phase,node_name,agent_version,execution_revision,
+                           created_at,updated_at,finished_at,attempts,result_file,result IS NOT NULL AS result
+                    FROM jobs WHERE service=? ORDER BY created_at DESC LIMIT 20
+                """, (service,))
+                services[service]["recent_jobs"] = [public(row, include_result=False) for row in jobs]
+            nodes = []
+            for row in db.execute(f"""
+                SELECT nodes.*, (SELECT COUNT(*) FROM jobs WHERE node_id=nodes.id AND status IN {ACTIVE_SQL}
+                  AND lease_until > ?) AS active FROM nodes ORDER BY name
+            """, (now,)):
+                nodes.append({"id": row["id"], "name": row["name"], "online": self.online(row, now),
+                              "enabled": bool(row["enabled"]),
+                              "total_slots": row["slots"], "free_slots": min(row["free_slots"], max(0, row["slots"] - row["active"])),
+                              "active": row["active"], "version": row["version"], "revision": row["revision"],
+                              "capabilities": json.loads(row["capabilities"]), "last_seen_at": row["last_seen_at"],
+                              "services": self.settings.node_pools.get(row["name"], list(SERVICES))})
+        return {"services": services, "nodes": nodes}
+
+    def maintenance(self):
+        now = time.time()
+        retired = []
+        with self.connect(write=True) as db:
+            self.recover(db, now)
+            jobs = db.execute("""
+                SELECT core_id,result_file FROM jobs WHERE finished_at < ? LIMIT 500
+            """, (now - self.settings.terminal_retention_seconds,)).fetchall()
+            db.executemany("DELETE FROM jobs WHERE core_id=?", [(row["core_id"],) for row in jobs])
+            retired += [self.settings.artifact_dir / "results" / row["result_file"] for row in jobs if row["result_file"]]
+            artifacts = db.execute("""
+                SELECT service,hash FROM artifacts WHERE updated_at < ? AND NOT EXISTS (
+                   SELECT 1 FROM job_artifacts WHERE service=artifacts.service AND hash=artifacts.hash
+                ) LIMIT 500
+            """, (now - self.settings.artifact_retention_seconds,)).fetchall()
+            for row in artifacts:
+                path = self.artifact_path(row["service"], row["hash"])
+                if path.is_file():
+                    quarantine = self.settings.artifact_dir / "incoming" / uuid4().hex
+                    os.replace(path, quarantine)
+                    retired.append(quarantine)
+                db.execute("DELETE FROM artifacts WHERE service=? AND hash=?", (row["service"], row["hash"]))
+        for path in retired:
+            path.unlink(missing_ok=True)
+        for path in (self.settings.artifact_dir / "incoming").iterdir():
+            if path.stat().st_mtime < now - self.settings.artifact_retention_seconds:
+                path.unlink(missing_ok=True)
