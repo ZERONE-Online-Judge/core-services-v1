@@ -33,11 +33,23 @@ function choose(value) {
   updateForm();
 }
 
-for (const tab of tabs) tab.addEventListener('click', () => choose(tab.dataset.method));
+for (const tab of tabs) {
+  tab.addEventListener('click', () => {
+    if (submit.disabled) return;
+    choose(tab.dataset.method);
+    if (method !== 'passkey') return;
+    if (!identifier.value.trim()) {
+      identifier.focus();
+      return;
+    }
+    form.requestSubmit();
+  });
+}
 reset.addEventListener('click', () => { choose('otp'); identifier.focus(); });
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (submit.disabled) return;
   submit.disabled = true;
   notice('');
   const request = { identifier: identifier.value, client, next };
