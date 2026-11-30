@@ -143,6 +143,15 @@ def public(row, *, include_result=True):
     }
 
 
+ADMIN_JOB_COLUMNS = """core_id, node_id, id, service, kind, queue, status, current, total, phase,
+    node_name, agent_version, execution_revision, created_at, updated_at, finished_at, attempts,
+    result_file IS NOT NULL AS result_file, result IS NOT NULL AS result"""
+
+
+def admin_job(row):
+    return {**public(row, include_result=False), "agent_job_id": row["core_id"], "node_id": row["node_id"]}
+
+
 class Store:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -552,6 +561,7 @@ class Store:
     def stats(self):
         now = time.time()
         with self.connect() as db:
+            db.execute("BEGIN")
             services = {
                 item: {"waiting": 0, "active": 0, "completed": 0, "failed": 0, "cancelled": 0,
                        "paused": False, "active_limit": self.limit(item)} for item in SERVICES
@@ -562,12 +572,17 @@ class Store:
             for row in db.execute("SELECT service,paused FROM queues"):
                 services[row["service"]]["paused"] = bool(row["paused"])
             for service in SERVICES:
-                jobs = db.execute("""
-                    SELECT id,service,kind,queue,status,current,total,phase,node_name,agent_version,execution_revision,
-                           created_at,updated_at,finished_at,attempts,result_file,result IS NOT NULL AS result
+                recent = db.execute(f"""
+                    SELECT {ADMIN_JOB_COLUMNS}
                     FROM jobs WHERE service=? ORDER BY created_at DESC LIMIT 20
                 """, (service,))
-                services[service]["recent_jobs"] = [public(row, include_result=False) for row in jobs]
+                active = db.execute(f"""
+                    SELECT {ADMIN_JOB_COLUMNS} FROM jobs
+                    WHERE service=? AND (status IN {ACTIVE_SQL} OR status='waiting')
+                    ORDER BY (status='waiting'), created_at DESC, core_id DESC LIMIT 20
+                """, (service,))
+                services[service]["recent_jobs"] = [admin_job(row) for row in recent]
+                services[service]["active_jobs"] = [admin_job(row) for row in active]
             nodes = []
             for row in db.execute(f"""
                 SELECT nodes.*, (SELECT COUNT(*) FROM jobs WHERE node_id=nodes.id AND status IN {ACTIVE_SQL}

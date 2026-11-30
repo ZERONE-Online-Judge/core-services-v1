@@ -86,6 +86,56 @@ def test_admin_node_logs_require_admin_and_hide_agent_key(client):
     assert client.get(f"{PREFIX}/admin/nodes/missing/logs", headers=ADMIN).status_code == 404
 
 
+def test_admin_active_jobs_keep_older_assignments_and_link_to_their_agent_logs(client, settings):
+    for name in ("first", "second", "finished"):
+        assert submit(client, "editor", name, assignment(name)).status_code == 202
+    node = register(client, slots=4)
+    claimed = {job["submission"]["source_code"]: job for job in claim(client, node)}
+    assert len(claimed) == 3
+    completed = claimed["print('finished')"]
+    assert final(client, completed, judge_message="restricted result body").status_code == 200
+    agent_ids = {name: claimed[f"print('{name}')"]["judge_job_id"] for name in ("first", "second")}
+    processing = claimed["print('second')"]
+    assert client.post(f"{AGENT}/jobs/{agent_ids['second']}/progress", json={
+        "node_secret": NODE_SECRET, "lease_token": processing["lease_token"], "status": "judging",
+        "progress_current": 1, "progress_total": 2,
+    }).status_code == 200
+    assert client.post(f"{AGENT}/nodes/{node}/logs", json={
+        "node_secret": NODE_SECRET, "logs": [{"message": f"job={agent_ids['second']} stage=testcases:start"}],
+    }).status_code == 200
+
+    for index in range(22):
+        assert submit(client, "editor", f"waiting-{index}", assignment("restricted input body")).status_code == 202
+    assert submit(client, "contest", "first").status_code == 202
+    with Store(settings).connect(write=True) as db:
+        db.execute("UPDATE jobs SET created_at=100 WHERE service='editor' AND status IN ('preparing','judging')")
+        db.execute("UPDATE jobs SET created_at=200 WHERE service='editor' AND status='waiting'")
+        db.execute("UPDATE jobs SET created_at=300 WHERE service='editor' AND id='finished'")
+        waiting_ids = [row["core_id"] for row in db.execute("SELECT core_id FROM jobs WHERE service='editor' AND status='waiting'")]
+
+    path = f"{PREFIX}/admin/stats"
+    assert client.get(path, headers=headers("editor")).status_code == 401
+    response = client.get(path, headers=ADMIN)
+    services = response.json()["data"]["services"]
+    recent = services["editor"]["recent_jobs"]
+    assert len(recent) == 20 and recent[0]["id"] == "finished" and recent[0]["result_available"]
+    assert recent[0]["agent_job_id"] == completed["judge_job_id"] and recent[0]["node_id"] == node
+    assert all(job["id"] not in agent_ids for job in recent)
+    active = services["editor"]["active_jobs"]
+    assert len(active) == 20
+    assert [job["agent_job_id"] for job in active[:2]] == sorted(agent_ids.values(), reverse=True)
+    assert all(job["node_id"] == node and job["created_at"] == 100 for job in active[:2])
+    assert [job["agent_job_id"] for job in active[2:]] == sorted(waiting_ids, reverse=True)[:18]
+    assert all(job["node_id"] is None and job["status"] == "waiting" for job in active[2:])
+    assert [job["id"] for job in services["contest"]["active_jobs"]] == ["first"]
+    assert services["problems"]["active_jobs"] == []
+    row = next(job for job in active if job["id"] == "second")
+    logs = client.get(f"{PREFIX}/admin/nodes/{row['node_id']}/logs", headers=ADMIN).json()["data"]
+    assert any(f"job={row['agent_job_id']} " in log["message"] for log in logs)
+    assert all(value not in response.text for value in ("restricted result body", "restricted input body", "lease_token", "assignment"))
+    assert "agent_job_id" not in status(client, "editor", "second").json()["data"]
+
+
 def test_scoped_immutable_jobs_and_reserved_slots(client):
     assert client.get("/health").status_code == 200
     assert submit(client, "editor", "same", assignment("editor")).status_code == 202
