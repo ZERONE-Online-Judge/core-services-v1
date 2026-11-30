@@ -4,10 +4,15 @@ import json
 import sqlite3
 import time
 from dataclasses import dataclass
+from typing import Literal
 from uuid import uuid4
 
 from .settings import Settings
 from .store import digest
+
+DeliveryStatus = Literal["queued", "sending", "sent", "failed", "canceled"]
+DeliverySender = Literal["sso", "contest", "editor", "problems"]
+DELIVERY_STATUSES = ("queued", "sending", "sent", "failed", "canceled")
 
 
 class MailConflict(Exception):
@@ -147,3 +152,39 @@ def settle(
 
 def prune_receipts(db: sqlite3.Connection, before: int) -> None:
     db.execute("DELETE FROM mail_deliveries WHERE finished_at < ?", (before,))
+
+
+def delivery_totals(db: sqlite3.Connection) -> dict:
+    totals = dict.fromkeys(DELIVERY_STATUSES, 0)
+    by_sender = {}
+    for row in db.execute(
+        "SELECT sender, status, COUNT(*) AS n FROM mail_deliveries GROUP BY sender, status ORDER BY sender",
+    ):
+        totals[row["status"]] += row["n"]
+        counts = by_sender.setdefault(row["sender"], dict.fromkeys(DELIVERY_STATUSES, 0))
+        counts[row["status"]] = row["n"]
+    return {
+        "delivery_counts": totals,
+        "by_sender": [{"sender": sender, **counts} for sender, counts in by_sender.items()],
+    }
+
+
+def list_deliveries(
+    db: sqlite3.Connection, *, sender: DeliverySender | None, status: DeliveryStatus | None, limit: int, offset: int,
+) -> dict:
+    where = []
+    params = {"limit": limit, "offset": offset}
+    if sender is not None:
+        where.append("sender = :sender")
+        params["sender"] = sender
+    if status is not None:
+        where.append("status = :status")
+        params["status"] = status
+    predicate = " WHERE " + " AND ".join(where) if where else ""
+    count = db.execute("SELECT COUNT(*) FROM mail_deliveries" + predicate, params).fetchone()[0]
+    rows = db.execute(
+        "SELECT delivery_id, sender, status, attempts, available_at, finished_at FROM mail_deliveries" + predicate
+        + " ORDER BY COALESCE(finished_at, available_at) DESC, sender, delivery_id LIMIT :limit OFFSET :offset",
+        params,
+    )
+    return {"items": [dict(row) for row in rows], "total_count": count}

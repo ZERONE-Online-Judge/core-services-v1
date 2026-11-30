@@ -3,13 +3,22 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from zoj_sso import mail, resend_usage
 from zoj_sso.credentials import hash_password
+from zoj_sso.directory import account_detail
 from zoj_sso.main import COOKIE, create_app
 from zoj_sso.settings import Settings
-from zoj_sso.store import connect, digest, initialize
+from zoj_sso.store import (
+    ACCOUNT_ACTIVITY_RETENTION_SECONDS,
+    connect,
+    digest,
+    initialize,
+    prune_account_activity,
+)
 
 ORIGIN = "https://sso.zoj.kr"
 ADMIN_ORIGIN = "https://admin.zoj.kr"
@@ -141,6 +150,195 @@ def test_admin_key_only_checks_and_revokes_active_master_sessions(tmp_path):
         assert browser.post("/api/internal/admin/logout", headers=admin_headers, json=payload).json()["data"]["revoked"]
         assert browser.post(session_path, headers=admin_headers, json=payload).status_code == 401
         assert browser.get("/api/account").status_code == 401
+
+
+def test_user_directory_requires_registered_master_and_preserves_safe_activity(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        database_path=tmp_path / "identity.sqlite3",
+        public_origin=ORIGIN,
+        client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
+        client_secrets=SECRETS,
+        admin_client_secret="dedicated-admin-test-key" * 2,
+        allow_demo_otp=True,
+    )
+    headers = {"Authorization": "Bearer " + settings.admin_client_secret.get_secret_value()}
+    path = "/api/internal/admin/users"
+    with TestClient(create_app(settings), base_url=ORIGIN) as browser:
+        otp(browser, client="editor", path="/private-editor-route")
+        subject_token = browser.cookies.get(COOKIE)
+        subject_id = set_handle(browser, "target_user")["account_id"]
+        assert browser.put("/api/account/onboarding/password", headers=BROWSER, json={"password": PASSWORD}).status_code == 200
+        for _ in range(2):
+            assert call(browser, "editor", "session", {"session_token": subject_token, "issue_access_token": True}).status_code == 200
+        assert call(browser, "contest", "session", {"session_token": subject_token}).status_code == 200
+        assert browser.post(path, headers=headers, json={"session_token": subject_token}).status_code == 403
+        assert browser.post(f"{path}/{subject_id}", headers=headers, json={"session_token": subject_token}).status_code == 403
+
+        browser.cookies.clear()
+        admin_email = "directory-admin@example.org"
+        otp(browser, identifier=admin_email, client="admin", path="/")
+        payload = {"session_token": browser.cookies.get(COOKIE)}
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            db.execute("UPDATE accounts SET is_service_master = 1 WHERE email = ?", (admin_email,))
+            db.execute(
+                "INSERT INTO passkeys (credential_id,account_id,public_key,name,created_at) VALUES (?,?,?,?,?)",
+                ("opaque-credential-id", subject_id, "opaque-public-key", "private-key-label", now),
+            )
+        assert browser.post(path, headers=headers, json=payload).status_code == 401
+        set_handle(browser, "directory_admin")
+        assert browser.post(path, headers=service_auth("editor"), json=payload).status_code == 401
+        assert browser.post(path, json=payload).status_code == 401
+        assert browser.post(path, headers=headers, json={**payload, "limit": 101}).status_code == 422
+
+        def request(route="", **filters):
+            response = browser.post(f"{path}{route}", headers=headers, json=payload | filters)
+            assert response.status_code == 200, response.text
+            assert response.headers["cache-control"] == "no-store"
+            return response.json()["data"]
+
+        full = request()
+        assert full["total_count"] == 2
+        assert request(limit=1, offset=1)["items"] == full["items"][1:]
+        assert request(search=EMAIL.upper())["total_count"] == 1
+        assert request(search="target_user")["total_count"] == 1
+        assert request(search="target%user") == {"items": [], "total_count": 0}
+        assert request(search="target_user", password="unset")["total_count"] == 0
+        assert request(password="set", passkey="set")["items"][0]["account_id"] == subject_id
+        assert request(password="unset", passkey="unset")["items"][0]["handle"] == "directory_admin"
+        active = request(f"/{subject_id}")
+        assert active["email"] == EMAIL
+        assert active["password_configured"] is True
+        assert active["passkey_count"] == 1
+        assert active["created_at"] <= active["last_auth_at"] <= active["last_activity_at"]
+        assert len(active["sessions"]) == 1
+        assert set(active["sessions"][0]) == {"created_at", "auth_at", "expires_at", "clients"}
+        assert active["sessions"][0]["clients"] == ["contest", "editor"]
+        assert [(entry["action"], entry["client"]) for entry in active["events"]] == [
+            ("service_linked", "contest"), ("service_linked", "editor"),
+            ("password_set", None), ("otp_login", "editor"),
+        ]
+        assert not any(secret in repr(active) for secret in (
+            "opaque-credential-id", "opaque-public-key", "private-key-label", "private-editor-route", subject_token,
+            "password_hash", "token_hash", "session_id",
+        ))
+        assert call(browser, "editor", "logout", {"session_token": subject_token}).status_code == 200
+        ended = request(f"/{subject_id}")
+        assert ended["sessions"] == []
+        assert ended["last_auth_at"] == active["last_auth_at"]
+        assert ended["events"][0]["action"] == "logout"
+        assert browser.post(path + "/missing", headers=headers, json=payload).status_code == 404
+        assert browser.post("/api/internal/admin/logout", headers=headers, json=payload).status_code == 200
+        assert browser.post(path, headers=headers, json=payload).status_code == 401
+
+
+def test_directory_preserves_existing_sessions_and_prunes_old_history(tmp_path):
+    path = tmp_path / "identity.sqlite3"
+    now = int(time.time())
+    initialize(path)
+    with connect(path, write=True) as db:
+        db.execute(
+            "INSERT INTO accounts (account_id,email,display_name,created_at) VALUES (?,?,?,?)",
+            ("legacy-user", EMAIL, "Legacy User", now - 1000),
+        )
+        db.execute(
+            "INSERT INTO sessions (session_id,account_id,token_hash,created_at,expires_at,auth_at) VALUES (?,?,?,?,?,?)",
+            ("legacy-session-id", "legacy-user", "legacy-token-hash", now - 200, now + 500, now - 200),
+        )
+        db.execute(
+            "INSERT INTO client_sessions (session_id,client) VALUES (?,?)", ("legacy-session-id", "editor"),
+        )
+        db.execute(
+            "INSERT INTO account_activity (account_id,occurred_at,action) VALUES (?,?,?)",
+            ("legacy-user", now - ACCOUNT_ACTIVITY_RETENTION_SECONDS, "otp_login"),
+        )
+        legacy = account_detail(db, "legacy-user", now)
+        assert legacy["handle"] is None
+        assert legacy["last_activity_at"] == now - 200
+        assert legacy["sessions"] == [{
+            "created_at": now - 200, "auth_at": now - 200, "expires_at": now + 500, "clients": ["editor"],
+        }]
+        assert legacy["events"] == []
+        prune_account_activity(db, now)
+        assert db.execute("SELECT COUNT(*) FROM account_activity").fetchone()[0] == 0
+
+
+def test_core_admin_mail_checks_scope_and_returns_only_safe_counters(tmp_path, monkeypatch):
+    provider_key = "mock-read-key"
+    settings = Settings(
+        _env_file=None,
+        database_path=tmp_path / "identity.sqlite3",
+        public_origin=ORIGIN,
+        client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
+        client_secrets=SECRETS,
+        admin_client_secret="dedicated-admin-test-key" * 2,
+        allow_demo_otp=True,
+        mail_provider="resend",
+        resend_api_url="https://resend.example.org/api/emails/",
+        resend_api_key=provider_key,
+    )
+    headers = {"Authorization": "Bearer " + settings.admin_client_secret.get_secret_value()}
+    deliveries_path = "/api/internal/admin/mail/deliveries"
+    usage_path = "/api/internal/admin/mail/usage"
+    real_client = httpx.Client
+    upstream_calls = []
+
+    def provider(request):
+        assert request.headers["authorization"] == f"Bearer {provider_key}"
+        upstream_calls.append(request.url.path)
+        if request.url.path == "/api/usage":
+            counts = {"sent": 2, "received": 1, "used": 3, "limit": 100, "internal_message": "provider-private"}
+            return httpx.Response(200, json={"emails": {"daily": counts, "monthly": counts}})
+        assert request.url.params["timezone"] == "Asia/Seoul"
+        return httpx.Response(403, json={"message": f"provider-private {provider_key}"})
+
+    def mock_provider_client(**kwargs):
+        assert kwargs["trust_env"] is False
+        assert kwargs["follow_redirects"] is False
+        return real_client(transport=httpx.MockTransport(provider), **kwargs)
+
+    monkeypatch.setattr(resend_usage.httpx, "Client", mock_provider_client)
+    with TestClient(create_app(settings), base_url=ORIGIN) as browser:
+        otp(browser, client="admin", path="/")
+        set_handle(browser, "directory_admin")
+        payload = {"session_token": browser.cookies.get(COOKIE)}
+        for path in (deliveries_path, usage_path):
+            assert browser.post(path, headers=headers, json=payload).status_code == 403
+            assert browser.post(path, headers=service_auth("editor"), json=payload).status_code == 401
+        assert upstream_calls == []
+        with connect(settings.database_path, write=True) as db:
+            db.execute("UPDATE accounts SET is_service_master = 1 WHERE email = ?", (EMAIL,))
+            for sender in ("sso", "contest", "editor"):
+                mail.enqueue(
+                    db, sender=sender, delivery_id="test-" + sender,
+                    recipient="private-recipient@example.org", subject="private-subject",
+                    body_text="private-body", body_html="<p>private-html</p>",
+                )
+            mail.cancel(db, "contest", "test-contest")
+
+        usage = browser.post(usage_path, headers=headers, json=payload)
+        assert usage.status_code == 200
+        counters = usage.json()["data"]
+        assert counters["delivery_counts"] == {"queued": 2, "sending": 0, "sent": 0, "failed": 0, "canceled": 1}
+        assert next(row for row in counters["by_sender"] if row["sender"] == "contest")["canceled"] == 1
+        assert counters["quota"]["daily"]["used"] == 3 and counters["weekly"]["status"] == "error"
+        assert provider_key not in usage.text and "provider-private" not in usage.text
+        assert browser.post(usage_path, headers=headers, json=payload).status_code == 200
+        assert upstream_calls == ["/api/usage", "/api/emails/metrics"]
+
+        result = browser.post(deliveries_path, headers=headers, json=payload | {
+            "status": "queued", "limit": 1, "offset": 1,
+        })
+        data = result.json()["data"]
+        assert result.headers["cache-control"] == "no-store"
+        assert data["total_count"] == 2 and len(data["items"]) == 1
+        assert set(data["items"][0]) == {"delivery_id", "sender", "status", "attempts", "available_at", "finished_at"}
+        assert all(secret not in result.text for secret in ("private-", "lease_token", "payload_hash"))
+        assert browser.post(deliveries_path, headers=headers, json=payload | {
+            "sender": "contest", "status": "queued",
+        }).json()["data"] == {"items": [], "total_count": 0}
+        assert browser.post(deliveries_path, headers=headers, json=payload | {"sender": "unknown"}).status_code == 422
 
 
 def test_service_profile_cannot_change_registered_handle(service):

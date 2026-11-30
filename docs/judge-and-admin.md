@@ -38,11 +38,19 @@ Core Compose에는 `sso`, `mail-worker`, `judge`가 있습니다. `judge`는 에
 
 ### Core의 Admin 전용 SSO API
 
-같은 VM의 Admin API는 Core 호스트의 `http://127.0.0.1:8180/api`에 연결하고 `SSO_ADMIN_CLIENT_SECRET`과 일치하는 Bearer 키를 사용합니다. 세션 검사와 폐기 모두 JSON 필드 `session_token`을 받습니다.
+같은 VM의 Admin API는 Core 호스트의 `http://127.0.0.1:8180/api`에 연결하고 `SSO_ADMIN_CLIENT_SECRET`과 일치하는 Bearer 키를 사용합니다. 모든 뷰는 JSON 필드 `session_token`으로 활성 서비스 마스터 세션을 확인합니다.
 
 | POST 경로 | 결과 |
 | --- | --- |
 | `/api/internal/admin/session` | `data`에 현재 서비스 마스터 계정 |
 | `/api/internal/admin/logout` | 공용 로그인 세션을 폐기하고 `data.revoked=true` |
+| `/api/internal/admin/users` | 계정 검색과 페이지 조회, 비밀번호 설정 여부와 패스키 수 |
+| `/api/internal/admin/users/{account_id}` | 계정 상세, 활성 SSO 세션과 최근 공통 인증 활동 |
+| `/api/internal/admin/mail/usage` | 공통 메일 전송 상태별 건수, 발송 서비스별 집계와 공급자 사용량 |
+| `/api/internal/admin/mail/deliveries` | 발송 서비스·상태별 전달 이력과 시도 횟수 |
 
-전용 키가 맞지 않으면 `401 admin_client_unauthorized`, 세션이 없거나 만료됐으면 `401 authentication_required`, 서비스 마스터가 아니면 `403 service_master_required`를 반환합니다. 공개 SSO 프록시는 두 경로를 차단합니다.
+전용 키가 맞지 않으면 `401 admin_client_unauthorized`, 세션이 없거나 만료됐으면 `401 authentication_required`, 서비스 마스터가 아니면 `403 service_master_required`를 반환합니다. 공개 SSO 프록시는 이 경로를 차단합니다.
+
+공통 인증 활동에는 성공한 로그인, 새 서비스 세션 연결, 로그아웃과 인증 수단 변경을 90일 동안 보관합니다. 활동에는 계정, 시각, 이벤트 종류, 서비스 종류만 기록합니다. 이전에 수집하지 않은 활동은 추가로 생성되지 않으며, 기존 활성 세션은 계정 상세에서 확인할 수 있습니다.
+
+공통 메일 사용량은 설정된 공급자가 Resend인 경우 계정 단위 발송량을 조회합니다. 사용량 읽기를 허용한 키가 있어야 공급자 한도와 최근 7일 집계를 확인할 수 있습니다. 전달 이력에는 발송 서비스, 메일 전달 ID, 상태, 시도 횟수와 시각만 표시합니다.

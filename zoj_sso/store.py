@@ -5,6 +5,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+ACCOUNT_ACTIVITY_RETENTION_SECONDS = 90 * 24 * 3600
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     account_id TEXT PRIMARY KEY NOT NULL,
@@ -26,6 +28,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     auth_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS sessions_account_auth ON sessions(account_id, auth_at DESC);
 CREATE TABLE IF NOT EXISTS signup_password_enrollments (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
@@ -71,6 +74,19 @@ CREATE TABLE IF NOT EXISTS passkeys (
     last_used_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS passkeys_account ON passkeys(account_id);
+CREATE TABLE IF NOT EXISTS account_activity (
+    activity_id INTEGER PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    occurred_at INTEGER NOT NULL,
+    action TEXT NOT NULL CHECK (action IN (
+        'otp_login', 'password_login', 'passkey_login', 'service_linked', 'logout',
+        'password_set', 'password_changed', 'passkey_added', 'passkey_removed'
+    )),
+    client TEXT CHECK (client IN ('home', 'contest', 'editor', 'problems', 'admin'))
+);
+CREATE INDEX IF NOT EXISTS account_activity_recent
+ON account_activity(account_id, occurred_at DESC, activity_id DESC);
+CREATE INDEX IF NOT EXISTS account_activity_expiry ON account_activity(occurred_at);
 CREATE TABLE IF NOT EXISTS passkey_challenges (
     challenge_hash TEXT PRIMARY KEY NOT NULL,
     challenge TEXT NOT NULL,
@@ -147,6 +163,19 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def record_account_activity(
+    db: sqlite3.Connection, account_id: str, action: str, now: int, client: str | None = None,
+) -> None:
+    db.execute(
+        "INSERT INTO account_activity(account_id, occurred_at, action, client) VALUES (?, ?, ?, ?)",
+        (account_id, now, action, client),
+    )
+
+
+def prune_account_activity(db: sqlite3.Connection, now: int) -> None:
+    db.execute("DELETE FROM account_activity WHERE occurred_at <= ?", (now - ACCOUNT_ACTIVITY_RETENTION_SECONDS,))
+
+
 def clean_expired(db: sqlite3.Connection, now: int) -> None:
     db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM signup_password_enrollments WHERE expires_at <= ?", (now,))
@@ -154,6 +183,7 @@ def clean_expired(db: sqlite3.Connection, now: int) -> None:
     db.execute("DELETE FROM otp_challenges WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM passkey_challenges WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM rates WHERE window_until <= ?", (now,))
+    prune_account_activity(db, now)
 
 
 SESSION_SELECT = """

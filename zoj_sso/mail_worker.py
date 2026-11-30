@@ -18,7 +18,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from .mail import MailJob, claim, configured, prune_receipts, settle
 from .settings import Settings
-from .store import connect, digest, initialize
+from .store import connect, digest, initialize, prune_account_activity
 
 LOGGER = logging.getLogger("zoj_sso.mail_worker")
 WORDMARK = Path(__file__).parent / "static" / "mail-wordmark.png"
@@ -225,9 +225,11 @@ def run(settings: Settings, stop: Event):
             while not stop.is_set():
                 try:
                     with connect(settings.database_path, write=True) as db:
-                        prune_receipts(db, int(time.time()) - settings.mail_receipt_ttl_seconds)
+                        now = int(time.time())
+                        prune_receipts(db, now - settings.mail_receipt_ttl_seconds)
+                        prune_account_activity(db, now)
                 except sqlite3.Error:
-                    LOGGER.warning("Mail receipt cleanup failed")
+                    LOGGER.warning("Mail and account activity cleanup failed")
                 stop.wait(60)
         finally:
             stop.set()

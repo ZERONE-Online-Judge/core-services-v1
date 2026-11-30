@@ -28,8 +28,19 @@ from .credentials import (
     validate_password,
     verify_password,
 )
+from .directory import CredentialFilter, account_detail, list_accounts
+from .resend_usage import mail_usage
 from .settings import Settings
-from .store import SESSION_SELECT, account_data, clean_expired, connect, digest, initialize, session_for_token
+from .store import (
+    SESSION_SELECT,
+    account_data,
+    clean_expired,
+    connect,
+    digest,
+    initialize,
+    record_account_activity,
+    session_for_token,
+)
 
 COOKIE = "zoj_identity"
 STATIC = Path(__file__).parent / "static"
@@ -133,6 +144,21 @@ class SessionToken(Payload):
     session_token: str = Field(min_length=1, max_length=512)
 
 
+class UserDirectoryRequest(SessionToken):
+    search: str = Field(default="", max_length=254)
+    limit: int = Field(default=30, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2**31 - 1)
+    password: CredentialFilter = "all"
+    passkey: CredentialFilter = "all"
+
+
+class MailDirectoryRequest(SessionToken):
+    sender: mail.DeliverySender | None = None
+    status: mail.DeliveryStatus | None = None
+    limit: int = Field(default=30, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2**31 - 1)
+
+
 class ClientSession(SessionToken):
     issue_access_token: bool = False
 
@@ -201,6 +227,13 @@ def browser_origin(settings: Settings, client: str | None) -> str | None:
     return settings.home_origin if client == "home" else settings.client_origins.get(client or "")
 
 
+def client_for_destination(settings: Settings, target: str) -> str | None:
+    return next((
+        client for client, origin in {**settings.client_origins, "home": settings.home_origin}.items()
+        if target.startswith(origin + "/")
+    ), None)
+
+
 def destination(settings: Settings, client: str | None, path: str | None) -> str:
     if not client:
         target = safe_path(path)
@@ -264,7 +297,7 @@ def identity_from_identifier(db: sqlite3.Connection, identifier: str):
 
 def create_session(
     db: sqlite3.Connection, settings: Settings, account_id: str, now: int,
-    previous: str | None = None, *, new_signup: bool = False,
+    previous: str | None = None, *, action: str, client: str | None = None, new_signup: bool = False,
 ):
     if previous:
         db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(previous),))
@@ -280,7 +313,21 @@ def create_session(
             "INSERT INTO signup_password_enrollments(session_id, expires_at) VALUES (?, ?)",
             (session_id, now + SIGNUP_PASSWORD_TTL_SECONDS),
         )
+    record_account_activity(db, account_id, action, now, client)
     return token
+
+
+def revoke_session(
+    db: sqlite3.Connection, token: str, now: int, *, client: str | None = None,
+) -> bool:
+    token_hash = digest(token)
+    session = db.execute("SELECT account_id, expires_at FROM sessions WHERE token_hash = ?", (token_hash,)).fetchone()
+    if session is None:
+        return False
+    db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+    if session["expires_at"] > now:
+        record_account_activity(db, session["account_id"], "logout", now, client)
+    return True
 
 
 def set_auth_cookie(response: Response, settings: Settings, token: str):
@@ -610,7 +657,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ).rowcount
                 account = db.execute("SELECT account_id, handle FROM accounts WHERE email = ?", (email,)).fetchone()
                 token = create_session(
-                    db, settings, account["account_id"], now, request.cookies.get(COOKIE), new_signup=bool(created),
+                    db, settings, account["account_id"], now, request.cookies.get(COOKIE),
+                    action="otp_login", client=client_for_destination(settings, row["destination"]),
+                    new_signup=bool(created),
                 )
         if not row:
             invalid_credentials()
@@ -636,7 +685,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ).fetchone()
             if not current or current["password_hash"] != encoded:
                 invalid_credentials()
-            token = create_session(db, settings, account["account_id"], now, request.cookies.get(COOKIE))
+            token = create_session(
+                db, settings, account["account_id"], now, request.cookies.get(COOKIE),
+                action="password_login", client=client_for_destination(settings, target),
+            )
         set_auth_cookie(response, settings, token)
         return auth_result(settings, current, target)
 
@@ -665,7 +717,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 invalid_credentials()
             db.execute("UPDATE accounts SET password_hash = ? WHERE account_id = ?", (encoded, account["account_id"]))
             db.execute("DELETE FROM sessions WHERE account_id = ?", (account["account_id"],))
-            token = create_session(db, settings, account["account_id"], now)
+            token = create_session(db, settings, account["account_id"], now, action="password_changed")
         set_auth_cookie(response, settings, token)
         return envelope({"saved": True})
 
@@ -761,11 +813,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             account = require_signup_password(db, request)
             db.execute("UPDATE accounts SET password_hash = ? WHERE account_id = ?", (encoded, account["account_id"]))
             db.execute("DELETE FROM signup_password_enrollments WHERE session_id = ?", (account["session_id"],))
+            record_account_activity(db, account["account_id"], "password_set", int(time.time()))
         return envelope({"saved": True})
 
     def revoke_browser_session(request: Request, response: Response):
+        client = client_for_destination(settings, request.headers.get("origin", "") + "/")
         with connect(settings.database_path, write=True) as db:
-            db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(request.cookies.get(COOKIE, "")),))
+            revoke_session(db, request.cookies.get(COOKIE, ""), int(time.time()), client=client)
         clear_auth_cookie(response, settings)
         return envelope({"revoked": True})
 
@@ -779,29 +833,80 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_header_origin(request, response, required=True)
         return revoke_browser_session(request, response)
 
-    def active_master(db, token):
-        account = session_for_token(db, token, int(time.time()))
+    def active_master(db: sqlite3.Connection, token: str, now: int) -> sqlite3.Row:
+        account = session_for_token(db, token, now)
         if not account:
             not_signed_in()
         if not account["is_service_master"]:
             fail(403, "service_master_required", "서비스 마스터만 접근할 수 있습니다.")
         return account
 
+    def registered_master(db: sqlite3.Connection, token: str, now: int) -> sqlite3.Row:
+        account = active_master(db, token, now)
+        if not account["handle"]:
+            not_signed_in()
+        return account
+
+    @app.post("/api/internal/admin/users")
+    def admin_users(payload: UserDirectoryRequest, request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_master(db, payload.session_token, now)
+            return envelope(list_accounts(
+                db, now=now, search=payload.search, limit=payload.limit, offset=payload.offset,
+                password=payload.password, passkey=payload.passkey,
+            ))
+
+    @app.post("/api/internal/admin/users/{account_id}")
+    def admin_user(
+        account_id: Annotated[str, PathParameter(min_length=1, max_length=128)],
+        payload: SessionToken, request: Request,
+    ):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_master(db, payload.session_token, now)
+            account = account_detail(db, account_id, now)
+            if account is None:
+                account_missing()
+            return envelope(account)
+
+    @app.post("/api/internal/admin/mail/usage")
+    def admin_mail_usage(payload: SessionToken, request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_master(db, payload.session_token, int(time.time()))
+            totals = mail.delivery_totals(db)
+        return envelope(mail_usage(settings) | totals)
+
+    @app.post("/api/internal/admin/mail/deliveries")
+    def admin_mail_deliveries(payload: MailDirectoryRequest, request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_master(db, payload.session_token, int(time.time()))
+            return envelope(mail.list_deliveries(
+                db, sender=payload.sender, status=payload.status, limit=payload.limit, offset=payload.offset,
+            ))
+
     @app.post("/api/internal/admin/session")
     def admin_session(payload: SessionToken, request: Request):
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         with connect(settings.database_path) as db:
-            account = active_master(db, payload.session_token)
-            if not account["handle"]:
-                not_signed_in()
+            account = registered_master(db, payload.session_token, int(time.time()))
             return envelope(account_data(account))
 
     @app.post("/api/internal/admin/logout")
     def admin_logout(payload: SessionToken, request: Request):
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         with connect(settings.database_path, write=True) as db:
-            active_master(db, payload.session_token)
-            db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(payload.session_token),))
+            now = int(time.time())
+            active_master(db, payload.session_token, now)
+            revoke_session(db, payload.session_token, now, client="admin")
         return envelope({"revoked": True})
 
     def require_passkeys():
@@ -864,7 +969,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             account = db.execute(
                 "SELECT handle FROM accounts WHERE account_id = ?", (challenge["account_id"],),
             ).fetchone()
-            token = create_session(db, settings, challenge["account_id"], now, request.cookies.get(COOKIE))
+            token = create_session(
+                db, settings, challenge["account_id"], now, request.cookies.get(COOKIE),
+                action="passkey_login", client=client_for_destination(settings, challenge["destination"]),
+            )
         set_auth_cookie(response, settings, token)
         return auth_result(settings, account, challenge["destination"])
 
@@ -919,6 +1027,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             except sqlite3.IntegrityError:
                 fail(409, "passkey_exists", "이미 등록한 패스키입니다.")
+            record_account_activity(db, account["account_id"], "passkey_added", now)
             return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
 
     @app.patch("/api/account/passkeys/{credential_id}")
@@ -939,12 +1048,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def delete_passkey(credential_id: str, request: Request):
         require_origin(request)
         require_passkeys()
+        now = int(time.time())
         with connect(settings.database_path, write=True) as db:
-            account = require_recent_session(db, request, int(time.time()))
-            db.execute(
+            account = require_recent_session(db, request, now)
+            deleted = db.execute(
                 "DELETE FROM passkeys WHERE account_id = ? AND credential_id = ?",
                 (account["account_id"], credential_id),
             )
+            if deleted.rowcount:
+                record_account_activity(db, account["account_id"], "passkey_removed", now)
             return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
 
     @app.post("/api/services/{client}/session")
@@ -969,10 +1081,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "SELECT 1 FROM client_sessions WHERE session_id = ? AND client = ?", (row["session_id"], client),
             ).fetchone():
                 not_signed_in()
-            db.execute(
+            linked = db.execute(
                 "INSERT INTO client_sessions(session_id, client) VALUES (?, ?) ON CONFLICT DO NOTHING",
                 (row["session_id"], client),
             )
+            if linked.rowcount:
+                record_account_activity(db, row["account_id"], "service_linked", now, client)
             data = account_data(row, session=True)
             if payload.issue_access_token:
                 db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
@@ -1016,8 +1130,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def service_logout(client: str, payload: SessionToken, request: Request):
         require_client(client, request)
         with connect(settings.database_path, write=True) as db:
-            result = db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(payload.session_token),))
-            return envelope({"revoked": bool(result.rowcount)})
+            return envelope({
+                "revoked": revoke_session(db, payload.session_token, int(time.time()), client=client),
+            })
 
     @app.post("/api/services/{client}/profile")
     def service_profile(client: str, payload: ClientProfile, request: Request):
