@@ -48,9 +48,13 @@ Core Compose에는 `sso`, `mail-worker`, `judge`가 있습니다. `judge`는 에
 | `/api/internal/admin/users/{account_id}` | 계정 상세, 활성 SSO 세션과 최근 공통 인증 활동 |
 | `/api/internal/admin/mail/usage` | 공통 메일 전송 상태별 건수, 발송 서비스별 집계와 공급자 사용량 |
 | `/api/internal/admin/mail/deliveries` | 발송 서비스·상태별 전달 이력과 시도 횟수 |
+| `/api/internal/admin/inquiries` | 공통 문의 목록과 서비스별 필터 |
+| `/api/internal/admin/inquiries/{id}/answer` | 문의자에게 보낼 답변을 저장하고 공통 메일 큐에 추가 |
 
 전용 키가 맞지 않으면 `401 admin_client_unauthorized`, 세션이 없거나 만료됐으면 `401 authentication_required`, 서비스 마스터가 아니면 `403 service_master_required`를 반환합니다. 공개 SSO 프록시는 이 경로를 차단합니다.
 
 공통 인증 활동에는 성공한 로그인, 새 서비스 세션 연결, 로그아웃과 인증 수단 변경을 90일 동안 보관합니다. 활동에는 계정, 시각, 이벤트 종류, 서비스 종류만 기록합니다. 이전에 수집하지 않은 활동은 추가로 생성되지 않으며, 기존 활성 세션은 계정 상세에서 확인할 수 있습니다.
 
 공통 메일 사용량은 설정된 공급자가 Resend인 경우 계정 단위 발송량을 조회합니다. 사용량 읽기를 허용한 키가 있어야 공급자 한도와 최근 7일 집계를 확인할 수 있습니다. 전달 이력에는 발송 서비스, 메일 전달 ID, 상태, 시도 횟수와 시각만 표시합니다.
+
+공개 `POST /api/public/contact-inquiries`는 서비스 분류, 이름, 회신 이메일, 제목과 본문을 받습니다. 브라우저 출처는 공통 SSO와 구성에 등록한 서비스 오리진으로 제한합니다. 메일 설정이 활성화되어 있으면 등록된 서비스 마스터에게 문의 접수 알림을 전달합니다. 답변을 저장하는 트랜잭션에서 접수 이메일을 수신자로 사용해 메일을 큐에 넣으며, 동일한 답변을 다시 요청해도 중복 발송되지 않습니다.

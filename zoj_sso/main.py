@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from webauthn.helpers.exceptions import WebAuthnException
 
-from . import mail, passkeys
+from . import contact, mail, passkeys
 from .credentials import (
     email_address,
     hash_password,
@@ -43,6 +43,7 @@ from .store import (
 )
 
 COOKIE = "zoj_identity"
+CONTACT_PATH = "/api/public/contact-inquiries"
 STATIC = Path(__file__).parent / "static"
 SIGNUP_PASSWORD_TTL_SECONDS = 600
 HANDLE_CHANGE_INTERVAL_SECONDS = 30 * 24 * 60 * 60
@@ -157,6 +158,47 @@ class MailDirectoryRequest(SessionToken):
     status: mail.DeliveryStatus | None = None
     limit: int = Field(default=30, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=2**31 - 1)
+
+
+def checked_contact_text(value: str, *, multiline: bool = False) -> str:
+    value = value.strip()
+    allowed_controls = "\t\r\n" if multiline else ""
+    if not value or any((ord(char) < 32 or ord(char) == 127) and char not in allowed_controls for char in value):
+        raise ValueError("Invalid contact text")
+    return value
+
+
+class ContactInquiryRequest(Payload):
+    service: contact.ContactService
+    name: str = Field(min_length=1, max_length=120)
+    email: EmailStr = Field(max_length=254)
+    title: str = Field(min_length=1, max_length=255)
+    message: str = Field(min_length=1, max_length=10000)
+
+    @field_validator("name", "title")
+    @classmethod
+    def contact_line(cls, value: str) -> str:
+        return checked_contact_text(value)
+
+    @field_validator("message")
+    @classmethod
+    def contact_message(cls, value: str) -> str:
+        return checked_contact_text(value, multiline=True)
+
+
+class ContactInquiryDirectory(SessionToken):
+    service: contact.ContactService | None = None
+    limit: int = Field(default=100, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2**31 - 1)
+
+
+class ContactInquiryAnswer(SessionToken):
+    answer_body: str = Field(min_length=1, max_length=10000)
+
+    @field_validator("answer_body")
+    @classmethod
+    def contact_answer(cls, value: str) -> str:
+        return checked_contact_text(value, multiline=True)
 
 
 class ClientSession(SessionToken):
@@ -423,6 +465,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Content-Security-Policy"] = (
                 f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {frame_ancestor}; form-action 'self'"
             )
+        if request.url.path == CONTACT_PATH:
+            response.headers["Vary"] = "Origin"
+            origin = request.headers.get("origin")
+            if origin in header_origins:
+                response.headers["Access-Control-Allow-Origin"] = origin
         return response
 
     @app.exception_handler(SsoError)
@@ -472,6 +519,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not row:
             not_signed_in()
         return row
+
+    def require_contact_origin(request: Request):
+        if request.headers.get("origin") not in header_origins:
+            fail(403, "origin_denied", "허용되지 않은 요청입니다.")
+
+    @app.options(CONTACT_PATH, include_in_schema=False)
+    def contact_preflight(request: Request):
+        require_contact_origin(request)
+        requested_headers = {
+            header.strip().lower()
+            for header in request.headers.get("access-control-request-headers", "").split(",")
+            if header.strip()
+        }
+        if request.headers.get("access-control-request-method") != "POST" or requested_headers - {"content-type"}:
+            fail(403, "origin_denied", "허용되지 않은 요청입니다.")
+        return Response(status_code=204, headers={
+            "Access-Control-Allow-Methods": "POST",
+            "Access-Control-Allow-Headers": "Content-Type",
+        })
+
+    @app.post(CONTACT_PATH, status_code=201)
+    def submit_contact(payload: ContactInquiryRequest, request: Request):
+        require_contact_origin(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            clean_expired(db, now)
+            rate_limit(db, f"contact-address:{digest(remote_address(request))}", 20, 600, now)
+            rate_limit(db, f"contact-sender:{digest(payload.email.lower())}", 5, 600, now)
+            inquiry_id = contact.create(db, settings, now=now, **payload.model_dump())
+        return envelope({"contact_inquiry_id": inquiry_id})
 
     @app.get("/health")
     @app.get("/api/health")
@@ -523,6 +600,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 target += "?" + request.url.query
             return RedirectResponse(registration_route(settings, target))
         return FileResponse(STATIC / "account.html")
+
+    @app.get("/support/contact", include_in_schema=False)
+    def contact_page():
+        return FileResponse(STATIC / "contact.html")
 
     @app.get("/api/browser")
     def browser_configuration(client: str | None = None, next: str | None = None):
@@ -892,6 +973,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return envelope(mail.list_deliveries(
                 db, sender=payload.sender, status=payload.status, limit=payload.limit, offset=payload.offset,
             ))
+
+    @app.post("/api/internal/admin/inquiries")
+    def admin_inquiries(payload: ContactInquiryDirectory, request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_master(db, payload.session_token, int(time.time()))
+            return envelope(contact.list_inquiries(
+                db, service=payload.service, limit=payload.limit, offset=payload.offset,
+            ))
+
+    @app.post("/api/internal/admin/inquiries/{inquiry_id}/answer")
+    def admin_inquiry_answer(
+        inquiry_id: Annotated[str, PathParameter(min_length=1, max_length=128)],
+        payload: ContactInquiryAnswer, request: Request,
+    ):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            administrator = registered_master(db, payload.session_token, now)
+            inquiry = contact.get_inquiry(db, inquiry_id)
+            if inquiry is None:
+                fail(404, "inquiry_not_found", "문의를 찾을 수 없습니다.")
+            if inquiry["answer_body"] != payload.answer_body and not mail.configured(settings):
+                fail(503, "mail_unavailable", "문의 답변 메일 전송이 아직 설정되지 않았습니다.")
+            return envelope(contact.answer(db, inquiry, payload.answer_body, administrator["email"], now))
 
     @app.post("/api/internal/admin/session")
     def admin_session(payload: SessionToken, request: Request):

@@ -97,6 +97,23 @@ CREATE TABLE IF NOT EXISTS passkey_challenges (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS passkey_challenges_expiry ON passkey_challenges(expires_at);
+CREATE TABLE IF NOT EXISTS contact_inquiries (
+    contact_inquiry_id TEXT PRIMARY KEY,
+    service TEXT NOT NULL CHECK (service IN ('common', 'home', 'contest', 'editor', 'sso', 'problems', 'admin')),
+    title TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    sender_email TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'answered')),
+    created_at INTEGER NOT NULL,
+    answer_body TEXT,
+    answered_at INTEGER,
+    answered_by_email TEXT
+);
+CREATE INDEX IF NOT EXISTS contact_inquiries_recent
+ON contact_inquiries(created_at DESC, contact_inquiry_id DESC);
+CREATE INDEX IF NOT EXISTS contact_inquiries_service_recent
+ON contact_inquiries(service, created_at DESC, contact_inquiry_id DESC);
 CREATE TABLE IF NOT EXISTS mail_deliveries (
     sender TEXT NOT NULL,
     delivery_id TEXT NOT NULL,

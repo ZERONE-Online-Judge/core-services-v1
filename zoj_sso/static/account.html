@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/header.css">
     <link rel="stylesheet" href="/static/account.css">
-    <script type="module" src="/static/account.js"></script>
+    <script type="module" src="/static/account.js?v=8"></script>
   </head>
   <body>
     <header class="site-header">
@@ -47,7 +47,7 @@
           </button>
           <dl class="identity-details">
             <dt>아이디</dt>
-            <dd id="handle"></dd>
+            <dd><span id="handle"></span><zoj-service-master-badge hidden></zoj-service-master-badge></dd>
             <dt class="visually-hidden">이메일</dt>
             <dd class="identity-email">
               <span id="email"></span>

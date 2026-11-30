@@ -341,6 +341,106 @@ def test_core_admin_mail_checks_scope_and_returns_only_safe_counters(tmp_path, m
         assert browser.post(deliveries_path, headers=headers, json=payload | {"sender": "unknown"}).status_code == 422
 
 
+def test_contact_cors_inbox_and_duplicate_safe_reply(tmp_path, monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        database_path=tmp_path / "identity.sqlite3",
+        public_origin=ORIGIN,
+        client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
+        client_secrets=SECRETS,
+        admin_client_secret="dedicated-admin-test-key" * 2,
+        allow_demo_otp=True,
+        smtp_host="smtp.example.org",
+        smtp_from_email="support@example.org",
+    )
+    admin_headers = {"Authorization": "Bearer " + settings.admin_client_secret.get_secret_value()}
+    contact_path = "/api/public/contact-inquiries"
+    admin_path = "/api/internal/admin/inquiries"
+    editor_origin = {"Origin": ORIGINS["editor"]}
+    inquiry = {
+        "service": "editor", "name": "닉네임", "email": "recipient@example.org",
+        "title": "패키지 문의", "message": "두 줄로 문의합니다.\n답변을 기다리겠습니다.",
+    }
+    with TestClient(create_app(settings), base_url=ORIGIN) as browser:
+        foreign = {"Origin": "https://unrelated.example.org"}
+        preflight = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+        denied = browser.options(contact_path, headers=foreign | preflight)
+        assert denied.status_code == 403 and "access-control-allow-origin" not in denied.headers
+        allowed = browser.options(contact_path, headers=editor_origin | preflight)
+        assert allowed.status_code == 204
+        assert allowed.headers["access-control-allow-origin"] == ORIGINS["editor"]
+        assert allowed.headers["access-control-allow-methods"] == "POST"
+        assert "access-control-allow-credentials" not in allowed.headers
+        assert browser.options(contact_path, headers=editor_origin | preflight | {
+            "Access-Control-Request-Headers": "authorization",
+        }).status_code == 403
+        assert browser.post(contact_path, json=inquiry, headers=foreign).status_code == 403
+        assert browser.post(contact_path, json=inquiry).status_code == 403
+        for invalid in (
+            {key: value for key, value in inquiry.items() if key != "service"},
+            inquiry | {"service": "unknown"},
+            inquiry | {"title": "bad\r\nBcc"},
+            inquiry | {"message": " "},
+            inquiry | {"recipient": "arbitrary@example.org"},
+        ):
+            failure = browser.post(contact_path, json=invalid, headers=editor_origin)
+            assert failure.status_code == 422, failure.text
+            assert failure.headers["access-control-allow-origin"] == ORIGINS["editor"]
+        created = browser.post(contact_path, json=inquiry, headers=editor_origin)
+        assert created.status_code == 201, created.text
+        identifier = created.json()["data"]["contact_inquiry_id"]
+        assert created.json() == {"data": {"contact_inquiry_id": identifier}}
+        assert inquiry["message"] not in created.text and inquiry["email"] not in created.text
+        assert created.headers["cache-control"] == "no-store"
+
+        otp(browser, client="admin", path="/")
+        set_handle(browser, "contact_admin")
+        payload = {"session_token": browser.cookies.get(COOKIE)}
+        reply = admin_path + f"/{identifier}/answer"
+        assert browser.post(admin_path, headers=service_auth("editor"), json=payload).status_code == 401
+        assert browser.post(admin_path, headers=admin_headers, json=payload).status_code == 403
+        assert browser.post(reply, headers=admin_headers, json=payload | {"answer_body": "답변"}).status_code == 403
+        with connect(settings.database_path, write=True) as db:
+            db.execute("UPDATE accounts SET is_service_master = 1 WHERE email = ?", (EMAIL,))
+        assert browser.post(contact_path, json=inquiry | {"service": "sso"}, headers=BROWSER).status_code == 201
+        listed = browser.post(admin_path, headers=admin_headers, json=payload | {"service": "editor"}).json()["data"]
+        assert listed["total_count"] == 1
+        record = listed["items"][0]
+        assert record["contact_inquiry_id"] == identifier and record["service"] == inquiry["service"]
+        assert record["body"] == inquiry["message"] and record["sender_email"] == inquiry["email"]
+        assert record["status"] == "pending" and record["answer_body"] is None
+        not_found = browser.post(admin_path + "/absent/answer", headers=admin_headers, json=payload | {"answer_body": "답변"})
+        assert not_found.status_code == 404 and not_found.json()["error"]["code"] == "inquiry_not_found"
+        assert browser.post(reply, headers=admin_headers, json=payload | {"answer_body": " "}).status_code == 422
+        assert browser.post(reply, headers=admin_headers, json=payload | {
+            "answer_body": "답변", "recipient": "arbitrary@example.org",
+        }).status_code == 422
+        answered = browser.post(reply, headers=admin_headers, json=payload | {"answer_body": "답변"})
+        assert answered.status_code == 200, answered.text
+        complete = answered.json()["data"]
+        assert complete["status"] == "answered" and complete["answer_body"] == "답변"
+        assert complete["answered_by"] == complete["answered_by_email"] == EMAIL
+        duplicate = browser.post(reply, headers=admin_headers, json=payload | {"answer_body": "  답변  "})
+        assert duplicate.json() == answered.json()
+        with connect(settings.database_path) as db:
+            queued = list(db.execute("SELECT recipient, status, body_text FROM mail_deliveries ORDER BY recipient"))
+            assert len(queued) == 2
+            assert queued[0]["recipient"] == inquiry["email"] and "답변" in queued[0]["body_text"]
+            assert queued[1]["recipient"] == EMAIL and inquiry["email"] not in queued[1]["body_text"]
+            assert all(row["status"] == "queued" for row in queued)
+
+        monkeypatch.setattr(settings, "smtp_host", None)
+        assert browser.post(reply, headers=admin_headers, json=payload | {"answer_body": "답변"}).status_code == 200
+        unavailable = browser.post(reply, headers=admin_headers, json=payload | {"answer_body": "새 답변"})
+        assert unavailable.status_code == 503 and unavailable.json()["error"]["code"] == "mail_unavailable"
+        assert browser.post(admin_path, headers=admin_headers, json=payload | {"service": "editor"}).json()["data"]["items"][0] == complete
+
+        for _ in range(3):
+            assert browser.post(contact_path, json=inquiry, headers=editor_origin).status_code == 201
+        throttled = browser.post(contact_path, json=inquiry, headers=editor_origin)
+        assert throttled.status_code == 429 and throttled.headers["access-control-allow-origin"] == ORIGINS["editor"]
+
+
 def test_service_profile_cannot_change_registered_handle(service):
     browser, _ = service
     otp(browser)

@@ -1,5 +1,6 @@
 import { accountRoute, api, configuration, credentialJson, passkeysAvailable, requestOptions } from './shared.js';
 import { watchHandleInput } from './handle-input.js';
+import './zoj-shared/v8/zoj-service-master-badge.js';
 
 const pageStatus = document.querySelector('#status');
 const email = document.querySelector('#email');
@@ -90,6 +91,7 @@ function displayPortrait(portrait, emoji) {
 function displayProfile(profile) {
   email.textContent = profile.email;
   handle.textContent = profile.handle ?? '';
+  document.querySelector('zoj-service-master-badge').hidden = profile.is_service_master !== true;
   document.querySelector('#verification-email').textContent = profile.email;
   savedAvatar = profile.avatar_emoji ?? null;
   handleAvailableAt = profile.handle_change_available_at ?? null;
