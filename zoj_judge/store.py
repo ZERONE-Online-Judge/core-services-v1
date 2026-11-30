@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
 
 
@@ -188,7 +189,7 @@ class Store:
             (self.settings.artifact_dir / folder).mkdir(mode=0o700, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + ACTOR_SCHEMA)
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
         with self.connect(write=True) as db:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(nodes)")}
@@ -281,7 +282,7 @@ class Store:
             """, (service, checksum, size, time.time()))
         return {"sha256": checksum, "size": size}
 
-    def create(self, service, data, hashes):
+    def create(self, service, data, hashes, actor_reference=None):
         body = dump(data.model_dump())
         fingerprint = digest(body)
         assignment = dump(data.assignment)
@@ -290,6 +291,7 @@ class Store:
             if row:
                 if not hmac.compare_digest(row["fingerprint"], fingerprint):
                     raise JudgeError(409, "job_conflict")
+                remember_reference(db, row["core_id"], actor_reference)
                 return public(row)
             pending = db.execute("SELECT COUNT(*) FROM jobs WHERE service=? AND status='waiting'", (service,)).fetchone()[0]
             if pending >= self.settings.pending_limit:
@@ -306,6 +308,7 @@ class Store:
             """, (core_id, service, data.id, fingerprint, assignment, dump(data.required_capabilities),
                   data.queue, data.assignment.get("task_type", "judge"), now, now)).fetchone()
             db.executemany("INSERT INTO job_artifacts(core_id, service, hash) VALUES(?,?,?)", [(core_id, service, h) for h in hashes])
+            remember_reference(db, core_id, actor_reference)
             return public(row)
 
     def find(self, db, service, job_id, *, required=True):
@@ -597,6 +600,7 @@ class Store:
                 """, (service,))
                 services[service]["recent_jobs"] = [admin_job(row) for row in recent]
                 services[service]["active_jobs"] = [admin_job(row) for row in active]
+            attach_admin_references(db, services)
             nodes = []
             for row in db.execute(f"""
                 SELECT nodes.*, (SELECT COUNT(*) FROM jobs WHERE node_id=nodes.id AND status IN {ACTIVE_SQL}

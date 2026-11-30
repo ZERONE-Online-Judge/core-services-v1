@@ -1,5 +1,6 @@
 from hashlib import sha256
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,8 +42,8 @@ def client(settings):
         yield browser
 
 
-def submit(client, service, job_id, value=None, capabilities=None, queue="normal"):
-    return client.post(f"{PREFIX}/{service}/jobs", headers=headers(service), json={
+def submit(client, service, job_id, value=None, capabilities=None, queue="normal", reference_headers=None):
+    return client.post(f"{PREFIX}/{service}/jobs", headers=headers(service) | (reference_headers or {}), json={
         "id": job_id, "assignment": value or assignment(), "required_capabilities": capabilities or [], "queue": queue,
     })
 
@@ -84,6 +85,35 @@ def test_admin_node_logs_require_admin_and_hide_agent_key(client):
     assert response.status_code == 200
     assert [row["message"] for row in response.json()["data"]] == ["received [redacted]"]
     assert client.get(f"{PREFIX}/admin/nodes/missing/logs", headers=ADMIN).status_code == 404
+
+
+def test_shared_job_actor_metadata_is_admin_only_and_preserves_first_reference(client):
+    requester = str(uuid4())
+    dispatch_source = str(uuid4())
+    actor_header = "X-ZOJ-Actor-Account-Id"
+    source_header = "X-ZOJ-Source-Job-Id"
+    editor = submit(client, "editor", "metadata", reference_headers={actor_header: requester, source_header: dispatch_source})
+    assert editor.status_code == 202 and requester not in editor.text
+    assert submit(client, "editor", "metadata", reference_headers={actor_header: str(uuid4())}).status_code == 202
+    contest = submit(client, "contest", "reference", reference_headers={actor_header: requester, source_header: dispatch_source})
+    assert contest.status_code == 202 and dispatch_source not in contest.text
+    invalid = submit(client, "problems", "invalid", reference_headers={actor_header: "no@example.test"})
+    assert invalid.status_code == 202
+
+    assert requester not in status(client, "editor", "metadata").text
+    assert dispatch_source not in status(client, "contest", "reference").text
+    assignments = claim(client, register(client))
+    assert requester not in repr(assignments) and dispatch_source not in repr(assignments)
+
+    path = f"{PREFIX}/admin/stats"
+    assert client.get(path, headers=headers("contest")).status_code == 401
+    services = client.get(path, headers=ADMIN).json()["data"]["services"]
+    for view in ("active_jobs", "recent_jobs"):
+        assert services["editor"][view][0]["actor_account_id"] == requester
+        assert "source_job_id" not in services["editor"][view][0]
+        assert services["contest"][view][0]["source_job_id"] == dispatch_source
+        assert "actor_account_id" not in services["contest"][view][0]
+        assert "actor_account_id" not in services["problems"][view][0]
 
 
 def test_admin_active_jobs_keep_older_assignments_and_link_to_their_agent_logs(client, settings):

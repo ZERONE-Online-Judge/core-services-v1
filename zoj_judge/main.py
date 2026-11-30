@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from .actor_references import reference_from_headers
 from .settings import SERVICES, Service, Settings, origin
 from .store import JudgeError, Store, authorized, rewrite_urls
 
@@ -305,7 +306,8 @@ def create_app(settings: Settings | None = None):
             except (RecursionError, ValueError, ValidationError):
                 raise JudgeError(422, "invalid_assignment") from None
             refs = assignment_artifacts(service, value, settings)
-            return envelope(await asyncio.to_thread(store.create, service, value, refs))
+            actor_reference = reference_from_headers(service, request.headers)
+            return envelope(await asyncio.to_thread(store.create, service, value, refs, actor_reference))
 
     @app.get("/api/judge/v1/{service}/jobs/{job_id}")
     def job_status(service: Service, job_id: ID, request: Request):
@@ -351,6 +353,8 @@ def create_app(settings: Settings | None = None):
         client(request, service)
         from zoj_judge_formats.snapshot import assignment_from_snapshot
 
+        actor_reference = reference_from_headers(service, request.headers)
+
         def create_snapshot(path):
             def put_artifact(content: bytes):
                 if len(content) > settings.max_artifact_bytes:
@@ -373,7 +377,7 @@ def create_app(settings: Settings | None = None):
             except (BadZipFile, ValueError, UnicodeError, RecursionError):
                 raise JudgeError(422, "invalid_snapshot") from None
             refs = assignment_artifacts(service, value, settings)
-            return envelope(store.create(service, value, refs))
+            return envelope(store.create(service, value, refs, actor_reference))
 
         async with prepare_limit[service], receive_file(request, incoming, settings.max_artifact_bytes) as (path, _, _):
             return await asyncio.to_thread(create_snapshot, path)
