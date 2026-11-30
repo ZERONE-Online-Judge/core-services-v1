@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Path as PathParameter, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -151,6 +151,11 @@ class UserDirectoryRequest(SessionToken):
     offset: int = Field(default=0, ge=0, le=2**31 - 1)
     password: CredentialFilter = "all"
     passkey: CredentialFilter = "all"
+
+
+class JudgeActorLookup(SessionToken):
+    account_ids: list[UUID] = Field(default_factory=list, max_length=120)
+    emails: list[Annotated[str, Field(max_length=254)]] = Field(default_factory=list, max_length=120)
 
 
 class MailDirectoryRequest(SessionToken):
@@ -954,6 +959,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if account is None:
                 account_missing()
             return envelope(account)
+
+    @app.post("/api/internal/admin/judge-actors")
+    def admin_judge_actors(payload: JudgeActorLookup, request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        ids = set(map(str, payload.account_ids))
+        emails = set()
+        for value in payload.emails:
+            try:
+                emails.add(email_address(value))
+            except ValueError:
+                continue
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_master(db, payload.session_token, int(time.time()))
+            rows = db.execute(
+                f"SELECT account_id, email, display_name, handle FROM accounts "
+                f"WHERE account_id IN ({','.join('?' for _ in ids)}) "
+                f"OR email IN ({','.join('?' for _ in emails)})",
+                (*ids, *emails),
+            )
+            data = {"by_id": {}, "by_email": {}}
+            for row in rows:
+                value = {key: row[key] for key in ("account_id", "display_name", "handle")}
+                if row["account_id"] in ids:
+                    data["by_id"][row["account_id"]] = value
+                if row["email"] in emails:
+                    data["by_email"][row["email"]] = value
+            return envelope(data)
 
     @app.post("/api/internal/admin/mail/usage")
     def admin_mail_usage(payload: SessionToken, request: Request):

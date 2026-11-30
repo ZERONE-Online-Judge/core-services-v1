@@ -174,6 +174,11 @@ def test_user_directory_requires_registered_master_and_preserves_safe_activity(t
         assert call(browser, "contest", "session", {"session_token": subject_token}).status_code == 200
         assert browser.post(path, headers=headers, json={"session_token": subject_token}).status_code == 403
         assert browser.post(f"{path}/{subject_id}", headers=headers, json={"session_token": subject_token}).status_code == 403
+        actor_path = "/api/internal/admin/judge-actors"
+        actor_references = {"account_ids": [subject_id], "emails": [EMAIL.upper(), "invalid"]}
+        assert browser.post(actor_path, headers=headers, json={
+            "session_token": subject_token, **actor_references,
+        }).status_code == 403
 
         browser.cookies.clear()
         admin_email = "directory-admin@example.org"
@@ -189,6 +194,13 @@ def test_user_directory_requires_registered_master_and_preserves_safe_activity(t
         assert browser.post(path, headers=headers, json=payload).status_code == 401
         set_handle(browser, "directory_admin")
         assert browser.post(path, headers=service_auth("editor"), json=payload).status_code == 401
+        assert browser.post(actor_path, headers=service_auth("editor"), json=payload | actor_references).status_code == 401
+        actors = browser.post(actor_path, headers=headers, json=payload | actor_references)
+        assert actors.status_code == 200 and actors.headers["cache-control"] == "no-store"
+        values = actors.json()["data"]
+        assert values["by_email"][EMAIL] == values["by_id"][subject_id]
+        assert values["by_id"][subject_id]["handle"] == "target_user"
+        assert set(values["by_id"][subject_id]) == {"account_id", "display_name", "handle"}
         assert browser.post(path, json=payload).status_code == 401
         assert browser.post(path, headers=headers, json={**payload, "limit": 101}).status_code == 422
 
