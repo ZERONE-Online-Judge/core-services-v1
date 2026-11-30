@@ -757,6 +757,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "message": "이미 다른 브라우저 또는 기기에서 로그인 중입니다.",
                     "details": {
                         "transfer_id": transfer, "expires_in": login_security.TRANSFER_SECONDS,
+                        "active_session_count": len(other),
                         "sessions": [{"environment": s["environment"], "auth_at": s["auth_at"]}
                                      for s in sorted(other, key=lambda s: s["auth_at"], reverse=True)[:5]],
                     },

@@ -1,4 +1,4 @@
-import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js';
+import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261201-login';
 
 const form = document.querySelector('#sign-in');
 const signup = location.pathname === '/signup';
@@ -15,6 +15,10 @@ const submit = document.querySelector('#submit');
 const reset = document.querySelector('#reset');
 const methods = document.querySelector('#login-methods');
 const methodButtons = [...methods.querySelectorAll('[data-method]')];
+const verificationMethods = document.querySelector('#login-verification-methods');
+const verifyEmail = document.querySelector('#login-verify-email');
+const verifyEmailLabel = verifyEmail.querySelector('span');
+const verifyPasskey = document.querySelector('#login-verify-passkey');
 const passkeyShortcut = document.querySelector('#login-passkey-shortcut');
 const passkeyShortcutGroup = document.querySelector('#login-passkey-shortcut-group');
 const resend = document.querySelector('#login-resend');
@@ -24,10 +28,20 @@ const hint = document.querySelector('#login-hint');
 const loginNote = document.querySelector('#login-note');
 const identifierError = document.querySelector('#login-email-error');
 const replacementDialog = document.querySelector('#login-session-dialog');
-const replacementDetails = document.querySelector('#login-session-details');
+const replacementClose = document.querySelector('#login-session-close');
+const replacementDeviceIcons = document.querySelectorAll('#login-session-device [data-device-icon]');
+const replacementCount = document.querySelector('#login-session-count');
+const replacementEnvironment = document.querySelector('#login-session-environment');
+const replacementOutcome = document.querySelector('#login-session-outcome');
+const replacementTime = document.querySelector('#login-session-time');
+const replacementOthers = document.querySelector('#login-session-others');
+const replacementOtherCount = document.querySelector('#login-session-other-count');
+const replacementOtherList = document.querySelector('#login-session-other-list');
+const replacementOtherMissing = document.querySelector('#login-session-other-missing');
 const replacementError = document.querySelector('#login-session-error');
 const keepSession = document.querySelector('#login-keep-session');
 const replaceSession = document.querySelector('#login-replace-session');
+const replaceSessionLabel = replaceSession.querySelector('span');
 const initialHint = signup ? '가입에 사용할 이메일을 입력해 주세요.' : hint.textContent;
 const preference = document.querySelector('#remember-identifier');
 const savedControl = document.querySelector('#remembered-identifier-control');
@@ -211,7 +225,7 @@ function updateClock() {
   const checkingCode = method === 'otp' && Boolean(challenge);
   const remaining = checkingCode ? secondsUntil(challenge.expiresAt) : 0;
   const resendSeconds = checkingCode ? secondsUntil(challenge.resendAt) : 0;
-  submit.disabled = busy || !identifier.value.trim() || (checkingCode && remaining === 0);
+  submit.disabled = busy || method === 'environment' || !identifier.value.trim() || (checkingCode && remaining === 0);
   if (challenge && secondsUntil(challenge.expiresAt) === 0) clearInterval(timer);
   if (!checkingCode) return;
 
@@ -225,6 +239,7 @@ function updateClock() {
 function updateForm() {
   const first = method === 'identifier';
   const checkingCode = method === 'otp' && Boolean(challenge);
+  const choosingVerification = method === 'environment';
   identifier.readOnly = busy || !first;
   reset.hidden = first;
   reset.disabled = busy;
@@ -240,6 +255,12 @@ function updateForm() {
   code.required = checkingCode;
   code.readOnly = busy;
   resendGroup.hidden = !checkingCode;
+  submit.hidden = choosingVerification;
+  verificationMethods.hidden = !choosingVerification;
+  verifyEmail.disabled = busy;
+  verifyEmailLabel.textContent = busy ? '전송 중…' : '이메일로 인증';
+  verifyPasskey.hidden = !passkeyEnabled;
+  verifyPasskey.disabled = busy;
   form.dataset.method = method;
   if (passkeyShortcut) {
     passkeyShortcutGroup.hidden = signup || !first || !passkeyEnabled || !identifier.value.trim();
@@ -248,9 +269,7 @@ function updateForm() {
 
   const headings = {
     identifier: initialHint,
-    environment: passkeyEnabled
-      ? '이메일 인증번호나 등록한 패스키로 본인을 확인해 주세요.'
-      : '이메일 인증번호로 본인을 확인해 주세요.',
+    environment: '새로운 브라우저 또는 IP입니다. 인증 방법을 선택해 주세요.',
     otp: recoveringPassword ? '비밀번호를 다시 설정하려면 이메일 인증을 완료해 주세요.' : '이메일로 받은 인증번호를 입력해 주세요.',
     password: identifier.value.includes('@')
       ? '등록한 이메일과 비밀번호로 로그인하세요.'
@@ -259,21 +278,19 @@ function updateForm() {
   };
   const labels = {
     identifier: signup ? '인증번호 받기' : '다음',
-    environment: '이메일 인증번호 받기',
     otp: recoveringPassword || verificationRequired ? '본인 확인' : signup ? '이메일 확인' : '로그인',
     password: '비밀번호로 로그인',
     passkey: '패스키로 로그인',
   };
   const pendingLabels = {
     identifier: signup ? '전송 중…' : '확인 중…',
-    environment: '전송 중…',
     otp: '확인 중…',
     password: '로그인 중…',
     passkey: '기기 인증을 확인해 주세요…',
   };
-  loginTitle.textContent = signup ? '회원가입' : verificationRequired ? '새 로그인 환경 확인' : '로그인';
+  loginTitle.textContent = signup ? '회원가입' : verificationRequired ? '본인 확인' : '로그인';
   hint.textContent = headings[method];
-  submit.textContent = busy ? pendingLabels[method] : labels[method];
+  if (!choosingVerification) submit.textContent = busy ? pendingLabels[method] : labels[method];
   loginNote.hidden = !checkingCode;
   loginNote.textContent = checkingCode ? '메일이 보이지 않으면 스팸 메일함을 확인해 주세요.' : '';
 
@@ -281,12 +298,11 @@ function updateForm() {
     const choice = button.dataset.method;
     button.hidden = choice === method ||
       (choice === 'passkey' && !passkeyEnabled) ||
-      (choice === 'password' && verificationRequired) ||
-      (choice === 'otp' && method === 'environment');
+      (choice === 'password' && verificationRequired);
     button.disabled = busy;
     button.setAttribute('aria-pressed', String(choice === method));
   }
-  methods.hidden = signup || first || methodButtons.every((button) => button.hidden);
+  methods.hidden = signup || first || choosingVerification || methodButtons.every((button) => button.hidden);
   updateClock();
   renderSavedIdentifiers();
 }
@@ -309,9 +325,64 @@ function requestBody() {
 }
 
 function updateReplacementActions() {
+  replacementClose.disabled = busy;
   keepSession.disabled = busy;
   replaceSession.disabled = busy;
-  replaceSession.textContent = busy ? '연결하는 중…' : '이 브라우저에서 사용';
+  replaceSessionLabel.textContent = busy ? '로그인 중…' : '여기서 로그인';
+}
+
+function sessionEnvironment(session) {
+  return typeof session?.environment === 'string' && session.environment.trim()
+    ? session.environment : '환경 정보 없음';
+}
+
+function sessionLoginTime(session) {
+  const timestamp = session?.auth_at;
+  const date = new Date(timestamp * 1000);
+  if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || !Number.isFinite(date.getTime())) {
+    return document.createTextNode('로그인 시간 정보 없음');
+  }
+  const time = document.createElement('time');
+  time.dateTime = date.toISOString();
+  time.textContent = `${sessionDate.format(date)} KST`;
+  return time;
+}
+
+function renderReplacementSessions(details) {
+  const sessions = Array.isArray(details.sessions) ? details.sessions : [];
+  const count = Number.isSafeInteger(details.active_session_count)
+    ? Math.max(details.active_session_count, sessions.length, 1)
+    : Math.max(sessions.length, 1);
+  const [latest, ...others] = sessions;
+  const environment = sessionEnvironment(latest);
+  let device = 'unknown';
+  if (/iPadOS/.test(environment)) device = 'tablet';
+  else if (/iOS|Android/.test(environment)) device = 'mobile';
+  else if (/Windows|macOS|ChromeOS|Linux/.test(environment)) device = 'desktop';
+  for (const icon of replacementDeviceIcons) {
+    icon.toggleAttribute('hidden', icon.dataset.deviceIcon !== device);
+  }
+  replacementCount.textContent = count > 1 ? `기존 로그인 ${count}개` : '기존 로그인';
+  replacementEnvironment.textContent = environment;
+  replacementOutcome.textContent = count > 1 ? '계속하면 모두 종료' : '계속하면 종료';
+  replacementTime.replaceChildren(sessionLoginTime(latest));
+
+  replacementOthers.open = false;
+  replacementOthers.hidden = count <= 1;
+  replacementOtherCount.textContent = `함께 종료될 다른 로그인 ${count - 1}개`;
+  replacementOtherList.replaceChildren(...others.map((session) => {
+    const item = document.createElement('li');
+    const deviceName = document.createElement('strong');
+    deviceName.textContent = sessionEnvironment(session);
+    const loginTime = document.createElement('span');
+    loginTime.append('최근 로그인 ', sessionLoginTime(session));
+    item.append(deviceName, loginTime);
+    return item;
+  }));
+  replacementOtherList.hidden = others.length === 0;
+  const missing = count - Math.max(sessions.length, 1);
+  replacementOtherMissing.textContent = `추가 로그인 ${missing}개의 환경 정보가 없습니다.`;
+  replacementOtherMissing.hidden = missing === 0;
 }
 
 function showReplacement(details) {
@@ -323,20 +394,7 @@ function showReplacement(details) {
   };
   password.value = '';
   code.value = '';
-  const sessions = Array.isArray(details.sessions) ? details.sessions : [];
-  const latest = sessions.reduce((current, session) => {
-    if (!Number.isSafeInteger(session?.auth_at)) return current;
-    const date = new Date(session.auth_at * 1000);
-    if (!Number.isFinite(date.getTime())) return current;
-    return !current || session.auth_at > current.auth_at ? session : current;
-  }, null);
-  replacementDetails.textContent = '';
-  if (latest) {
-    const date = sessionDate.format(latest.auth_at * 1000);
-    const environment = typeof latest.environment === 'string' ? latest.environment : '';
-    replacementDetails.textContent = ['최근 로그인', environment, `${date} KST`].filter(Boolean).join(' · ');
-  }
-  replacementDetails.hidden = !replacementDetails.textContent;
+  renderReplacementSessions(details);
   replacementError.hidden = true;
   replacementDialog.showModal();
   return true;
@@ -406,6 +464,7 @@ async function run(action) {
       verificationRequired = true;
       changeMethod('environment');
     } else if (error.status !== 409 || error.code !== 'session_conflict' || !showReplacement(error.details)) {
+      if (method === 'passkey' && verificationRequired) changeMethod('environment');
       notice(message, true);
     }
   } finally {
@@ -414,7 +473,9 @@ async function run(action) {
     if (replacementDialog.open) {
       updateReplacementActions();
       keepSession.focus();
-    } else if (method === 'passkey' || method === 'environment') {
+    } else if (method === 'environment') {
+      verifyEmail.focus();
+    } else if (method === 'passkey') {
       submit.focus();
     }
   }
@@ -509,8 +570,6 @@ form.addEventListener('submit', (event) => {
   if (method === 'identifier') {
     if (signup) startOtp();
     else startPassword();
-  } else if (method === 'environment') {
-    startOtp();
   } else if (method === 'passkey') {
     startPasskey();
   } else if (method === 'password') {
@@ -540,14 +599,29 @@ for (const button of methodButtons) {
   });
 }
 passkeyShortcut?.addEventListener('click', startPasskey);
+verifyEmail.addEventListener('click', () => startOtp());
+verifyPasskey.addEventListener('click', startPasskey);
 passwordRecovery?.addEventListener('click', () => startOtp({ recoverPassword: true }));
 resend.addEventListener('click', () => startOtp({ resending: true, recoverPassword: recoveringPassword }));
 reset.addEventListener('click', () => resetLogin());
-keepSession.addEventListener('click', () => resetLogin('기존 로그인을 유지했습니다.'));
+function dismissReplacement() {
+  if (!busy) resetLogin('기존 로그인을 유지했습니다.');
+}
+
+keepSession.addEventListener('click', dismissReplacement);
+replacementClose.addEventListener('click', dismissReplacement);
 replaceSession.addEventListener('click', confirmReplacement);
 replacementDialog.addEventListener('cancel', (event) => {
   event.preventDefault();
-  if (!busy) resetLogin('기존 로그인을 유지했습니다.');
+  dismissReplacement();
+});
+let backdropPointerDown = false;
+replacementDialog.addEventListener('pointerdown', (event) => {
+  backdropPointerDown = event.target === replacementDialog;
+});
+replacementDialog.addEventListener('click', (event) => {
+  if (backdropPointerDown && event.target === replacementDialog) dismissReplacement();
+  backdropPointerDown = false;
 });
 passwordToggle?.addEventListener('click', () => {
   const visible = password.type === 'password';

@@ -6,9 +6,9 @@
     <meta name="robots" content="noindex,nofollow" />
     <title>ZOJ SSO | 로그인</title>
     <link rel="icon" href="/static/logo.png" />
-    <link rel="stylesheet" href="/static/login.css" />
+    <link rel="stylesheet" href="/static/login.css?v=20261201-login" />
     <link rel="stylesheet" href="/static/header.css" />
-    <script type="module" src="/static/login.js"></script>
+    <script type="module" src="/static/login.js?v=20261201-login"></script>
   </head>
   <body id="top">
     <header class="site-header">
@@ -194,6 +194,24 @@
           <button class="login-action" type="submit" id="submit" disabled>
             다음
           </button>
+          <div class="login-verification-methods" id="login-verification-methods"
+            role="group" aria-label="본인 확인 방법" hidden>
+            <button class="login-action" type="button" id="login-verify-email">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="3" />
+                <path d="m4 7 8 6 8-6" />
+              </svg>
+              <span>이메일로 인증</span>
+            </button>
+            <button class="login-action" type="button" id="login-verify-passkey" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="9" r="5" />
+                <path d="m11.5 12.5 8 8H22v-3h-3v-3h-3" />
+              </svg>
+              <span>패스키로 인증</span>
+            </button>
+          </div>
           <button
             class="login-quiet"
             type="button"
@@ -369,20 +387,84 @@
       aria-labelledby="login-session-title"
       aria-describedby="login-session-description"
     >
-      <h2 id="login-session-title">기존 로그인 연결을 끊을까요?</h2>
-      <p id="login-session-description">
-        이 계정으로 이미 로그인한 기기가 있습니다. 이 브라우저에서 계속하면 기존 세션이 로그아웃됩니다.
-      </p>
-      <p class="login-session-details" id="login-session-details" hidden></p>
-      <p class="login-status" id="login-session-error" role="alert" data-error="true" hidden></p>
-      <div class="login-session-actions">
-        <button class="login-quiet" type="button" id="login-keep-session" autofocus>
-          이전 로그인 유지
-        </button>
-        <button class="login-action" type="button" id="login-replace-session">
-          이 브라우저에서 사용
-        </button>
-      </div>
+      <section class="login-session-panel">
+        <header class="login-session-heading">
+          <h2 id="login-session-title">로그인을 여기로 옮길까요?</h2>
+          <p id="login-session-description">한 번에 하나의 기기에서 사용할 수 있습니다.</p>
+          <button class="login-session-close" type="button" id="login-session-close" aria-label="닫기">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </header>
+        <div class="login-session-route" role="group" aria-label="기존 로그인에서 이 브라우저로 이동">
+          <div class="login-session-device" id="login-session-device">
+            <span class="login-session-icon" aria-hidden="true">
+              <svg data-device-icon="desktop" viewBox="0 0 24 24" hidden>
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <path d="M8 22h8m-4-5v5" />
+              </svg>
+              <svg data-device-icon="mobile" viewBox="0 0 24 24" hidden>
+                <rect x="6" y="2" width="12" height="20" rx="3" />
+                <path d="M10 5h4m-3 14h2" />
+              </svg>
+              <svg data-device-icon="tablet" viewBox="0 0 24 24" hidden>
+                <rect x="4" y="2" width="16" height="20" rx="3" />
+                <path d="M10 5h4m-3 14h2" />
+              </svg>
+              <svg data-device-icon="unknown" viewBox="0 0 24 24">
+                <rect x="4" y="3" width="16" height="18" rx="3" />
+                <path d="M10 9a2 2 0 1 1 3 1.73c-1 .6-1 1-1 2.27m0 3h.01" />
+              </svg>
+            </span>
+            <span class="login-session-label" id="login-session-count">기존 로그인</span>
+            <strong id="login-session-environment">환경 정보 없음</strong>
+            <span class="login-session-outcome" id="login-session-outcome">계속하면 종료</span>
+          </div>
+          <svg class="login-session-arrow" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14m-5-5 5 5-5 5" />
+          </svg>
+          <div class="login-session-device login-session-device--current">
+            <span class="login-session-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <path d="M8 22h8m-4-5v5" />
+              </svg>
+            </span>
+            <span class="login-session-label">옮길 곳</span>
+            <strong>이 브라우저</strong>
+            <span class="login-session-outcome">새로 로그인</span>
+          </div>
+        </div>
+        <div class="login-session-activity">
+          <span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            기존 기기 최근 로그인
+          </span>
+          <span id="login-session-time"></span>
+        </div>
+        <details class="login-session-others" id="login-session-others" hidden>
+          <summary id="login-session-other-count"></summary>
+          <ul id="login-session-other-list"></ul>
+          <p id="login-session-other-missing" hidden></p>
+        </details>
+        <p class="login-status" id="login-session-error" role="alert" data-error="true" hidden></p>
+        <footer class="login-session-actions">
+          <button class="login-session-action" type="button" id="login-keep-session" autofocus>
+            기존 로그인 유지
+          </button>
+          <button class="login-session-action login-session-action--primary" type="button" id="login-replace-session">
+            <span>여기서 로그인</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14m-5-5 5 5-5 5" />
+            </svg>
+          </button>
+        </footer>
+      </section>
     </dialog>
 
     <footer class="zoj-footer">

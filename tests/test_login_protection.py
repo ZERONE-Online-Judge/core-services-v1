@@ -138,6 +138,7 @@ def test_session_transfer_is_explicit_bound_one_time_and_revokes_all_service_tok
     assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "session_conflict", conflict.text
     details = conflict.json()["error"]["details"]
     confirmation = {"transfer_id": details["transfer_id"]}
+    assert details["active_session_count"] == 1
     assert details["sessions"][0]["environment"] == "Chrome · Linux"
     assert token not in conflict.text and FIRST_IP not in conflict.text
     assert not replacement.cookies.get(COOKIE)

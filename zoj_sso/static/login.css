@@ -179,7 +179,7 @@
   padding: 14px 8px;
 }
 
-.login-verification-methods .login-action:only-child {
+.login-verification-methods:has(#login-verify-passkey[hidden]) #login-verify-email {
   grid-column: 1 / -1;
 }
 
@@ -997,59 +997,290 @@ body:has(.login-session-dialog[open]) {
 }
 
 .login-session-dialog {
-  width: min(28.75rem, calc(100% - 32px));
-  max-height: calc(100dvh - 32px);
-  padding: clamp(20px, 5vw, 28px);
+  width: min(520px, calc(100% - 48px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
   border: 1px solid var(--zoj-border);
-  border-radius: var(--zoj-radius-card);
+  border-radius: 18px;
   background: var(--zoj-surface-raised);
   color: var(--zoj-ink);
-  box-shadow: 0 24px 80px #14132d36;
+  box-shadow: 0 24px 80px rgb(15 23 42 / 0.2);
+  overscroll-behavior: contain;
 }
 
 .login-session-dialog[open] {
-  display: grid;
-  gap: 14px;
+  animation: login-session-enter 160ms ease-out;
 }
 
 .login-session-dialog::backdrop {
-  background: #16162d66;
+  background: rgb(15 23 42 / 0.45);
+  backdrop-filter: blur(3px);
 }
 
-.login-session-dialog h2 {
+.login-session-panel {
+  padding: 30px;
+}
+
+.login-session-heading {
+  padding-right: 22px;
+}
+
+.login-session-heading h2 {
   font-size: 20px;
-  line-height: 1.4;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: -0.025em;
 }
 
-.login-session-dialog p {
+.login-session-heading p {
+  margin-top: 10px;
   color: var(--zoj-muted);
-  font-size: 14px;
-  line-height: 1.6;
-  word-break: keep-all;
+  font-size: 13px;
+  line-height: 1.7;
 }
 
-.login-session-dialog .login-status[data-error="true"] {
-  color: #991b1b;
-}
-
-.login-session-details {
-  padding: 10px 12px;
+.login-session-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
   border-radius: var(--zoj-radius-control);
-  background: var(--zoj-surface);
+  background: transparent;
+  color: var(--zoj-muted);
+}
+
+.login-session-close:hover:not(:disabled) {
+  background: var(--zoj-surface-hover);
+  color: var(--zoj-accent);
+}
+
+.login-session-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.login-session-device {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 18px 10px 15px;
+  border-radius: 12px;
+  background: #f6f7fb;
+  text-align: center;
+}
+
+.login-session-device--current {
+  align-self: stretch;
+  justify-content: center;
+  background: #f0edff;
+}
+
+.login-session-icon {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  margin-bottom: 3px;
+  color: #9098ab;
+}
+
+.login-session-dialog :is(.login-session-icon svg, .login-session-arrow, .login-session-activity svg, .login-session-action svg) {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.login-session-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.login-session-label,
+.login-session-outcome {
+  color: #68748a;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.login-session-outcome {
+  margin-top: 4px;
+}
+
+.login-session-device strong {
+  max-width: 100%;
+  color: #59657e;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
-.login-session-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px 12px;
-  padding-top: 4px;
+.login-session-device--current :is(.login-session-icon, strong) {
+  color: var(--zoj-accent);
 }
 
-.login-session-actions button {
-  min-height: 42px;
-  padding: 8px 12px;
+.login-session-arrow {
+  width: 20px;
+  height: 20px;
+  justify-self: center;
+  color: #9095af;
+}
+
+.login-session-activity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 12px;
+  margin-top: 15px;
+  color: #66728a;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.login-session-activity > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.login-session-activity svg {
+  width: 14px;
+  height: 14px;
+}
+
+.login-session-dialog time {
+  font-variant-numeric: tabular-nums;
+}
+
+.login-session-others {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--zoj-border);
+  color: #66728a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.login-session-others summary {
+  cursor: pointer;
+}
+
+.login-session-others ul {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.login-session-others li {
+  display: grid;
+  gap: 4px;
+}
+
+.login-session-others p {
+  margin-top: 10px;
+}
+
+.login-session-dialog .login-status {
+  margin-top: 15px;
+  border-radius: var(--zoj-radius-control);
+  font-size: 13px;
+}
+
+.login-session-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.login-session-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px;
+  border: 1px solid var(--zoj-border);
+  border-radius: 10px;
+  background: var(--zoj-surface-raised);
+  color: #59657e;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.login-session-action:hover:not(:disabled) {
+  border-color: var(--zoj-border-selected);
+  background: var(--zoj-surface-hover);
+}
+
+.login-session-action--primary {
+  border-color: var(--zoj-accent);
+  background: var(--zoj-accent);
+  color: white;
+}
+
+.login-session-action--primary:hover:not(:disabled) {
+  border-color: var(--zoj-accent-hover);
+  background: var(--zoj-accent-hover);
+}
+
+.login-session-action svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.login-session-dialog button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.login-session-dialog :is(button, summary):focus-visible {
+  outline: 2px solid var(--zoj-focus);
+  outline-offset: 3px;
+}
+
+@keyframes login-session-enter {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 639px) {
+  .login-session-dialog {
+    width: calc(100% - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .login-session-panel { padding: 22px; }
+  .login-session-heading h2 { font-size: 19px; }
+  .login-session-close { width: 44px; height: 44px; }
+  .login-session-route {
+    grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr);
+    gap: 4px;
+  }
+  .login-session-device { padding-inline: 6px; }
+  .login-session-device strong, .login-session-action { font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-session-dialog[open] { animation: none; }
+  .login-session-action { transition: none; }
 }
 
 .zoj-footer {
