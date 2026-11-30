@@ -15,6 +15,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     const error = new Error(result.error?.message || '잠시 후 다시 시도해 주세요.');
     error.status = response.status;
     error.code = result.error?.code;
+    error.details = result.error?.details;
     throw error;
   }
   return result.data;

@@ -15,6 +15,7 @@ from webauthn import (
 from webauthn.helpers import bytes_to_base64url, parse_client_data_json
 from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
+    AuthenticatorTransport,
     PublicKeyCredentialDescriptor,
     ResidentKeyRequirement,
     UserVerificationRequirement,
@@ -37,10 +38,28 @@ def list_credentials(db, account_id):
     ]
 
 
-def authentication_options(rp_id):
+def authentication_options(rp_id, rows, *, fallback_id):
+    transports_by_name = {transport.value: transport for transport in AuthenticatorTransport}
+    allowed = []
+    for row in rows:
+        try:
+            saved_transports = json.loads(row["transports"])
+        except ValueError:
+            saved_transports = []
+        if not isinstance(saved_transports, list):
+            saved_transports = []
+        transports = [
+            transports_by_name[item] for item in saved_transports
+            if isinstance(item, str) and item in transports_by_name
+        ]
+        allowed.append(PublicKeyCredentialDescriptor(
+            id=base64url_to_bytes(row["credential_id"]),
+            transports=transports or None,
+        ))
     return generate_authentication_options(
         rp_id=rp_id,
         timeout=120000,
+        allow_credentials=allowed or [PublicKeyCredentialDescriptor(id=fallback_id)],
         user_verification=UserVerificationRequirement.REQUIRED,
     )
 

@@ -363,6 +363,28 @@
       </div>
     </main>
 
+    <dialog
+      class="login-session-dialog"
+      id="login-session-dialog"
+      aria-labelledby="login-session-title"
+      aria-describedby="login-session-description"
+    >
+      <h2 id="login-session-title">기존 로그인 연결을 끊을까요?</h2>
+      <p id="login-session-description">
+        이 계정으로 이미 로그인한 기기가 있습니다. 이 브라우저에서 계속하면 기존 세션이 로그아웃됩니다.
+      </p>
+      <p class="login-session-details" id="login-session-details" hidden></p>
+      <p class="login-status" id="login-session-error" role="alert" data-error="true" hidden></p>
+      <div class="login-session-actions">
+        <button class="login-quiet" type="button" id="login-keep-session" autofocus>
+          이전 로그인 유지
+        </button>
+        <button class="login-action" type="button" id="login-replace-session">
+          이 브라우저에서 사용
+        </button>
+      </div>
+    </dialog>
+
     <footer class="zoj-footer">
       <div class="zoj-footer-container">
         <div class="zoj-footer-main">

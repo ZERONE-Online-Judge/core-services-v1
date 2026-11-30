@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from webauthn.helpers.exceptions import WebAuthnException
 
-from . import contact, mail, passkeys
+from . import auth_mail, contact, login_security, mail, passkeys
 from .credentials import (
     email_address,
     hash_password,
@@ -110,6 +110,10 @@ class PasswordLogin(Identifier):
 class OtpProof(Payload):
     challenge_id: str = Field(min_length=32, max_length=128)
     code: str = Field(pattern=r"^\d{6}$")
+
+
+class LoginTransfer(Payload):
+    transfer_id: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
 
 class PasswordProof(OtpProof):
@@ -345,15 +349,16 @@ def identity_from_identifier(db: sqlite3.Connection, identifier: str):
 def create_session(
     db: sqlite3.Connection, settings: Settings, account_id: str, now: int,
     previous: str | None = None, *, action: str, client: str | None = None, new_signup: bool = False,
+    environment: str | None = None,
 ):
     if previous:
         db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(previous),))
     session_id = uuid4().hex
     token = secrets.token_urlsafe(32)
     db.execute(
-        "INSERT INTO sessions(session_id, account_id, token_hash, created_at, expires_at, auth_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (session_id, account_id, digest(token), now, now + settings.session_ttl_seconds, now),
+        "INSERT INTO sessions(session_id, account_id, token_hash, created_at, expires_at, auth_at, environment) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (session_id, account_id, digest(token), now, now + settings.session_ttl_seconds, now, environment),
     )
     if new_signup:
         db.execute(
@@ -689,11 +694,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (digest(challenge), email, otp_digest(challenge, code), target, purpose, session_id, expires_at),
             )
             if email and not settings.allow_demo_otp:
-                action = "비밀번호 설정" if purpose == "password" else "로그인"
+                content = auth_mail.verification_email(code=code, ttl_seconds=settings.otp_ttl_seconds, purpose=purpose)
                 mail.enqueue(
                     db, sender="sso", delivery_id=uuid4().hex, recipient=email,
-                    subject=f"[ZOJ] {action} 인증 코드",
-                    body_text=f"인증 코드: {code}\n유효 시간: {settings.otp_ttl_seconds // 60}분",
+                    subject=content.subject, body_text=content.body_text, body_html=content.body_html,
                     expires_at=expires_at, priority=100,
                 )
         return envelope({
@@ -726,6 +730,81 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.execute("UPDATE otp_challenges SET attempts = attempts + 1 WHERE challenge_hash = ?", (row["challenge_hash"],))
         return None
 
+    def login_network(request: Request):
+        return login_security.address_hash(signing_key, remote_address(request))
+
+    def finish_login(db, request, response, account, target, action, now, *, replacing=False, new_signup=False):
+        account_id = account["account_id"]
+        device = login_security.read_device(request, settings) or secrets.token_urlsafe(32)
+        network = login_network(request)
+        recognized = login_security.known_environment(db, account_id, device, network, now)
+        if action == "password_login" and not recognized:
+            fail(403, "additional_verification_required", "새로운 브라우저 또는 네트워크입니다. 이메일 인증이나 패스키로 확인해 주세요.")
+
+        previous = request.cookies.get(COOKIE)
+        if replacing:
+            db.execute("DELETE FROM sessions WHERE account_id = ?", (account_id,))
+        else:
+            active = login_security.active_sessions(db, account_id, now)
+            previous_hash = digest(previous) if previous else None
+            other = [session for session in active if session["token_hash"] != previous_hash]
+            if other:
+                transfer = login_security.prepare_transfer(db, account_id, device, network, target, action, active, now)
+                login_security.write_device(response, settings, device)
+                response.status_code = 409
+                return {"error": {
+                    "code": "session_conflict",
+                    "message": "이미 다른 브라우저 또는 기기에서 로그인 중입니다.",
+                    "details": {
+                        "transfer_id": transfer, "expires_in": login_security.TRANSFER_SECONDS,
+                        "sessions": [{"environment": s["environment"], "auth_at": s["auth_at"]}
+                                     for s in sorted(other, key=lambda s: s["auth_at"], reverse=True)[:5]],
+                    },
+                }}
+
+        environment = login_security.environment_label(request.headers.get("user-agent", ""))
+        token = create_session(
+            db, settings, account_id, now, previous, action=action,
+            client=client_for_destination(settings, target), new_signup=new_signup, environment=environment,
+        )
+        db.execute("DELETE FROM login_transfers WHERE account_id = ?", (account_id,))
+        login_security.remember_environment(db, account_id, device, network, now)
+        if not recognized and not new_signup and mail.configured(settings):
+            content = auth_mail.new_login_email(
+                occurred_at=now, environment=environment, account_url=settings.public_origin + "/account",
+            )
+            mail.enqueue(
+                db, sender="sso", delivery_id=uuid4().hex, recipient=account["email"],
+                subject=content.subject, body_text=content.body_text, body_html=content.body_html,
+            )
+        set_auth_cookie(response, settings, token)
+        login_security.write_device(response, settings, device)
+        return auth_result(settings, account, target)
+
+    @app.post("/api/auth/session/replace")
+    def replace_session(payload: LoginTransfer, request: Request, response: Response):
+        require_origin(request)
+        device = login_security.read_device(request, settings)
+        if not device:
+            invalid_credentials()
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            transfer = db.execute(
+                "SELECT * FROM login_transfers WHERE transfer_hash = ? AND device_hash = ? AND expires_at > ?",
+                (digest(payload.transfer_id), digest(device), now),
+            ).fetchone()
+            if not transfer or transfer["address_hash"] != login_network(request):
+                invalid_credentials()
+            active = login_security.active_sessions(db, transfer["account_id"], now)
+            if active and not hmac.compare_digest(transfer["session_snapshot"], login_security.session_snapshot(active)):
+                invalid_credentials()
+            account = db.execute("SELECT * FROM accounts WHERE account_id = ?", (transfer["account_id"],)).fetchone()
+            if not account:
+                invalid_credentials()
+            return finish_login(
+                db, request, response, account, transfer["destination"], transfer["action"], now, replacing=True,
+            )
+
     @app.post("/api/auth/otp/verify")
     def verify_login_otp(payload: OtpProof, request: Request, response: Response):
         require_origin(request)
@@ -741,16 +820,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "ON CONFLICT(email) DO NOTHING",
                     (str(uuid4()), email, email.split("@", 1)[0][:120], now),
                 ).rowcount
-                account = db.execute("SELECT account_id, handle FROM accounts WHERE email = ?", (email,)).fetchone()
-                token = create_session(
-                    db, settings, account["account_id"], now, request.cookies.get(COOKIE),
-                    action="otp_login", client=client_for_destination(settings, row["destination"]),
-                    new_signup=bool(created),
+                account = db.execute("SELECT * FROM accounts WHERE email = ?", (email,)).fetchone()
+                return finish_login(
+                    db, request, response, account, row["destination"], "otp_login", now, new_signup=bool(created),
                 )
-        if not row:
-            invalid_credentials()
-        set_auth_cookie(response, settings, token)
-        return auth_result(settings, account, row["destination"])
+        invalid_credentials()
 
     @app.post("/api/auth/password")
     def login_password(payload: PasswordLogin, request: Request, response: Response):
@@ -767,16 +841,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             invalid_credentials()
         with connect(settings.database_path, write=True) as db:
             current = db.execute(
-                "SELECT password_hash, handle FROM accounts WHERE account_id = ?", (account["account_id"],),
+                "SELECT * FROM accounts WHERE account_id = ?", (account["account_id"],),
             ).fetchone()
             if not current or current["password_hash"] != encoded:
                 invalid_credentials()
-            token = create_session(
-                db, settings, account["account_id"], now, request.cookies.get(COOKIE),
-                action="password_login", client=client_for_destination(settings, target),
-            )
-        set_auth_cookie(response, settings, token)
-        return auth_result(settings, current, target)
+            return finish_login(db, request, response, current, target, "password_login", int(time.time()))
 
     @app.post("/api/account/password/verify")
     def change_password(payload: PasswordProof, request: Request, response: Response):
@@ -803,6 +872,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 invalid_credentials()
             db.execute("UPDATE accounts SET password_hash = ? WHERE account_id = ?", (encoded, account["account_id"]))
             db.execute("DELETE FROM sessions WHERE account_id = ?", (account["account_id"],))
+            db.execute("DELETE FROM trusted_login_environments WHERE account_id = ?", (account["account_id"],))
+            db.execute("DELETE FROM login_transfers WHERE account_id = ?", (account["account_id"],))
             token = create_session(db, settings, account["account_id"], now, action="password_changed")
         set_auth_cookie(response, settings, token)
         return envelope({"saved": True})
@@ -1071,8 +1142,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path, write=True) as db:
             clean_expired(db, now)
             rate_limit(db, f"passkey-options:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
-            _, account = identity_from_identifier(db, payload.identifier)
-            options = passkeys.authentication_options(settings.passkey_rp_id)
+            email, account = identity_from_identifier(db, payload.identifier)
+            identifier = email or payload.identifier.strip().lower()
+            rate_limit(db, f"passkey-account:{digest(identifier)}", 20, 300, now)
+            rows = passkeys.passkey_rows(db, account["account_id"]) if account else []
+            # Keep a non-discoverable request shape even when no key matches.
+            fallback_id = hmac.new(signing_key, f"passkey-credential:{identifier}".encode(), hashlib.sha256).digest()
+            options = passkeys.authentication_options(settings.passkey_rp_id, rows, fallback_id=fallback_id)
             return envelope(passkeys.new_challenge(
                 db, options, account["account_id"] if account else None, target, "login", None, now,
             ))
@@ -1107,14 +1183,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (verified.new_sign_count, int(verified.credential_backed_up), now, candidate_id),
             )
             account = db.execute(
-                "SELECT handle FROM accounts WHERE account_id = ?", (challenge["account_id"],),
+                "SELECT * FROM accounts WHERE account_id = ?", (challenge["account_id"],),
             ).fetchone()
-            token = create_session(
-                db, settings, challenge["account_id"], now, request.cookies.get(COOKIE),
-                action="passkey_login", client=client_for_destination(settings, challenge["destination"]),
+            return finish_login(
+                db, request, response, account, challenge["destination"], "passkey_login", now,
             )
-        set_auth_cookie(response, settings, token)
-        return auth_result(settings, account, challenge["destination"])
 
     @app.get("/api/account/passkeys")
     def browser_passkeys(request: Request):
@@ -1196,6 +1269,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (account["account_id"], credential_id),
             )
             if deleted.rowcount:
+                db.execute("DELETE FROM trusted_login_environments WHERE account_id = ?", (account["account_id"],))
+                db.execute("DELETE FROM login_transfers WHERE account_id = ?", (account["account_id"],))
                 record_account_activity(db, account["account_id"], "passkey_removed", now)
             return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
 

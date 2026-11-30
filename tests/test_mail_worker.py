@@ -62,15 +62,16 @@ def test_receipts_are_idempotent_and_sender_scoped_after_payload_is_removed(sett
 
 
 def test_otp_priority_cancel_expiry_and_recovered_lease(settings):
-    now = int(time.time())
+    expired_at = int(time.time())
     with connect(settings.database_path, write=True) as db:
         queued(db)
-        queued(db, "an-old-otp", "sso", expires_at=now, priority=100)
-        queued(db, "otp", "sso", expires_at=now + 300, priority=100)
+        queued(db, "an-old-otp", "sso", expires_at=expired_at, priority=100)
+        queued(db, "otp", "sso", expires_at=expired_at + 300, priority=100)
         queued(db, "cancel")
         assert cancel(db, "contest", "cancel")["status"] == "canceled"
         assert cancel(db, "contest", "cancel")["status"] == "canceled"
         assert cancel(db, "contest", "unknown") is None
+        now = int(time.time())
         otp = claim(db, now=now, lease_seconds=10, max_attempts=3)
         assert otp.delivery_id == "otp"
         assert lookup(db, "sso", "an-old-otp")["status"] == "failed"

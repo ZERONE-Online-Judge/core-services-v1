@@ -19,9 +19,15 @@ const passkeyShortcut = document.querySelector('#login-passkey-shortcut');
 const passkeyShortcutGroup = document.querySelector('#login-passkey-shortcut-group');
 const resend = document.querySelector('#login-resend');
 const resendGroup = document.querySelector('#login-resend-group');
+const loginTitle = document.querySelector('#login-card-title');
 const hint = document.querySelector('#login-hint');
 const loginNote = document.querySelector('#login-note');
 const identifierError = document.querySelector('#login-email-error');
+const replacementDialog = document.querySelector('#login-session-dialog');
+const replacementDetails = document.querySelector('#login-session-details');
+const replacementError = document.querySelector('#login-session-error');
+const keepSession = document.querySelector('#login-keep-session');
+const replaceSession = document.querySelector('#login-replace-session');
 const initialHint = signup ? '가입에 사용할 이메일을 입력해 주세요.' : hint.textContent;
 const preference = document.querySelector('#remember-identifier');
 const savedControl = document.querySelector('#remembered-identifier-control');
@@ -32,12 +38,14 @@ const savedClear = document.querySelector('#remembered-identifier-clear');
 const rememberedKey = 'zoj.sso.login-identifiers.v1';
 const rememberedLimit = 5;
 const resendDelaySeconds = 10;
+const sessionDate = new Intl.DateTimeFormat('ko-KR', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul',
+});
 
 const accountLink = document.querySelector('#login-account-link');
 accountLink.href = accountRoute(signup ? '/login' : '/signup');
 if (signup) {
   document.title = 'ZOJ SSO | 회원가입';
-  document.querySelector('#login-card-title').textContent = '회원가입';
   document.querySelector('#login-account-prompt').textContent = '이미 계정이 있나요?';
   accountLink.textContent = '로그인';
   document.querySelector('#login-identifier-label').textContent = '이메일';
@@ -54,6 +62,8 @@ let method = 'identifier';
 let busy = false;
 let passkeyEnabled = false;
 let recoveringPassword = false;
+let verificationRequired = false;
+let pendingTransfer;
 let challenge;
 let timer;
 let remembered = readRemembered();
@@ -230,7 +240,6 @@ function updateForm() {
   code.required = checkingCode;
   code.readOnly = busy;
   resendGroup.hidden = !checkingCode;
-  methods.hidden = signup || first;
   form.dataset.method = method;
   if (passkeyShortcut) {
     passkeyShortcutGroup.hidden = signup || !first || !passkeyEnabled || !identifier.value.trim();
@@ -239,6 +248,9 @@ function updateForm() {
 
   const headings = {
     identifier: initialHint,
+    environment: passkeyEnabled
+      ? '이메일 인증번호나 등록한 패스키로 본인을 확인해 주세요.'
+      : '이메일 인증번호로 본인을 확인해 주세요.',
     otp: recoveringPassword ? '비밀번호를 다시 설정하려면 이메일 인증을 완료해 주세요.' : '이메일로 받은 인증번호를 입력해 주세요.',
     password: identifier.value.includes('@')
       ? '등록한 이메일과 비밀번호로 로그인하세요.'
@@ -247,16 +259,19 @@ function updateForm() {
   };
   const labels = {
     identifier: signup ? '인증번호 받기' : '다음',
-    otp: recoveringPassword ? '본인 확인' : signup ? '이메일 확인' : '로그인',
+    environment: '이메일 인증번호 받기',
+    otp: recoveringPassword || verificationRequired ? '본인 확인' : signup ? '이메일 확인' : '로그인',
     password: '비밀번호로 로그인',
     passkey: '패스키로 로그인',
   };
   const pendingLabels = {
     identifier: signup ? '전송 중…' : '확인 중…',
+    environment: '전송 중…',
     otp: '확인 중…',
     password: '로그인 중…',
     passkey: '기기 인증을 확인해 주세요…',
   };
+  loginTitle.textContent = signup ? '회원가입' : verificationRequired ? '새 로그인 환경 확인' : '로그인';
   hint.textContent = headings[method];
   submit.textContent = busy ? pendingLabels[method] : labels[method];
   loginNote.hidden = !checkingCode;
@@ -264,10 +279,14 @@ function updateForm() {
 
   for (const button of methodButtons) {
     const choice = button.dataset.method;
-    button.hidden = choice === method || (choice === 'passkey' && !passkeyEnabled);
+    button.hidden = choice === method ||
+      (choice === 'passkey' && !passkeyEnabled) ||
+      (choice === 'password' && verificationRequired) ||
+      (choice === 'otp' && method === 'environment');
     button.disabled = busy;
     button.setAttribute('aria-pressed', String(choice === method));
   }
+  methods.hidden = signup || first || methodButtons.every((button) => button.hidden);
   updateClock();
   renderSavedIdentifiers();
 }
@@ -289,6 +308,85 @@ function requestBody() {
   return { identifier: identifier.value.trim(), client, next };
 }
 
+function updateReplacementActions() {
+  keepSession.disabled = busy;
+  replaceSession.disabled = busy;
+  replaceSession.textContent = busy ? '연결하는 중…' : '이 브라우저에서 사용';
+}
+
+function showReplacement(details) {
+  if (typeof details?.transfer_id !== 'string' || !details.transfer_id ||
+      !Number.isSafeInteger(details.expires_in) || details.expires_in <= 0) return false;
+  pendingTransfer = {
+    id: details.transfer_id,
+    expiresAt: Date.now() + details.expires_in * 1000,
+  };
+  password.value = '';
+  code.value = '';
+  const sessions = Array.isArray(details.sessions) ? details.sessions : [];
+  const latest = sessions.reduce((current, session) => {
+    if (!Number.isSafeInteger(session?.auth_at)) return current;
+    const date = new Date(session.auth_at * 1000);
+    if (!Number.isFinite(date.getTime())) return current;
+    return !current || session.auth_at > current.auth_at ? session : current;
+  }, null);
+  replacementDetails.textContent = '';
+  if (latest) {
+    const date = sessionDate.format(latest.auth_at * 1000);
+    const environment = typeof latest.environment === 'string' ? latest.environment : '';
+    replacementDetails.textContent = ['최근 로그인', environment, `${date} KST`].filter(Boolean).join(' · ');
+  }
+  replacementDetails.hidden = !replacementDetails.textContent;
+  replacementError.hidden = true;
+  replacementDialog.showModal();
+  return true;
+}
+
+function resetLogin(message = '', error = false) {
+  pendingTransfer = undefined;
+  if (replacementDialog.open) replacementDialog.close();
+  challenge = undefined;
+  verificationRequired = false;
+  code.value = '';
+  clearInterval(timer);
+  changeMethod('identifier');
+  identifier.focus();
+  notice(message, error);
+}
+
+async function confirmReplacement() {
+  if (busy || !pendingTransfer) return;
+  if (!secondsUntil(pendingTransfer.expiresAt)) {
+    resetLogin('로그인 확인이 만료됐습니다. 다시 로그인해 주세요.', true);
+    return;
+  }
+  busy = true;
+  replacementError.hidden = true;
+  updateReplacementActions();
+  try {
+    const result = await api('/api/auth/session/replace', {
+      method: 'POST', body: { transfer_id: pendingTransfer.id },
+    });
+    pendingTransfer = undefined;
+    replacementDialog.close();
+    if (method === 'otp') finishOtp(result);
+    else finish(result.next);
+  } catch (error) {
+    if (error.code === 'invalid_credentials') {
+      resetLogin('로그인 확인이 만료됐습니다. 다시 로그인해 주세요.', true);
+    } else {
+      replacementError.textContent = error.message;
+      replacementError.hidden = false;
+    }
+  } finally {
+    busy = false;
+    updateForm();
+    updateReplacementActions();
+    if (replacementDialog.open) replaceSession.focus();
+    else if (method === 'identifier') identifier.focus();
+  }
+}
+
 async function run(action) {
   if (busy || !identifier.value.trim()) return;
   busy = true;
@@ -304,13 +402,21 @@ async function run(action) {
       changeMethod('identifier');
       showIdentifierError(message);
       identifier.focus();
-    } else {
+    } else if (error.status === 403 && error.code === 'additional_verification_required' && method === 'password') {
+      verificationRequired = true;
+      changeMethod('environment');
+    } else if (error.status !== 409 || error.code !== 'session_conflict' || !showReplacement(error.details)) {
       notice(message, true);
     }
   } finally {
     busy = false;
     updateForm();
-    if (method === 'passkey') submit.focus();
+    if (replacementDialog.open) {
+      updateReplacementActions();
+      keepSession.focus();
+    } else if (method === 'passkey' || method === 'environment') {
+      submit.focus();
+    }
   }
 }
 
@@ -403,6 +509,8 @@ form.addEventListener('submit', (event) => {
   if (method === 'identifier') {
     if (signup) startOtp();
     else startPassword();
+  } else if (method === 'environment') {
+    startOtp();
   } else if (method === 'passkey') {
     startPasskey();
   } else if (method === 'password') {
@@ -434,12 +542,12 @@ for (const button of methodButtons) {
 passkeyShortcut?.addEventListener('click', startPasskey);
 passwordRecovery?.addEventListener('click', () => startOtp({ recoverPassword: true }));
 resend.addEventListener('click', () => startOtp({ resending: true, recoverPassword: recoveringPassword }));
-reset.addEventListener('click', () => {
-  challenge = undefined;
-  code.value = '';
-  clearInterval(timer);
-  changeMethod('identifier');
-  identifier.focus();
+reset.addEventListener('click', () => resetLogin());
+keepSession.addEventListener('click', () => resetLogin('기존 로그인을 유지했습니다.'));
+replaceSession.addEventListener('click', confirmReplacement);
+replacementDialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  if (!busy) resetLogin('기존 로그인을 유지했습니다.');
 });
 passwordToggle?.addEventListener('click', () => {
   const visible = password.type === 'password';

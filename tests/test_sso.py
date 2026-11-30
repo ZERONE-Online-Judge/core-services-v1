@@ -43,7 +43,7 @@ def service(tmp_path):
         allow_demo_otp=True,
         passkey_rp_id="zoj.kr",
     )
-    with TestClient(create_app(settings), base_url=ORIGIN) as client:
+    with TestClient(create_app(settings), base_url=ORIGIN, client=("192.0.2.1", 50000)) as client:
         yield client, settings
 
 
@@ -633,6 +633,12 @@ def test_legacy_password_hash_and_password_change(service):
     result = browser.post("/api/auth/password", headers=BROWSER, json={
         "identifier": "LEGACY_USER", "password": PASSWORD, "client": "editor", "next": "/problems/8",
     })
+    assert result.status_code == 403
+    assert result.json()["error"]["code"] == "additional_verification_required"
+    otp(browser, client="editor", path="/problems/8")
+    result = browser.post("/api/auth/password", headers=BROWSER, json={
+        "identifier": "LEGACY_USER", "password": PASSWORD, "client": "editor", "next": "/problems/8",
+    })
     assert result.status_code == 200
     assert browser.get("/api/account").json()["data"]["account_id"] == "legacy-id"
     previous = browser.cookies.get(COOKIE)
@@ -645,6 +651,8 @@ def test_legacy_password_hash_and_password_change(service):
     assert changed.status_code == 200
     assert call(browser, "contest", "session", {"session_token": previous}).status_code == 401
     assert browser.post("/api/auth/password", headers=BROWSER, json={"identifier": EMAIL, "password": PASSWORD}).status_code == 401
+    assert browser.post("/api/auth/password", headers=BROWSER, json={"identifier": EMAIL, "password": "Changed2!"}).status_code == 403
+    otp(browser)
     assert browser.post("/api/auth/password", headers=BROWSER, json={"identifier": EMAIL, "password": "Changed2!"}).status_code == 200
 
 
@@ -655,6 +663,7 @@ def test_existing_password_account_without_handle_resumes_login(service):
             "INSERT INTO accounts(account_id,email,display_name,password_hash,created_at) VALUES (?,?,?,?,?)",
             ("legacy-id", EMAIL, "기존 사용자", hash_password(PASSWORD), int(time.time())),
         )
+    otp(browser, client="editor", path="/problems/8?version=3#statement")
     result = browser.post("/api/auth/password", headers=BROWSER, json={
         "identifier": EMAIL, "password": PASSWORD, "client": "editor", "next": "/problems/8?version=3#statement",
     })

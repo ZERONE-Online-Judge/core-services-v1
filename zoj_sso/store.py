@@ -25,10 +25,31 @@ CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT NOT NULL UNIQUE,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    auth_at INTEGER NOT NULL
+    auth_at INTEGER NOT NULL,
+    environment TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS sessions_account_auth ON sessions(account_id, auth_at DESC);
+CREATE TABLE IF NOT EXISTS trusted_login_environments (
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    device_hash TEXT NOT NULL,
+    address_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, device_hash, address_hash)
+);
+CREATE INDEX IF NOT EXISTS trusted_login_expiry ON trusted_login_environments(expires_at);
+CREATE TABLE IF NOT EXISTS login_transfers (
+    transfer_hash TEXT PRIMARY KEY NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    device_hash TEXT NOT NULL,
+    address_hash TEXT,
+    destination TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('otp_login', 'password_login', 'passkey_login')),
+    session_snapshot TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS login_transfers_expiry ON login_transfers(expires_at);
+CREATE INDEX IF NOT EXISTS login_transfers_account ON login_transfers(account_id);
 CREATE TABLE IF NOT EXISTS signup_password_enrollments (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
@@ -174,6 +195,9 @@ def initialize(path: str | Path) -> None:
             connection.execute("ALTER TABLE accounts ADD COLUMN avatar_emoji TEXT")
         if "handle_changed_at" not in columns:
             connection.execute("ALTER TABLE accounts ADD COLUMN handle_changed_at INTEGER")
+        session_columns = {column["name"] for column in connection.execute("PRAGMA table_info(sessions)")}
+        if "environment" not in session_columns:
+            connection.execute("ALTER TABLE sessions ADD COLUMN environment TEXT")
 
 
 def digest(value: str) -> str:
@@ -199,6 +223,8 @@ def clean_expired(db: sqlite3.Connection, now: int) -> None:
     db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM otp_challenges WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM passkey_challenges WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM login_transfers WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM trusted_login_environments WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM rates WHERE window_until <= ?", (now,))
     prune_account_activity(db, now)
 

@@ -992,6 +992,66 @@ button:not(:disabled) {
   color: #991b1b;
 }
 
+body:has(.login-session-dialog[open]) {
+  overflow: hidden;
+}
+
+.login-session-dialog {
+  width: min(28.75rem, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: clamp(20px, 5vw, 28px);
+  border: 1px solid var(--zoj-border);
+  border-radius: var(--zoj-radius-card);
+  background: var(--zoj-surface-raised);
+  color: var(--zoj-ink);
+  box-shadow: 0 24px 80px #14132d36;
+}
+
+.login-session-dialog[open] {
+  display: grid;
+  gap: 14px;
+}
+
+.login-session-dialog::backdrop {
+  background: #16162d66;
+}
+
+.login-session-dialog h2 {
+  font-size: 20px;
+  line-height: 1.4;
+}
+
+.login-session-dialog p {
+  color: var(--zoj-muted);
+  font-size: 14px;
+  line-height: 1.6;
+  word-break: keep-all;
+}
+
+.login-session-dialog .login-status[data-error="true"] {
+  color: #991b1b;
+}
+
+.login-session-details {
+  padding: 10px 12px;
+  border-radius: var(--zoj-radius-control);
+  background: var(--zoj-surface);
+  overflow-wrap: anywhere;
+}
+
+.login-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  padding-top: 4px;
+}
+
+.login-session-actions button {
+  min-height: 42px;
+  padding: 8px 12px;
+}
+
 .zoj-footer {
   margin-top: auto;
 }
