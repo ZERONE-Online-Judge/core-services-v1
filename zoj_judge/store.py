@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     result_fingerprint TEXT,
     error TEXT,
     created_at REAL NOT NULL,
+    first_assigned_at REAL,
+    assigned_at REAL,
+    judging_started_at REAL,
     updated_at REAL NOT NULL,
     finished_at REAL,
     UNIQUE(service, id)
@@ -144,12 +147,15 @@ def public(row, *, include_result=True):
 
 
 ADMIN_JOB_COLUMNS = """core_id, node_id, id, service, kind, queue, status, current, total, phase,
-    node_name, agent_version, execution_revision, created_at, updated_at, finished_at, attempts,
+    node_name, agent_version, execution_revision, created_at, first_assigned_at, assigned_at,
+    judging_started_at, updated_at, finished_at, attempts,
     result_file IS NOT NULL AS result_file, result IS NOT NULL AS result"""
 
 
 def admin_job(row):
-    return {**public(row, include_result=False), "agent_job_id": row["core_id"], "node_id": row["node_id"]}
+    return {**public(row, include_result=False), "agent_job_id": row["core_id"], "node_id": row["node_id"],
+            "first_assigned_at": row["first_assigned_at"], "assigned_at": row["assigned_at"],
+            "judging_started_at": row["judging_started_at"]}
 
 
 class Store:
@@ -190,6 +196,10 @@ class Store:
                 db.execute("ALTER TABLE nodes ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
             if "services_override" not in columns:
                 db.execute("ALTER TABLE nodes ADD COLUMN services_override TEXT")
+            job_columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            for column in ("first_assigned_at", "assigned_at", "judging_started_at"):
+                if column not in job_columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {column} REAL")
 
     def node(self, db, node_id, secret):
         node = db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
@@ -348,7 +358,7 @@ class Store:
         db.execute(f"""
             UPDATE jobs SET status='waiting', node_id=NULL, node_name=NULL, agent_version=NULL,
                 execution_revision=NULL, lease_hash=NULL, lease_until=NULL, current=NULL, total=NULL,
-                phase=NULL, evidence=NULL, updated_at=?
+                phase=NULL, evidence=NULL, assigned_at=NULL, judging_started_at=NULL, updated_at=?
             WHERE status IN {ACTIVE_SQL} AND lease_until <= ? AND attempts < ?
         """, (now, now, self.settings.max_attempts))
         expired = db.execute(f"""
@@ -415,9 +425,10 @@ class Store:
                 status = "running" if row["kind"] == "editor-execute-v1" else "preparing"
                 db.execute("""
                     UPDATE jobs SET status=?,node_id=?,node_name=?,agent_version=?,execution_revision=?,
-                       lease_hash=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE core_id=?
+                       lease_hash=?,lease_until=?,first_assigned_at=CASE WHEN attempts=0 THEN ? ELSE first_assigned_at END,
+                       assigned_at=?,attempts=attempts+1,updated_at=? WHERE core_id=?
                 """, (status, node_id, node["name"], node["version"], node["revision"], lease_hash,
-                      now + self.settings.lease_seconds, now, row["core_id"]))
+                      now + self.settings.lease_seconds, now, now, now, row["core_id"]))
                 total[service] = total.get(service, 0) + 1
                 if service != "contest":
                     background += 1
@@ -468,6 +479,7 @@ class Store:
             if current is not None and total is not None and current > total:
                 raise JudgeError(422, "invalid_progress")
             status = "judging" if "judging" in (row["status"], data.status) else "preparing"
+            judging_started_at = now if status == "judging" and row["status"] == "preparing" else row["judging_started_at"]
             evidence = row["evidence"]
             incoming = [*(data.testcase_results or []), *([data.testcase_result] if data.testcase_result else [])]
             if incoming:
@@ -479,8 +491,10 @@ class Store:
                 if len(evidence.encode()) > self.settings.max_assignment_bytes:
                     raise JudgeError(413, "progress_evidence_too_large")
             db.execute("""
-                UPDATE jobs SET status=?,current=?,total=?,phase=?,evidence=?,updated_at=?,lease_until=? WHERE core_id=?
-            """, (status, current, total, data.progress_phase, evidence, now, now + self.settings.lease_seconds, core_id))
+                UPDATE jobs SET status=?,current=?,total=?,phase=?,evidence=?,judging_started_at=?,updated_at=?,lease_until=?
+                WHERE core_id=?
+            """, (status, current, total, data.progress_phase, evidence, judging_started_at,
+                  now, now + self.settings.lease_seconds, core_id))
         return {"accepted": True}
 
     def finish(self, core_id, node_secret, token, *, kind, value, error=None, raw_file=None,

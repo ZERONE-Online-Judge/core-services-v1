@@ -136,6 +136,56 @@ def test_admin_active_jobs_keep_older_assignments_and_link_to_their_agent_logs(c
     assert "agent_job_id" not in status(client, "editor", "second").json()["data"]
 
 
+def test_admin_timestamps_preserve_first_claim_and_time_final_attempt(client, settings):
+    assert submit(client, "contest", "timed").status_code == 202
+    node = register(client)
+    first = claim(client, node)[0]
+    store = Store(settings)
+    path = f"{PREFIX}/admin/stats"
+
+    def read(list_name):
+        return client.get(path, headers=ADMIN).json()["data"]["services"]["contest"][list_name][0]
+
+    first_timing = read("active_jobs")
+    assert first_timing["created_at"] <= first_timing["first_assigned_at"] == first_timing["assigned_at"]
+    assert first_timing["judging_started_at"] is None
+    with store.connect(write=True) as db:
+        db.execute("UPDATE jobs SET lease_until=0 WHERE core_id=?", (first["judge_job_id"],))
+    second = claim(client, node)[0]
+    progress_path = f"{AGENT}/jobs/{second['judge_job_id']}/progress"
+    for count in (0, 1):
+        response = client.post(progress_path, json={
+            "node_secret": NODE_SECRET, "lease_token": second["lease_token"], "status": "judging",
+            "progress_current": count, "progress_total": 1,
+        })
+        assert response.status_code == 200
+        if count == 0:
+            judging_started = read("active_jobs")["judging_started_at"]
+    assert final(client, second).status_code == 200
+    result = read("recent_jobs")
+    assert result["attempts"] == 2
+    assert result["first_assigned_at"] == first_timing["first_assigned_at"] < result["assigned_at"]
+    assert result["assigned_at"] <= result["judging_started_at"] == judging_started <= result["finished_at"]
+    service_job = status(client, "contest", "timed").json()["data"]
+    assert not {"first_assigned_at", "assigned_at", "judging_started_at"} & service_job.keys()
+
+
+def test_timing_migration_leaves_older_records_unknown(client, settings):
+    assert submit(client, "editor", "old").status_code == 202
+    node = register(client)
+    old = claim(client, node)[0]
+    assert final(client, old).status_code == 200
+    store = Store(settings)
+    with store.connect(write=True) as db:
+        for column in ("first_assigned_at", "assigned_at", "judging_started_at"):
+            db.execute(f"ALTER TABLE jobs DROP COLUMN {column}")
+    store.initialize()
+    store.initialize()
+    recent = client.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]["services"]["editor"]["recent_jobs"][0]
+    assert recent["finished_at"] >= recent["created_at"]
+    assert all(recent[key] is None for key in ("first_assigned_at", "assigned_at", "judging_started_at"))
+
+
 def test_scoped_immutable_jobs_and_reserved_slots(client):
     assert client.get("/health").status_code == 200
     assert submit(client, "editor", "same", assignment("editor")).status_code == 202
