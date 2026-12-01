@@ -14,7 +14,8 @@ PREFIX = "/api/judge/v1"
 AGENT = "/api/internal/judge"
 KEYS = {"contest": "c" * 32, "editor": "e" * 32, "problems": "p" * 32}
 NODE_SECRET = "n" * 32
-ADMIN = {"Authorization": f"Bearer {'a' * 32}"}
+ADMIN_SESSION = "session_fixture_" + "a" * 30
+ADMIN = {"Authorization": f"Bearer {'a' * 32}", "X-Core-Admin-Session": ADMIN_SESSION}
 
 
 def headers(service):
@@ -37,9 +38,64 @@ def settings(tmp_path):
 
 
 @pytest.fixture
-def client(settings):
+def admin_permissions(monkeypatch):
+    permissions = {"judge.queue.view", "judge.server.view", "judge.server.update", "judge.policy.update", "judge.job.cancel"}
+
+    def introspect(settings, session):
+        assert session == ADMIN_SESSION
+        return permissions
+
+    monkeypatch.setattr("zoj_judge.main.admin_session_permissions", introspect)
+    return permissions
+
+
+@pytest.fixture
+def client(settings, admin_permissions):
     with TestClient(create_app(settings)) as browser:
         yield browser
+
+
+def test_admin_actions_require_live_independent_service_permissions(client, admin_permissions):
+    node = register(client)
+    stats = f"{PREFIX}/admin/stats"
+    targets = f"{PREFIX}/admin/actions/lookup"
+    queue = f"{PREFIX}/admin/queues/contest"
+    node_path = f"{PREFIX}/admin/nodes/{node}"
+    cancellation = f"{PREFIX}/admin/contest/jobs/unknown"
+    assert client.get(stats, headers={"Authorization": ADMIN["Authorization"]}).status_code == 401
+
+    admin_permissions.clear()
+    admin_permissions.add("judge.queue.view")
+    result = client.get(stats, headers=ADMIN).json()["data"]
+    assert result["services"] and result["nodes"] == []
+    assert client.get(f"{node_path}/logs", headers=ADMIN).status_code == 403
+    assert client.put(queue, json={"paused": True}, headers=ADMIN).status_code == 403
+    assert client.delete(cancellation, headers=ADMIN).status_code == 403
+    assert client.get(targets, headers=ADMIN).status_code == 403
+
+    admin_permissions.clear()
+    admin_permissions.add("judge.server.view")
+    result = client.get(stats, headers=ADMIN).json()["data"]
+    assert result["services"] == {} and result["nodes"][0]["id"] == node
+    assert client.get(f"{node_path}/logs", headers=ADMIN).status_code == 200
+    assert client.put(node_path, json={"enabled": False}, headers=ADMIN).status_code == 403
+
+    admin_permissions.clear()
+    admin_permissions.add("judge.policy.update")
+    assert client.get(stats, headers=ADMIN).status_code == 403
+    assert client.put(queue, json={"paused": True}, headers=ADMIN).status_code == 200
+
+    assert submit(client, "contest", "cancel-ready").status_code == 202
+    admin_permissions.clear()
+    admin_permissions.add("judge.job.cancel")
+    result = client.get(targets, params={"q": "cancel", "service": "contest"}, headers=ADMIN).json()["data"]
+    assert result["nodes"] == [] and len(result["jobs"]) == 1
+    assert set(result["jobs"][0]) == {"id", "service", "status", "created_at"}
+    assert result["jobs"][0]["id"] == "cancel-ready"
+    admin_permissions.clear()
+    admin_permissions.add("judge.server.update")
+    result = client.get(targets, params={"q": "runner"}, headers=ADMIN).json()["data"]
+    assert result == {"nodes": [{"id": node, "name": "runner", "enabled": True}], "jobs": []}
 
 
 def submit(client, service, job_id, value=None, capabilities=None, queue="normal", reference_headers=None):
@@ -311,7 +367,7 @@ def test_artifact_ticket_and_editor_result_without_product_backend(client):
     assert client.get(f"{PREFIX}/editor/jobs/prepare-1/result", headers=headers("editor")).json() == value
 
 
-def test_queue_pause_persists_across_restart_and_keeps_other_queue_available(settings):
+def test_queue_pause_persists_across_restart_and_keeps_other_queue_available(settings, admin_permissions):
     with TestClient(create_app(settings)) as first:
         assert submit(first, "contest", "contest-job", assignment("contest")).status_code == 202
         assert submit(first, "problems", "problems-job", assignment("problems")).status_code == 202
@@ -340,7 +396,7 @@ def test_node_drain_allows_current_lease_to_finish(client):
     assert len(claim(client, node)) == 1
 
 
-def test_node_service_choices_filter_new_claims_and_keep_existing_lease(settings):
+def test_node_service_choices_filter_new_claims_and_keep_existing_lease(settings, admin_permissions):
     settings = settings.model_copy(update={"node_pools": {"runner": ["contest"]}})
     runtime = ["editor-execute-v1", "editor-zoj-runtime-v1"]
     with TestClient(create_app(settings)) as client:
@@ -383,7 +439,7 @@ def test_node_service_choices_filter_new_claims_and_keep_existing_lease(settings
         assert status(client, "contest", "unassigned").json()["data"]["status"] == "waiting"
 
 
-def test_node_service_override_survives_reregistration_restart_and_enabled_changes(settings):
+def test_node_service_override_survives_reregistration_restart_and_enabled_changes(settings, admin_permissions):
     with TestClient(create_app(settings)) as first:
         node = register(first)
         route = f"{PREFIX}/admin/nodes/{node}"
@@ -403,7 +459,7 @@ def test_node_service_override_survives_reregistration_restart_and_enabled_chang
         assert len(claim(second, node)) == 1
 
 
-def test_existing_node_table_migrates_with_service_defaults(settings):
+def test_existing_node_table_migrates_with_service_defaults(settings, admin_permissions):
     with TestClient(create_app(settings)) as first:
         node = register(first)
     with Store(settings).connect(write=True) as db:

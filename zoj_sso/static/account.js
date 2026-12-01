@@ -1,4 +1,4 @@
-import { accountRoute, api, configuration, credentialJson, passkeysAvailable, requestOptions } from './shared.js';
+import { accountRoute, api, configuration, credentialJson, passkeysAvailable, requestOptions } from './shared.js?v=20261201-account-suspension';
 import { watchHandleInput } from './handle-input.js';
 import './zoj-shared/v8/zoj-service-master-badge.js';
 
@@ -91,7 +91,7 @@ function displayPortrait(portrait, emoji) {
 function displayProfile(profile) {
   email.textContent = profile.email;
   handle.textContent = profile.handle ?? '';
-  document.querySelector('zoj-service-master-badge').hidden = profile.is_service_master !== true;
+  document.querySelector('zoj-service-master-badge').hidden = profile.can_access_admin !== true && profile.is_service_master !== true;
   document.querySelector('#verification-email').textContent = profile.email;
   savedAvatar = profile.avatar_emoji ?? null;
   handleAvailableAt = profile.handle_change_available_at ?? null;

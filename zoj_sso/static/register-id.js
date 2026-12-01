@@ -1,6 +1,6 @@
 import {
   accountRoute, api, configuration, credentialJson, notice, passkeysAvailable, requestOptions,
-} from './shared.js';
+} from './shared.js?v=20261201-account-suspension';
 import { watchHandleInput } from './handle-input.js';
 
 const enrollment = document.querySelector('#enrollment');

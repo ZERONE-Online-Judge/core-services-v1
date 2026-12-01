@@ -614,6 +614,27 @@ class Store:
                               "services": self.node_services(row)})
         return {"services": services, "nodes": nodes}
 
+    def action_targets(self, search, limit, service, *, include_nodes, include_jobs):
+        query = search.strip().lower()
+        nodes, jobs = [], []
+        with self.connect() as db:
+            db.execute("BEGIN")
+            if include_nodes:
+                rows = db.execute("""
+                    SELECT id,name,enabled FROM nodes WHERE instr(lower(name), ?) > 0 OR instr(lower(id), ?) > 0
+                    ORDER BY name LIMIT ?
+                """, (query, query, limit))
+                nodes = [{"id": row["id"], "name": row["name"], "enabled": bool(row["enabled"])} for row in rows]
+            if include_jobs:
+                rows = db.execute(f"""
+                    SELECT id,service,status,created_at FROM jobs
+                    WHERE (status='waiting' OR status IN {ACTIVE_SQL}) AND (? IS NULL OR service = ?)
+                      AND (instr(lower(id), ?) > 0 OR instr(service, ?) > 0)
+                    ORDER BY created_at DESC, core_id DESC LIMIT ?
+                """, (service, service, query, query, limit))
+                jobs = [dict(row) for row in rows]
+        return {"nodes": nodes, "jobs": jobs}
+
     def maintenance(self):
         now = time.time()
         retired = []

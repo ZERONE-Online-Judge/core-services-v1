@@ -40,6 +40,7 @@ def service(tmp_path):
         public_origin=ORIGIN,
         client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
         client_secrets=SECRETS,
+        service_master_email=EMAIL,
         allow_demo_otp=True,
         passkey_rp_id="zoj.kr",
     )
@@ -123,6 +124,7 @@ def test_admin_key_only_checks_and_revokes_active_master_sessions(tmp_path):
         client_origins={**ORIGINS, "admin": "https://admin.zoj.kr"},
         client_secrets=SECRETS,
         admin_client_secret="dedicated-admin-test-key" * 2,
+        service_master_email=EMAIL,
         allow_demo_otp=True,
     )
     admin_headers = {"Authorization": "Bearer " + settings.admin_client_secret.get_secret_value()}
@@ -153,6 +155,7 @@ def test_admin_key_only_checks_and_revokes_active_master_sessions(tmp_path):
 
 
 def test_user_directory_requires_registered_master_and_preserves_safe_activity(tmp_path):
+    admin_email = "directory-admin@example.org"
     settings = Settings(
         _env_file=None,
         database_path=tmp_path / "identity.sqlite3",
@@ -160,6 +163,7 @@ def test_user_directory_requires_registered_master_and_preserves_safe_activity(t
         client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
         client_secrets=SECRETS,
         admin_client_secret="dedicated-admin-test-key" * 2,
+        service_master_email=admin_email,
         allow_demo_otp=True,
     )
     headers = {"Authorization": "Bearer " + settings.admin_client_secret.get_secret_value()}
@@ -181,7 +185,6 @@ def test_user_directory_requires_registered_master_and_preserves_safe_activity(t
         }).status_code == 403
 
         browser.cookies.clear()
-        admin_email = "directory-admin@example.org"
         otp(browser, identifier=admin_email, client="admin", path="/")
         payload = {"session_token": browser.cookies.get(COOKIE)}
         now = int(time.time())
@@ -200,7 +203,8 @@ def test_user_directory_requires_registered_master_and_preserves_safe_activity(t
         values = actors.json()["data"]
         assert values["by_email"][EMAIL] == values["by_id"][subject_id]
         assert values["by_id"][subject_id]["handle"] == "target_user"
-        assert set(values["by_id"][subject_id]) == {"account_id", "display_name", "handle"}
+        assert set(values["by_id"][subject_id]) == {"account_id", "display_name", "handle", "can_access_admin"}
+        assert values["by_id"][subject_id]["can_access_admin"] is False
         assert browser.post(path, json=payload).status_code == 401
         assert browser.post(path, headers=headers, json={**payload, "limit": 101}).status_code == 422
 
@@ -265,7 +269,7 @@ def test_directory_preserves_existing_sessions_and_prunes_old_history(tmp_path):
             "INSERT INTO account_activity (account_id,occurred_at,action) VALUES (?,?,?)",
             ("legacy-user", now - ACCOUNT_ACTIVITY_RETENTION_SECONDS, "otp_login"),
         )
-        legacy = account_detail(db, "legacy-user", now)
+        legacy = account_detail(db, "legacy-user", now, EMAIL)
         assert legacy["handle"] is None
         assert legacy["last_activity_at"] == now - 200
         assert legacy["sessions"] == [{
@@ -285,6 +289,7 @@ def test_core_admin_mail_checks_scope_and_returns_only_safe_counters(tmp_path, m
         client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
         client_secrets=SECRETS,
         admin_client_secret="dedicated-admin-test-key" * 2,
+        service_master_email=EMAIL,
         allow_demo_otp=True,
         mail_provider="resend",
         resend_api_url="https://resend.example.org/api/emails/",
@@ -361,6 +366,7 @@ def test_contact_cors_inbox_and_duplicate_safe_reply(tmp_path, monkeypatch):
         client_origins={**ORIGINS, "admin": ADMIN_ORIGIN},
         client_secrets=SECRETS,
         admin_client_secret="dedicated-admin-test-key" * 2,
+        service_master_email=EMAIL,
         allow_demo_otp=True,
         smtp_host="smtp.example.org",
         smtp_from_email="support@example.org",
@@ -879,11 +885,12 @@ def test_header_session_reports_only_minimal_registered_account(service):
 
     otp(browser)
     assert browser.get("/api/header-session").json() == {"data": {"signed_in": False, "handle_required": True}}
-    set_handle(browser, "test_identity")
+    account_id = set_handle(browser, "test_identity")["account_id"]
     response = browser.get("/api/header-session")
     assert response.json() == {"data": {
         "signed_in": True,
-        "account": {"handle": "test_identity", "email": EMAIL, "avatar_emoji": None},
+        "account": {"account_id": account_id, "handle": "test_identity", "email": EMAIL, "avatar_emoji": None},
+        "permissions": [], "can_access_admin": False, "can_manage_operators": False,
     }}
     assert response.headers["cache-control"] == "no-store"
     assert not response.headers.get("set-cookie")
@@ -891,9 +898,11 @@ def test_header_session_reports_only_minimal_registered_account(service):
 
     with connect(settings.database_path, write=True) as db:
         db.execute("UPDATE accounts SET is_service_master = 1 WHERE email = ?", (EMAIL,))
-    assert browser.get("/api/header-session").json()["data"] == {
-        **response.json()["data"], "can_access_admin": True,
-    }
+    master = browser.get("/api/header-session").json()["data"]
+    assert master["account"] == response.json()["data"]["account"]
+    assert master["can_access_admin"] is True
+    assert master["can_manage_operators"] is True
+    assert "users.view" in master["permissions"]
 
     with connect(settings.database_path, write=True) as db:
         db.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) - 1,))
@@ -926,7 +935,8 @@ def test_header_session_recognizes_legacy_sessions_linked_to_editor_and_contest(
     assert home.json() == {"data": {
         "signed_in": True,
         "handle_required": True,
-        "account": {"handle": None, "email": EMAIL, "avatar_emoji": None},
+        "account": {"account_id": active.json()["data"]["account_id"], "handle": None, "email": EMAIL, "avatar_emoji": None},
+        "permissions": [], "can_access_admin": False, "can_manage_operators": False,
     }}
     assert home.headers["Cache-Control"] == "no-store"
     assert home.headers["Access-Control-Allow-Origin"] == settings.home_origin

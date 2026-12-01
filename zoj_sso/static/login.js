@@ -1,4 +1,4 @@
-import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261201-tab-resume';
+import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261201-account-suspension';
 
 const form = document.querySelector('#sign-in');
 const signup = location.pathname === '/signup';

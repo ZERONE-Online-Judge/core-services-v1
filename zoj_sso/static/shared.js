@@ -1,4 +1,7 @@
+import { showAccountSuspension } from './zoj-shared/v9/zoj-account-suspension.js';
+
 const query = new URLSearchParams(location.search);
+let lastSuspension;
 
 export const client = query.get('client');
 export const next = query.get('next');
@@ -16,17 +19,22 @@ export async function api(path, { method = 'GET', body } = {}) {
     error.status = response.status;
     error.code = result.error?.code;
     error.details = result.error?.details;
+    if (error.code === 'account_suspended') showAccountSuspension(error.details?.reason);
     throw error;
   }
   return result.data;
 }
 
-export function configuration({ resume = false } = {}) {
+export async function configuration({ resume = false } = {}) {
   const values = new URLSearchParams();
   if (client) values.set('client', client);
   if (next) values.set('next', next);
   if (resume) values.set('resume', 'true');
-  return api('/api/browser?' + values);
+  const config = await api('/api/browser?' + values);
+  const reason = config.account_suspended ? config.suspension_reason : null;
+  if (reason && reason !== lastSuspension) showAccountSuspension(reason);
+  lastSuspension = reason;
+  return config;
 }
 
 export function accountRoute(path) {

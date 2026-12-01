@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     node_secrets: dict[str, SecretStr] = Field(default_factory=dict)
     node_pools: dict[str, list[Service]] = Field(default_factory=dict)
     admin_secret: SecretStr | None = None
+    admin_identity_origin: str = "http://sso:8180"
     artifact_origins: list[str] = Field(default_factory=list)
     concurrent_limits: dict[Service, int] = Field(default_factory=lambda: {"contest": 1024, "editor": 16, "problems": 16})
     pending_limit: int = Field(default=1500, ge=1, le=100_000)
@@ -54,6 +55,8 @@ class Settings(BaseSettings):
     def configuration(self):
         origin(self.public_origin)
         self.public_origin = self.public_origin.rstrip("/")
+        origin(self.admin_identity_origin)
+        self.admin_identity_origin = self.admin_identity_origin.rstrip("/")
         self.artifact_origins = [origin(value) for value in self.artifact_origins]
         if any(not 1 <= value <= 10000 for value in self.concurrent_limits.values()):
             raise ValueError("Concurrent limits must be between 1 and 10000")

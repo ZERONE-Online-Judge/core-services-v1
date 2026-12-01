@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zipfile import BadZipFile
 
+import httpx
 from fastapi import FastAPI, HTTPException, Path as RoutePath, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -32,6 +33,28 @@ DIGEST_PATTERN = r"^[0-9a-f]{64}$"
 ID = Annotated[str, RoutePath(pattern=NAME_PATTERN)]
 Digest = Annotated[str, RoutePath(pattern=DIGEST_PATTERN)]
 Capability = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")]
+
+
+def admin_session_permissions(settings: Settings, session: str) -> set[str]:
+    try:
+        with httpx.Client(timeout=httpx.Timeout(4, connect=2), trust_env=False) as client:
+            response = client.post(
+                settings.admin_identity_origin + "/api/internal/admin/judge-access",
+                json={"session_token": session},
+                headers={"Authorization": "Bearer " + settings.admin_secret.get_secret_value()},
+            )
+        body = response.json()
+        if response.status_code in {401, 403}:
+            error = body.get("error", {})
+            if error.get("code") == "admin_client_unauthorized":
+                raise JudgeError(503, "admin_identity_unavailable")
+            raise HTTPException(response.status_code, error)
+        permissions = body.get("data", {}).get("permissions")
+        if response.status_code != 200 or not isinstance(permissions, list) or not all(isinstance(value, str) for value in permissions):
+            raise JudgeError(503, "admin_identity_unavailable")
+        return set(permissions)
+    except (httpx.HTTPError, ValueError, AttributeError) as error:
+        raise JudgeError(503, "admin_identity_unavailable") from error
 
 
 class StrictModel(BaseModel):
@@ -287,6 +310,16 @@ def create_app(settings: Settings | None = None):
     def client(request, service):
         authenticate(request, settings.client_secrets.get(service))
 
+    def administrator(request, *required):
+        authenticate(request, settings.admin_secret)
+        session = request.headers.get("x-core-admin-session", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{30,128}", session):
+            raise JudgeError(401, "authentication_required")
+        scopes = admin_session_permissions(settings, session)
+        if not scopes.intersection(required):
+            raise JudgeError(403, "service_permission_required")
+        return scopes
+
     @app.get("/health")
     @app.get("/api/health")
     def health():
@@ -396,27 +429,42 @@ def create_app(settings: Settings | None = None):
 
     @app.get("/api/judge/v1/admin/stats")
     def admin_stats(request: Request):
-        authenticate(request, settings.admin_secret)
-        return envelope(store.stats())
+        scopes = administrator(request, "judge.queue.view", "judge.server.view")
+        stats = store.stats()
+        if "judge.queue.view" not in scopes:
+            stats["services"] = {}
+        if "judge.server.view" not in scopes:
+            stats["nodes"] = []
+        return envelope(stats)
+
+    @app.get("/api/judge/v1/admin/actions/lookup")
+    def admin_action_targets(
+        request: Request, q: Annotated[str, Query(max_length=254)] = "", service: Service | None = None,
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    ):
+        scopes = administrator(request, "judge.server.update", "judge.job.cancel")
+        return envelope(store.action_targets(
+            q, limit, service, include_nodes="judge.server.update" in scopes, include_jobs="judge.job.cancel" in scopes,
+        ))
 
     @app.put("/api/judge/v1/admin/queues/{service}")
     def admin_pause(service: Service, data: PauseRequest, request: Request):
-        authenticate(request, settings.admin_secret)
+        administrator(request, "judge.policy.update")
         return envelope(store.pause(service, data.paused))
 
     @app.put("/api/judge/v1/admin/nodes/{node_id}")
     def admin_update_node(node_id: ID, data: NodeUpdateRequest, request: Request):
-        authenticate(request, settings.admin_secret)
+        administrator(request, "judge.server.update")
         return envelope(store.update_node(node_id, data.enabled, data.services))
 
     @app.get("/api/judge/v1/admin/nodes/{node_id}/logs")
     def admin_node_logs(node_id: ID, request: Request, limit: Annotated[int, Query(ge=1, le=200)] = 200):
-        authenticate(request, settings.admin_secret)
+        administrator(request, "judge.server.view")
         return envelope(store.list_node_logs(node_id, limit))
 
     @app.delete("/api/judge/v1/admin/{service}/jobs/{job_id}")
     def admin_cancel(service: Service, job_id: ID, request: Request):
-        authenticate(request, settings.admin_secret)
+        administrator(request, "judge.job.cancel")
         job = store.cancel(service, job_id)
         return envelope({key: job[key] for key in ("id", "service", "status")})
 

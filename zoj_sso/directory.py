@@ -3,7 +3,8 @@
 import sqlite3
 from typing import Literal
 
-from .store import ACCOUNT_ACTIVITY_RETENTION_SECONDS
+from .store import ACCOUNT_ACTIVITY_RETENTION_SECONDS, is_canonical_master
+from .admin_identity import can_access_admin
 
 CredentialFilter = Literal["all", "set", "unset"]
 PASSWORD_CONFIGURED = "(a.password_hash IS NOT NULL AND a.password_hash <> '')"
@@ -12,6 +13,7 @@ HISTORY_LIMIT = 30
 
 ACCOUNT_SUMMARIES = f"""
 SELECT a.account_id, a.email, a.display_name, a.handle, a.created_at, a.is_service_master,
+       a.avatar_emoji, a.suspended_at, a.suspension_reason, COALESCE(a.membership_email, a.email) AS membership_email,
        {PASSWORD_CONFIGURED} AS password_configured,
        (SELECT COUNT(*) FROM passkeys WHERE account_id = a.account_id) AS passkey_count,
        (SELECT MAX(last_used_at) FROM passkeys WHERE account_id = a.account_id) AS passkey_used_at,
@@ -25,13 +27,19 @@ FROM accounts AS a
 """
 
 
-def summary_data(row: sqlite3.Row) -> dict:
+def summary_data(db: sqlite3.Connection, row: sqlite3.Row, master_email: str) -> dict:
     auth_times = (row["passkey_used_at"], row["session_auth_at"], row["auth_event_at"])
     auth_at = max((at for at in auth_times if at is not None), default=None)
     activity_times = (auth_at, row["event_at"])
     return {
         **{key: row[key] for key in ("account_id", "email", "handle", "display_name", "created_at", "passkey_count")},
-        "is_service_master": bool(row["is_service_master"]),
+        "is_service_master": is_canonical_master(row, master_email),
+        "can_access_admin": can_access_admin(db, row, master_email),
+        "avatar_emoji": row["avatar_emoji"],
+        "membership_email": row["membership_email"],
+        "suspended": row["suspended_at"] is not None,
+        "suspended_at": row["suspended_at"],
+        "suspension_reason": row["suspension_reason"],
         "password_configured": bool(row["password_configured"]),
         "last_auth_at": auth_at,
         "last_activity_at": max((at for at in activity_times if at is not None), default=None),
@@ -40,7 +48,7 @@ def summary_data(row: sqlite3.Row) -> dict:
 
 def list_accounts(
     db: sqlite3.Connection, *, now: int, search: str, limit: int, offset: int,
-    password: CredentialFilter, passkey: CredentialFilter,
+    password: CredentialFilter, passkey: CredentialFilter, master_email: str,
 ) -> dict:
     where = []
     params = {"cutoff": now - ACCOUNT_ACTIVITY_RETENTION_SECONDS, "limit": limit, "offset": offset}
@@ -65,10 +73,10 @@ def list_accounts(
         ACCOUNT_SUMMARIES + predicate + " ORDER BY a.created_at DESC, a.account_id LIMIT :limit OFFSET :offset",
         params,
     )
-    return {"items": [summary_data(row) for row in rows], "total_count": total}
+    return {"items": [summary_data(db, row, master_email) for row in rows], "total_count": total}
 
 
-def account_detail(db: sqlite3.Connection, account_id: str, now: int) -> dict | None:
+def account_detail(db: sqlite3.Connection, account_id: str, now: int, master_email: str) -> dict | None:
     cutoff = now - ACCOUNT_ACTIVITY_RETENTION_SECONDS
     row = db.execute(
         ACCOUNT_SUMMARIES + " WHERE a.account_id = :account_id",
@@ -94,7 +102,7 @@ def account_detail(db: sqlite3.Connection, account_id: str, now: int) -> dict | 
         (account_id, cutoff, HISTORY_LIMIT),
     )
     return {
-        **summary_data(row),
+        **summary_data(db, row, master_email),
         "sessions": [
             {
                 **{key: session[key] for key in ("created_at", "auth_at", "expires_at")},

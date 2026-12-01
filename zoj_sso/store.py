@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     handle TEXT UNIQUE COLLATE NOCASE,
     handle_changed_at INTEGER,
     avatar_emoji TEXT,
+    membership_email TEXT,
+    suspension_reason TEXT,
+    suspended_at INTEGER,
     password_hash TEXT,
     is_service_master INTEGER NOT NULL DEFAULT 0 CHECK (is_service_master IN (0, 1)),
     created_at INTEGER NOT NULL
@@ -66,6 +69,41 @@ CREATE TABLE IF NOT EXISTS access_tokens (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS access_tokens_expiry ON access_tokens(expires_at);
+CREATE TABLE IF NOT EXISTS service_operator_grants (
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    permission TEXT NOT NULL,
+    PRIMARY KEY (account_id, permission)
+);
+CREATE TABLE IF NOT EXISTS account_email_aliases (
+    email TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS suspended_sessions (
+    session_id TEXT PRIMARY KEY NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS suspended_sessions_expiry ON suspended_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS suspended_client_sessions (
+    session_id TEXT NOT NULL REFERENCES suspended_sessions(session_id) ON DELETE CASCADE,
+    client TEXT NOT NULL,
+    PRIMARY KEY (session_id, client)
+);
+CREATE TABLE IF NOT EXISTS suspended_access_tokens (
+    token_hash TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES suspended_sessions(session_id) ON DELETE CASCADE,
+    client TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_identity_audit (
+    audit_id INTEGER PRIMARY KEY,
+    actor_account_id TEXT NOT NULL,
+    subject_account_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    details TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS otp_challenges (
     challenge_hash TEXT PRIMARY KEY NOT NULL,
     email TEXT,
@@ -140,6 +178,7 @@ CREATE TABLE IF NOT EXISTS mail_deliveries (
     delivery_id TEXT NOT NULL,
     payload_hash TEXT NOT NULL,
     recipient TEXT,
+    dispatch_recipient TEXT,
     subject TEXT,
     body_text TEXT,
     body_html TEXT,
@@ -195,9 +234,15 @@ def initialize(path: str | Path) -> None:
             connection.execute("ALTER TABLE accounts ADD COLUMN avatar_emoji TEXT")
         if "handle_changed_at" not in columns:
             connection.execute("ALTER TABLE accounts ADD COLUMN handle_changed_at INTEGER")
+        for column, data_type in (("membership_email", "TEXT"), ("suspension_reason", "TEXT"), ("suspended_at", "INTEGER")):
+            if column not in columns:
+                connection.execute(f"ALTER TABLE accounts ADD COLUMN {column} {data_type}")
         session_columns = {column["name"] for column in connection.execute("PRAGMA table_info(sessions)")}
         if "environment" not in session_columns:
             connection.execute("ALTER TABLE sessions ADD COLUMN environment TEXT")
+        mail_columns = {column["name"] for column in connection.execute("PRAGMA table_info(mail_deliveries)")}
+        if "dispatch_recipient" not in mail_columns:
+            connection.execute("ALTER TABLE mail_deliveries ADD COLUMN dispatch_recipient TEXT")
 
 
 def digest(value: str) -> str:
@@ -219,6 +264,7 @@ def prune_account_activity(db: sqlite3.Connection, now: int) -> None:
 
 def clean_expired(db: sqlite3.Connection, now: int) -> None:
     db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+    db.execute("DELETE FROM suspended_sessions WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM signup_password_enrollments WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
     db.execute("DELETE FROM otp_challenges WHERE expires_at <= ?", (now,))
@@ -242,14 +288,18 @@ def session_for_token(db: sqlite3.Connection, token: str, now: int):
     ).fetchone()
 
 
-def account_data(row: sqlite3.Row, *, session: bool = False) -> dict:
+def is_canonical_master(row: sqlite3.Row, master_email: str) -> bool:
+    return bool(row["is_service_master"] and row["email"].lower() == master_email)
+
+
+def account_data(row: sqlite3.Row, master_email: str, *, session: bool = False) -> dict:
     result = {
         "account_id": row["account_id"],
         "email": row["email"],
         "display_name": row["display_name"],
         "handle": row["handle"],
         "handle_changed_at": row["handle_changed_at"],
-        "is_service_master": bool(row["is_service_master"]),
+        "is_service_master": is_canonical_master(row, master_email),
     }
     if session:
         result.update(session_id=row["session_id"], expires_at=row["expires_at"])

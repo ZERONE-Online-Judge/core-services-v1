@@ -63,3 +63,5 @@ docker compose ps
 [동시 로그인·세션 확인·공통 메일 부하 테스트 결과 및 재현 절차](docs/load-test.md)
 
 [공용 Judge와 admin.zoj.kr 연결 안내](docs/judge-and-admin.md)
+
+[서비스 운영자 권한·계정 관리와 내부 API](docs/judge-and-admin.md#서비스-운영자-권한)

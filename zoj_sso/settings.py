@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import EmailStr, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CLIENTS = {"contest", "editor", "problems"}
@@ -28,7 +28,8 @@ def normalized_origin(value: str) -> str:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="SSO_", env_file=".env", extra="ignore", hide_input_in_errors=True)
+    model_config = SettingsConfigDict(env_prefix="SSO_", env_file=".env", extra="ignore", hide_input_in_errors=True,
+                                      populate_by_name=True)
 
     env: str = "development"
     database_path: Path = Path("data/identity.sqlite3")
@@ -37,6 +38,8 @@ class Settings(BaseSettings):
     client_origins: dict[str, str] = Field(default_factory=dict)
     client_secrets: dict[str, SecretStr] = Field(default_factory=dict)
     admin_client_secret: SecretStr | None = None
+    service_master_email: EmailStr = "zoj.service@gmail.com"
+    judge_admin_secret: SecretStr | None = Field(default=None, validation_alias="JUDGE_ADMIN_SECRET")
     cookie_domain: str | None = None
     signing_key: SecretStr | None = None
     session_ttl_seconds: int = Field(default=14 * 24 * 3600, ge=300, le=30 * 24 * 3600)
@@ -64,6 +67,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_configuration(self):
+        self.service_master_email = self.service_master_email.lower()
         self.public_origin = normalized_origin(self.public_origin)
         self.home_origin = normalized_origin(self.home_origin)
         if self.env not in {"development", "production"}:
@@ -87,6 +91,12 @@ class Settings(BaseSettings):
                 or (self.signing_key and self.signing_key.get_secret_value() == admin_secret)
             ):
                 raise ValueError("Register the Admin origin and a dedicated Admin SSO secret of at least 32 characters")
+        if self.judge_admin_secret is not None:
+            judge_secret = self.judge_admin_secret.get_secret_value()
+            if len(judge_secret) < 32 or judge_secret in secrets or any(
+                key and judge_secret == key.get_secret_value() for key in (self.admin_client_secret, self.signing_key)
+            ):
+                raise ValueError("Use a separate Judge administrator secret of at least 32 characters")
         domain = self.cookie_domain.lstrip(".").lower() if self.cookie_domain else None
         if domain:
             for origin in [self.public_origin, *self.client_origins.values()]:

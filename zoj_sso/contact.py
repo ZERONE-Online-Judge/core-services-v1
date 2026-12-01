@@ -39,7 +39,8 @@ def create(
     )
     admin_origin = settings.client_origins.get("admin")
     if admin_origin and mail.configured(settings):
-        for administrator in db.execute("SELECT email FROM accounts WHERE is_service_master = 1"):
+        for administrator in db.execute("SELECT email FROM accounts WHERE is_service_master = 1 AND email = ?",
+                                        (settings.service_master_email,)):
             mail.enqueue(
                 db, sender="sso", delivery_id="inquiry-new-" + uuid4().hex,
                 recipient=administrator["email"], subject="[ZOJ] 서비스 문의가 접수되었습니다",
@@ -63,6 +64,16 @@ def list_inquiries(
 
 def get_inquiry(db: sqlite3.Connection, inquiry_id: str) -> sqlite3.Row | None:
     return db.execute(_SELECT + " WHERE contact_inquiry_id = ?", (inquiry_id,)).fetchone()
+
+
+def lookup_pending(db: sqlite3.Connection, search: str, limit: int) -> dict:
+    predicate = " WHERE status = 'pending' AND (instr(lower(title), ?) > 0 OR instr(lower(contact_inquiry_id), ?) > 0)"
+    query = search.strip().lower()
+    args = (query, query)
+    total = db.execute("SELECT COUNT(*) FROM contact_inquiries" + predicate, args).fetchone()[0]
+    rows = db.execute("SELECT contact_inquiry_id,title,service,status FROM contact_inquiries" + predicate
+                      + " ORDER BY created_at DESC,contact_inquiry_id LIMIT ?", (*args, limit))
+    return {"items": [dict(row) for row in rows], "total_count": total}
 
 
 def answer(

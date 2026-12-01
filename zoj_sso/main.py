@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from uuid import UUID, uuid4
 
@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from webauthn.helpers.exceptions import WebAuthnException
 
-from . import auth_mail, contact, login_security, mail, passkeys
+from . import admin_identity, auth_mail, contact, login_security, mail, passkeys
 from .credentials import (
     email_address,
     hash_password,
@@ -39,6 +39,7 @@ from .store import (
     connect,
     digest,
     initialize,
+    is_canonical_master,
     record_account_activity,
     session_for_token,
 )
@@ -81,6 +82,10 @@ def additional_verification_required():
 
 def not_signed_in():
     fail(401, "authentication_required", "ZOJ 로그인이 필요합니다.")
+
+
+def suspension_error(reason: str) -> dict:
+    return {"code": "account_suspended", "message": "계정이 정지되었습니다.", "details": {"reason": reason}}
 
 
 def handle_required():
@@ -170,6 +175,55 @@ class JudgeActorLookup(SessionToken):
 class MailDirectoryRequest(SessionToken):
     sender: mail.DeliverySender | None = None
     status: mail.DeliveryStatus | None = None
+    limit: int = Field(default=30, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2**31 - 1)
+
+
+class AdminConfirmed(SessionToken):
+    confirm: Literal[True]
+
+    @field_validator("confirm", mode="before")
+    @classmethod
+    def explicit_confirmation(cls, value):
+        if value is not True:
+            raise ValueError("Confirmation is required")
+        return value
+
+
+class AdminOperatorGrants(SessionToken):
+    permissions: list[str] = Field(min_length=1, max_length=len(admin_identity.PERMISSIONS))
+
+
+class AdminLookup(SessionToken):
+    search: str = Field(default="", max_length=254)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class AdminAccountUpdate(AdminConfirmed):
+    email: EmailStr | None = None
+    handle: str | None = Field(default=None, max_length=24)
+    display_name: str | None = Field(default=None, max_length=120)
+    avatar_emoji: str | None = Field(default=None, max_length=24)
+
+
+class AdminHandleAvailability(SessionToken):
+    handle: str = Field(max_length=24)
+
+
+class AdminAccountSuspension(AdminConfirmed):
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def valid_reason(cls, reason: str) -> str:
+        return checked_contact_text(reason, multiline=True)
+
+
+class AdminMailCancellation(AdminConfirmed):
+    sender: mail.DeliverySender
+
+
+class AdminAuditDirectory(SessionToken):
     limit: int = Field(default=30, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=2**31 - 1)
 
@@ -419,9 +473,17 @@ def handle_change_available_at(account: sqlite3.Row) -> int | None:
     return changed_at + HANDLE_CHANGE_INTERVAL_SECONDS if changed_at is not None else None
 
 
-def browser_account_data(account: sqlite3.Row):
+def require_handle_change_ready(account: sqlite3.Row, now: int):
+    available_at = handle_change_available_at(account)
+    if available_at is not None and available_at > now:
+        fail(409, "handle_change_cooldown", "아이디는 마지막 변경일부터 30일이 지나면 변경할 수 있습니다.",
+             handle_change_available_at=available_at)
+
+
+def browser_account_data(db: sqlite3.Connection, account: sqlite3.Row, master_email: str):
     return {
-        **account_data(account),
+        **account_data(account, master_email),
+        "can_access_admin": admin_identity.can_access_admin(db, account, master_email),
         "avatar_emoji": account["avatar_emoji"],
         "handle_change_available_at": handle_change_available_at(account),
     }
@@ -455,6 +517,7 @@ def update_account(db: sqlite3.Connection, current: sqlite3.Row, changes: Profil
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    master_email = settings.service_master_email
     signing_key = (
         settings.signing_key.get_secret_value().encode()
         if settings.signing_key else secrets.token_bytes(32)
@@ -486,7 +549,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Content-Security-Policy"] = (
                 f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {frame_ancestor}; form-action 'self'"
             )
-        if request.url.path == CONTACT_PATH:
+        if request.url.path == CONTACT_PATH or request.url.path in {
+            "/static/avatar-emoji.json",
+            "/static/zoj-shared/v9/zoj-account-suspension.js", "/static/zoj-shared/v9/zoj-account-suspension.css",
+        }:
             response.headers["Vary"] = "Origin"
             origin = request.headers.get("origin")
             if origin in header_origins:
@@ -535,11 +601,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def otp_digest(challenge: str, code: str) -> str:
         return hmac.new(signing_key, f"otp:{challenge}:{code}".encode(), hashlib.sha256).hexdigest()
 
-    def current_session(db: sqlite3.Connection, request: Request, now: int):
-        row = session_for_token(db, request.cookies.get(COOKIE, ""), now)
+    def suspension_for_cookie(db: sqlite3.Connection, token: str, now: int):
+        return admin_identity.suspended_reason(db, now, browser_hash=digest(token)) if token else None
+
+    def require_valid_session(db: sqlite3.Connection, token: str, now: int):
+        row = session_for_token(db, token, now)
         if not row:
+            reason = suspension_for_cookie(db, token, now)
+            if reason:
+                raise SsoError(401, **suspension_error(reason))
             not_signed_in()
         return row
+
+    def current_session(db: sqlite3.Connection, request: Request, now: int):
+        return require_valid_session(db, request.cookies.get(COOKIE, ""), now)
+
+    def operator_session_data(db, account, *, session=False):
+        scopes = admin_identity.account_permissions(db, account, master_email) if account["handle"] else []
+        return {**account_data(account, master_email, session=session), "permissions": scopes, "can_access_admin": bool(scopes),
+                "can_manage_operators": bool(scopes) and is_canonical_master(account, master_email),
+                "membership_email": account["membership_email"] or account["email"]}
 
     def require_contact_origin(request: Request):
         if request.headers.get("origin") not in header_origins:
@@ -645,7 +726,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             token = request.cookies.get(COOKIE)
             if token:
                 with connect(settings.database_path) as db:
-                    account = session_for_token(db, token, int(time.time()))
+                    now = int(time.time())
+                    account = session_for_token(db, token, now)
+                    if not account and (reason := suspension_for_cookie(db, token, now)):
+                        data.update(account_suspended=True, suspension_reason=reason)
                 if account:
                     data["resume_to"] = target if account["handle"] else registration_route(settings, target)
         return envelope(data)
@@ -657,23 +741,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not token:
             return envelope({"signed_in": False})
         with connect(settings.database_path) as db:
-            account = session_for_token(db, token, int(time.time()))
+            now = int(time.time())
+            account = session_for_token(db, token, now)
+            if not account:
+                reason = suspension_for_cookie(db, token, now)
+                return envelope({"signed_in": False, **(
+                    {"account_suspended": True, "suspension_reason": reason} if reason else {}
+                )})
             if account and not account["handle"]:
                 linked = db.execute(
                     "SELECT 1 FROM client_sessions WHERE session_id = ? LIMIT 1", (account["session_id"],),
                 ).fetchone()
                 if not linked:
                     return envelope({"signed_in": False, "handle_required": True})
-        if not account:
-            return envelope({"signed_in": False})
-        result = {
-            "signed_in": True,
-            "account": {field: account[field] for field in ("handle", "email", "avatar_emoji")},
-        }
-        if not account["handle"]:
-            result["handle_required"] = True
-        elif account["is_service_master"]:
-            result["can_access_admin"] = True
+            result = {"signed_in": True,
+                      "account": {field: account[field] for field in ("account_id", "handle", "email", "avatar_emoji")}}
+            access = operator_session_data(db, account)
+            result.update({key: access[key] for key in ("permissions", "can_access_admin", "can_manage_operators")})
+            if not account["handle"]:
+                result["handle_required"] = True
         return envelope(result)
 
     @app.options("/api/header-session", include_in_schema=False)
@@ -710,7 +796,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 email = row["email"]
                 session_id = row["session_id"]
             else:
-                email, _ = identity_from_identifier(db, identifier or "")
+                email, account = identity_from_identifier(db, identifier or "")
+                if email and not account and admin_identity.alias_account_id(db, email):
+                    fail(409, "email_in_use", "이 이메일로 로그인하거나 새 계정을 만들 수 없습니다.")
             rate_limit(db, f"otp-address:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
             rate_limit(db, f"otp-account:{digest(email or (identifier or '').lower())}", 5, 600, now)
             db.execute(
@@ -741,11 +829,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                        settings.auth_requests_per_address, 600, now)
             email, account = identity_from_identifier(db, payload.identifier)
             rate_limit(db, f"login-options-account:{digest(email or payload.identifier.strip().lower())}", 20, 300, now)
+            alias = not account and email and admin_identity.alias_account_id(db, email)
 
         if email and email.endswith("@score.zoj.kr"):
             fail(422, "presentation_login_required", "프레젠테이션 계정은 대회 서비스의 전용 로그인 화면을 이용해 주세요.")
         if account is not None:
             return envelope({"method": "password" if account["password_hash"] else "otp"})
+        if alias:
+            fail(409, "email_in_use", "이 이메일로 로그인하거나 새 계정을 만들 수 없습니다.")
         if email:
             return envelope({"method": "signup"})
         fail(404, "unknown_identifier", "등록된 아이디를 찾지 못했습니다. 가입하려면 이메일을 입력해 주세요.")
@@ -784,6 +875,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         recognized = login_security.known_environment(db, account_id, device, network, now)
         if action == "password_login" and not recognized:
             additional_verification_required()
+        if account["suspended_at"] is not None:
+            return JSONResponse(status_code=401, content={"error": suspension_error(account["suspension_reason"])})
 
         previous = request.cookies.get(COOKIE)
         if replacing:
@@ -866,6 +959,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if row:
                 db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (row["challenge_hash"],))
                 email = row["email"]
+                if admin_identity.alias_account_id(db, email):
+                    return JSONResponse(status_code=401, content={"error": {
+                        "code": "invalid_credentials", "message": "로그인 정보가 올바르지 않거나 만료되었습니다.",
+                    }})
                 created = db.execute(
                     "INSERT INTO accounts(account_id, email, display_name, created_at) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(email) DO NOTHING",
@@ -933,7 +1030,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def browser_account(request: Request):
         with connect(settings.database_path) as db:
             row = current_session(db, request, int(time.time()))
-            return envelope(browser_account_data(row))
+            return envelope(browser_account_data(db, row, master_email))
 
     @app.post("/api/account/handle-availability")
     def browser_check_handle(payload: AccountHandle, request: Request):
@@ -957,12 +1054,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             handle = new_handle_or_error(payload.handle)
             if handle == account["handle"].lower():
                 fail(409, "handle_unchanged", "현재 아이디와 다른 값을 입력해 주세요.")
-            available_at = handle_change_available_at(account)
-            if available_at is not None and available_at > now:
-                fail(
-                    409, "handle_change_cooldown", "아이디는 마지막 변경일부터 30일이 지나면 변경할 수 있습니다.",
-                    handle_change_available_at=available_at,
-                )
+            require_handle_change_ready(account, now)
             try:
                 db.execute(
                     "UPDATE accounts SET handle = ?, handle_changed_at = ? WHERE account_id = ?",
@@ -970,7 +1062,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             except sqlite3.IntegrityError:
                 fail(409, "handle_taken", "이미 사용 중인 아이디입니다.")
-            return envelope(browser_account_data(current_session(db, request, now)))
+            return envelope(browser_account_data(db, current_session(db, request, now), master_email))
 
     @app.put("/api/account/profile")
     def browser_update_profile(payload: Profile, request: Request):
@@ -979,7 +1071,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path, write=True) as db:
             row = current_session(db, request, now)
             update_account(db, row, payload)
-            return envelope(browser_account_data(current_session(db, request, now)))
+            return envelope(browser_account_data(db, current_session(db, request, now), master_email))
 
     def active_signup(db: sqlite3.Connection, account: sqlite3.Row, now: int) -> bool:
         return bool(db.execute(
@@ -1041,19 +1133,89 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_header_origin(request, response, required=True)
         return revoke_browser_session(request, response)
 
-    def active_master(db: sqlite3.Connection, token: str, now: int) -> sqlite3.Row:
-        account = session_for_token(db, token, now)
-        if not account:
-            not_signed_in()
-        if not account["is_service_master"]:
-            fail(403, "service_master_required", "서비스 마스터만 접근할 수 있습니다.")
-        return account
-
-    def registered_master(db: sqlite3.Connection, token: str, now: int) -> sqlite3.Row:
-        account = active_master(db, token, now)
+    def registered_operator(db: sqlite3.Connection, token: str, now: int, *permissions: str) -> sqlite3.Row:
+        account = require_valid_session(db, token, now)
+        scopes = admin_identity.account_permissions(db, account, master_email)
+        if not scopes:
+            fail(403, "service_master_required", "서비스 운영 권한이 필요합니다.")
         if not account["handle"]:
             not_signed_in()
+        if permissions and not any(permission in scopes for permission in permissions):
+            fail(403, "service_permission_required", "이 작업을 수행할 서비스 운영 권한이 없습니다.")
         return account
+
+    def master_operator(db: sqlite3.Connection, token: str, now: int) -> sqlite3.Row:
+        actor = registered_operator(db, token, now)
+        if not is_canonical_master(actor, master_email):
+            fail(403, "service_master_required", "서비스 마스터만 운영자 권한을 관리할 수 있습니다.")
+        return actor
+
+    def administrator_identity(request: Request):
+        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+
+    def existing_account(db: sqlite3.Connection, account_id: str):
+        account = db.execute("SELECT * FROM accounts WHERE account_id = ?", (account_id,)).fetchone()
+        if account is None:
+            account_missing()
+        return account
+
+    def editable_account(db: sqlite3.Connection, account_id: str):
+        account = existing_account(db, account_id)
+        if account["email"].lower() == master_email:
+            fail(403, "service_master_immutable", "서비스 마스터 계정은 이 화면에서 변경할 수 없습니다.")
+        return account
+
+    def changed_account(db: sqlite3.Connection, account_id: str) -> dict:
+        account = existing_account(db, account_id)
+        return {**{key: account[key] for key in (
+            "account_id", "email", "display_name", "handle", "avatar_emoji", "suspended_at", "suspension_reason",
+        )}, "suspended": account["suspended_at"] is not None, "is_service_master": is_canonical_master(account, master_email),
+                "can_access_admin": admin_identity.can_access_admin(db, account, master_email)}
+
+    AccountId = Annotated[str, PathParameter(min_length=1, max_length=128)]
+
+    @app.post("/api/internal/admin/permissions")
+    def admin_permissions(payload: SessionToken, request: Request):
+        administrator_identity(request)
+        with connect(settings.database_path) as db:
+            registered_operator(db, payload.session_token, int(time.time()))
+            return envelope({"permissions": admin_identity.PERMISSION_CATALOG})
+
+    @app.post("/api/internal/admin/operators")
+    def admin_operators(payload: SessionToken, request: Request):
+        administrator_identity(request)
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            master_operator(db, payload.session_token, int(time.time()))
+            return envelope(admin_identity.list_operators(db, master_email))
+
+    @app.post("/api/internal/admin/operators/{account_id}/set")
+    def admin_set_operator(account_id: AccountId, payload: AdminOperatorGrants, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            actor = master_operator(db, payload.session_token, now)
+            subject = editable_account(db, account_id)
+            scopes = set(payload.permissions)
+            if scopes - admin_identity.PERMISSIONS:
+                fail(422, "unknown_permission", "등록할 수 없는 운영 권한이 있습니다.")
+            if scopes != set(admin_identity.grants(db, account_id)):
+                admin_identity.set_grants(db, account_id, scopes)
+                admin_identity.record_admin_change(db, actor["account_id"], account_id, "operator.permissions.set",
+                                                   now, permissions=sorted(scopes))
+            return envelope(admin_identity.operator(db, subject, master_email))
+
+    @app.post("/api/internal/admin/operators/{account_id}/remove")
+    def admin_remove_operator(account_id: AccountId, payload: SessionToken, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            actor = master_operator(db, payload.session_token, now)
+            editable_account(db, account_id)
+            if admin_identity.grants(db, account_id):
+                admin_identity.set_grants(db, account_id, set())
+                admin_identity.record_admin_change(db, actor["account_id"], account_id, "operator.permissions.remove", now)
+            return envelope({"account_id": account_id, "removed": True})
 
     @app.post("/api/internal/admin/users")
     def admin_users(payload: UserDirectoryRequest, request: Request):
@@ -1061,11 +1223,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = int(time.time())
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
-            registered_master(db, payload.session_token, now)
+            registered_operator(db, payload.session_token, now, "users.view")
             return envelope(list_accounts(
                 db, now=now, search=payload.search, limit=payload.limit, offset=payload.offset,
-                password=payload.password, passkey=payload.passkey,
+                password=payload.password, passkey=payload.passkey, master_email=master_email,
             ))
+
+    @app.post("/api/internal/admin/users/lookup")
+    def admin_user_lookup(payload: AdminLookup, request: Request):
+        administrator_identity(request)
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_operator(db, payload.session_token, int(time.time()), *admin_identity.ACCOUNT_LOOKUP_PERMISSIONS)
+            return envelope(admin_identity.lookup_accounts(db, payload.search, payload.limit, master_email))
 
     @app.post("/api/internal/admin/users/{account_id}")
     def admin_user(
@@ -1076,11 +1246,102 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = int(time.time())
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
-            registered_master(db, payload.session_token, now)
-            account = account_detail(db, account_id, now)
+            registered_operator(db, payload.session_token, now, "users.view")
+            account = account_detail(db, account_id, now, master_email)
             if account is None:
                 account_missing()
             return envelope(account)
+
+    @app.post("/api/internal/admin/users/{account_id}/handle-availability")
+    def admin_handle_availability(account_id: AccountId, payload: AdminHandleAvailability, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_operator(db, payload.session_token, now, "users.update")
+            account = editable_account(db, account_id)
+            handle = new_handle_or_error(payload.handle)
+            available_at = handle_change_available_at(account)
+            taken = db.execute("SELECT 1 FROM accounts WHERE handle = ? AND account_id != ?", (handle, account_id)).fetchone()
+            return envelope({"handle": handle, "available": not taken and (available_at or 0) <= now,
+                             "handle_change_available_at": available_at})
+
+    @app.post("/api/internal/admin/users/{account_id}/update")
+    def admin_update_user(account_id: AccountId, payload: AdminAccountUpdate, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            actor = registered_operator(db, payload.session_token, now, "users.update")
+            account = editable_account(db, account_id)
+            changes = {}
+            if payload.handle is not None:
+                handle = new_handle_or_error(payload.handle)
+                if handle != account["handle"]:
+                    if account["handle"]:
+                        require_handle_change_ready(account, now)
+                        changes["handle_changed_at"] = now
+                    changes["handle"] = handle
+            if payload.display_name is not None:
+                try:
+                    name = checked_contact_text(payload.display_name)
+                except ValueError:
+                    fail(422, "validation_error", "이름을 올바르게 입력해 주세요.")
+                if name != account["display_name"]:
+                    changes["display_name"] = name
+            if "avatar_emoji" in payload.model_fields_set and payload.avatar_emoji != account["avatar_emoji"]:
+                if payload.avatar_emoji is not None and payload.avatar_emoji not in AVATAR_EMOJIS:
+                    fail(422, "invalid_avatar_emoji", "목록에서 이모지를 선택해 주세요.")
+                changes["avatar_emoji"] = payload.avatar_emoji
+            if changes:
+                try:
+                    fields = ", ".join(f"{key} = ?" for key in changes)
+                    db.execute(f"UPDATE accounts SET {fields} WHERE account_id = ?", (*changes.values(), account_id))
+                except sqlite3.IntegrityError:
+                    fail(409, "handle_taken", "이미 사용 중인 아이디입니다.")
+            if payload.email is not None and (email := payload.email.lower()) != account["email"]:
+                if email.endswith(("@score.zoj.kr", "@local.zoj")) or email == master_email:
+                    fail(422, "invalid_email", "이 이메일은 계정에 등록할 수 없습니다.")
+                # Changing a privileged account's login target would confer its privileges to the new address.
+                if not is_canonical_master(actor, master_email) and admin_identity.grants(db, account_id):
+                    fail(403, "operator_email_master_required", "서비스 운영자의 로그인 이메일은 서비스 마스터만 변경할 수 있습니다.")
+                alias = admin_identity.alias_account_id(db, email)
+                if (alias and alias != account_id) or db.execute("SELECT 1 FROM accounts WHERE email = ?", (email,)).fetchone():
+                    fail(409, "email_in_use", "이미 사용 중인 이메일입니다.")
+                admin_identity.change_email(db, account, email, now)
+                changes["email"] = email
+            if changes:
+                admin_identity.record_admin_change(db, actor["account_id"], account_id, "account.update", now, fields=sorted(changes))
+            result = changed_account(db, account_id)
+            if "users.view" not in admin_identity.account_permissions(db, actor, master_email):
+                result.pop("suspension_reason")
+            return envelope(result)
+
+    @app.post("/api/internal/admin/users/{account_id}/suspend")
+    def admin_suspend_user(account_id: AccountId, payload: AdminAccountSuspension, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            actor = registered_operator(db, payload.session_token, now, "users.suspend")
+            target = editable_account(db, account_id)
+            if target["suspended_at"] is not None:
+                if target["suspension_reason"] != payload.reason:
+                    fail(409, "already_suspended", "이미 정지된 계정입니다.")
+            else:
+                admin_identity.suspend(db, target, payload.reason, now)
+                admin_identity.record_admin_change(db, actor["account_id"], account_id, "account.suspend", now)
+            return envelope(changed_account(db, account_id))
+
+    @app.post("/api/internal/admin/users/{account_id}/unsuspend")
+    def admin_unsuspend_user(account_id: AccountId, payload: AdminConfirmed, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            actor = registered_operator(db, payload.session_token, now, "users.unsuspend")
+            target = editable_account(db, account_id)
+            if target["suspended_at"] is not None:
+                admin_identity.unsuspend(db, account_id)
+                admin_identity.record_admin_change(db, actor["account_id"], account_id, "account.unsuspend", now)
+            return envelope(changed_account(db, account_id))
 
     @app.post("/api/internal/admin/judge-actors")
     def admin_judge_actors(payload: JudgeActorLookup, request: Request):
@@ -1094,16 +1355,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 continue
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
-            registered_master(db, payload.session_token, int(time.time()))
+            registered_operator(db, payload.session_token, int(time.time()), "judge.queue.view")
             rows = db.execute(
-                f"SELECT account_id, email, display_name, handle FROM accounts "
+                f"SELECT account_id, email, display_name, handle, is_service_master, suspended_at FROM accounts "
                 f"WHERE account_id IN ({','.join('?' for _ in ids)}) "
                 f"OR email IN ({','.join('?' for _ in emails)})",
                 (*ids, *emails),
             )
             data = {"by_id": {}, "by_email": {}}
             for row in rows:
-                value = {key: row[key] for key in ("account_id", "display_name", "handle")}
+                value = {**{key: row[key] for key in ("account_id", "display_name", "handle")},
+                         "can_access_admin": admin_identity.can_access_admin(db, row, master_email)}
                 if row["account_id"] in ids:
                     data["by_id"][row["account_id"]] = value
                 if row["email"] in emails:
@@ -1115,7 +1377,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
-            registered_master(db, payload.session_token, int(time.time()))
+            registered_operator(db, payload.session_token, int(time.time()), "mail.delivery.view")
             totals = mail.delivery_totals(db)
         return envelope(mail_usage(settings) | totals)
 
@@ -1124,20 +1386,90 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
-            registered_master(db, payload.session_token, int(time.time()))
+            registered_operator(db, payload.session_token, int(time.time()), "mail.delivery.view")
             return envelope(mail.list_deliveries(
                 db, sender=payload.sender, status=payload.status, limit=payload.limit, offset=payload.offset,
             ))
+
+    @app.post("/api/internal/admin/mail/logs")
+    def admin_mail_logs(payload: MailDirectoryRequest, request: Request):
+        administrator_identity(request)
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_operator(db, payload.session_token, int(time.time()), "mail.logs.view")
+            return envelope(mail.list_deliveries(
+                db, sender=payload.sender, status=payload.status, limit=payload.limit, offset=payload.offset,
+                terminal_only=True,
+            ))
+
+    @app.post("/api/internal/admin/mail/deliveries/lookup")
+    def admin_mail_cancellation_lookup(payload: AdminLookup, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_operator(db, payload.session_token, now, "mail.delivery.manage")
+            return envelope(mail.lookup_queued(db, payload.search, payload.limit, now))
+
+    @app.post("/api/internal/admin/mail/deliveries/{delivery_id}/cancel")
+    def admin_cancel_mail(delivery_id: DeliveryId, payload: AdminMailCancellation, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            actor = registered_operator(db, payload.session_token, now, "mail.delivery.manage")
+            prior = mail.lookup(db, payload.sender, delivery_id)
+            if prior is None:
+                fail(404, "mail_not_found", "발송 내역을 찾을 수 없습니다.")
+            if prior["status"] == "canceled":
+                return envelope(prior)
+            if prior["status"] != "queued":
+                fail(409, "mail_not_queued", "대기 중인 메일만 취소할 수 있습니다.")
+            receipt = mail.cancel(db, payload.sender, delivery_id)
+            admin_identity.record_admin_change(db, actor["account_id"], delivery_id, "mail.delivery.cancel",
+                                               now, sender=payload.sender)
+            return envelope(receipt)
+
+    @app.post("/api/internal/admin/identity-audit")
+    def admin_identity_audit(payload: AdminAuditDirectory, request: Request):
+        administrator_identity(request)
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_operator(db, payload.session_token, int(time.time()), "audit_log.view")
+            total = db.execute("SELECT COUNT(*) FROM admin_identity_audit").fetchone()[0]
+            rows = db.execute("""
+                SELECT a.*, actor.email AS actor_email, actor.handle AS actor_handle,
+                    actor.is_service_master AS actor_is_service_master, actor.suspended_at AS actor_suspended_at
+                FROM admin_identity_audit AS a LEFT JOIN accounts AS actor ON actor.account_id = a.actor_account_id
+                ORDER BY a.occurred_at DESC, a.audit_id DESC LIMIT ? OFFSET ?
+            """, (payload.limit, payload.offset))
+            items = []
+            for row in rows:
+                value = dict(row)
+                actor = {"account_id": row["actor_account_id"], "email": row["actor_email"],
+                         "handle": row["actor_handle"], "is_service_master": value.pop("actor_is_service_master"),
+                         "suspended_at": value.pop("actor_suspended_at")}
+                value.update(details=json.loads(row["details"]),
+                             actor_can_access_admin=admin_identity.can_access_admin(db, actor, master_email))
+                items.append(value)
+            return envelope({"items": items, "total_count": total})
 
     @app.post("/api/internal/admin/inquiries")
     def admin_inquiries(payload: ContactInquiryDirectory, request: Request):
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
-            registered_master(db, payload.session_token, int(time.time()))
+            registered_operator(db, payload.session_token, int(time.time()), "inquiries.view")
             return envelope(contact.list_inquiries(
                 db, service=payload.service, limit=payload.limit, offset=payload.offset,
             ))
+
+    @app.post("/api/internal/admin/inquiries/lookup")
+    def admin_inquiry_lookup(payload: AdminLookup, request: Request):
+        administrator_identity(request)
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_operator(db, payload.session_token, int(time.time()), "inquiries.update")
+            return envelope(contact.lookup_pending(db, payload.search, payload.limit))
 
     @app.post("/api/internal/admin/inquiries/{inquiry_id}/answer")
     def admin_inquiry_answer(
@@ -1147,27 +1479,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
-            administrator = registered_master(db, payload.session_token, now)
+            administrator = registered_operator(db, payload.session_token, now, "inquiries.update")
             inquiry = contact.get_inquiry(db, inquiry_id)
             if inquiry is None:
                 fail(404, "inquiry_not_found", "문의를 찾을 수 없습니다.")
             if inquiry["answer_body"] != payload.answer_body and not mail.configured(settings):
                 fail(503, "mail_unavailable", "문의 답변 메일 전송이 아직 설정되지 않았습니다.")
-            return envelope(contact.answer(db, inquiry, payload.answer_body, administrator["email"], now))
+            answered = contact.answer(db, inquiry, payload.answer_body, administrator["email"], now)
+            if "inquiries.view" not in admin_identity.account_permissions(db, administrator, master_email):
+                answered = {key: answered[key] for key in ("contact_inquiry_id", "title", "service", "status", "answered_at")}
+            return envelope(answered)
 
     @app.post("/api/internal/admin/session")
     def admin_session(payload: SessionToken, request: Request):
-        verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
+        administrator_identity(request)
         with connect(settings.database_path) as db:
-            account = registered_master(db, payload.session_token, int(time.time()))
-            return envelope(account_data(account))
+            db.execute("BEGIN")
+            account = registered_operator(db, payload.session_token, int(time.time()))
+            return envelope(operator_session_data(db, account))
+
+    @app.post("/api/internal/admin/judge-access")
+    def judge_access(payload: SessionToken, request: Request):
+        verify_client(request, settings.judge_admin_secret, error_code="admin_client_unauthorized")
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            account = registered_operator(db, payload.session_token, int(time.time()))
+            return envelope({"permissions": [
+                scope for scope in admin_identity.account_permissions(db, account, master_email) if scope.startswith("judge.")
+            ]})
 
     @app.post("/api/internal/admin/logout")
     def admin_logout(payload: SessionToken, request: Request):
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
         with connect(settings.database_path, write=True) as db:
             now = int(time.time())
-            active_master(db, payload.session_token, now)
+            account = require_valid_session(db, payload.session_token, now)
+            if not admin_identity.account_permissions(db, account, master_email):
+                fail(403, "service_master_required", "서비스 운영 권한이 필요합니다.")
             revoke_session(db, payload.session_token, now, client="admin")
         return envelope({"revoked": True})
 
@@ -1336,12 +1684,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     (digest(payload.session_token), client, int(time.time())),
                 ).fetchone()
                 if row:
-                    return envelope(account_data(row, session=True))
+                    return envelope(operator_session_data(db, row, session=True))
         with connect(settings.database_path, write=True) as db:
             now = int(time.time())
-            row = session_for_token(db, payload.session_token, now)
-            if not row:
-                not_signed_in()
+            row = require_valid_session(db, payload.session_token, now)
             # Existing client links can finish their session. A new link requires an ID.
             if not row["handle"] and not db.execute(
                 "SELECT 1 FROM client_sessions WHERE session_id = ? AND client = ?", (row["session_id"], client),
@@ -1353,7 +1699,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             if linked.rowcount:
                 record_account_activity(db, row["account_id"], "service_linked", now, client)
-            data = account_data(row, session=True)
+            data = operator_session_data(db, row, session=True)
             if payload.issue_access_token:
                 db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
                 access_token = secrets.token_urlsafe(32)
@@ -1368,15 +1714,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/services/{client}/sessions/{session_id}/introspect")
     def service_introspection(client: str, session_id: str, request: Request):
         require_client(client, request)
+        now = int(time.time())
         with connect(settings.database_path) as db:
             row = db.execute(
                 SESSION_SELECT + " JOIN client_sessions AS links ON links.session_id = sessions.session_id "
                 "WHERE sessions.session_id = ? AND links.client = ? AND sessions.expires_at > ?",
-                (session_id, client, int(time.time())),
+                (session_id, client, now),
             ).fetchone()
             if not row:
+                if reason := admin_identity.suspended_reason(db, now, session_id=session_id, client=client):
+                    raise SsoError(401, **suspension_error(reason))
                 not_signed_in()
-            return envelope(account_data(row, session=True))
+            return envelope(operator_session_data(db, row, session=True))
 
     @app.post("/api/services/{client}/access-token/introspect")
     def service_access_introspection(client: str, payload: AccessToken, request: Request):
@@ -1389,8 +1738,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (digest(payload.access_token), client, now, now),
             ).fetchone()
             if not row:
+                if reason := admin_identity.suspended_reason(db, now, access_hash=digest(payload.access_token), client=client):
+                    raise SsoError(401, **suspension_error(reason))
                 not_signed_in()
-            return envelope(account_data(row, session=True))
+            return envelope(operator_session_data(db, row, session=True))
 
     @app.post("/api/services/{client}/logout")
     def service_logout(client: str, payload: SessionToken, request: Request):
@@ -1405,11 +1756,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_client(client, request)
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
-            row = session_for_token(db, payload.session_token, now)
-            if not row:
-                not_signed_in()
+            row = require_valid_session(db, payload.session_token, now)
             update_account(db, row, payload)
-            return envelope(account_data(session_for_token(db, payload.session_token, now), session=True))
+            return envelope(operator_session_data(db, require_valid_session(db, payload.session_token, now), session=True))
 
     @app.post("/api/services/{client}/mail", status_code=202)
     def service_mail_submit(client: str, payload: MailSubmission, request: Request):
@@ -1443,9 +1792,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def find_account(column: str, value: str):
         with connect(settings.database_path) as db:
             row = db.execute(f"SELECT * FROM accounts WHERE {column} = ?", (value,)).fetchone()
+            if not row and column == "email" and (account_id := admin_identity.alias_account_id(db, value)):
+                row = existing_account(db, account_id)
             if not row:
                 account_missing()
-            return envelope(account_data(row))
+            return envelope({**account_data(row, master_email), "can_access_admin": admin_identity.can_access_admin(db, row, master_email),
+                             "membership_email": row["membership_email"] or row["email"],
+                             "suspended": row["suspended_at"] is not None})
 
     @app.post("/api/services/{client}/accounts/by-email")
     def service_lookup_email(client: str, payload: EmailLookup, request: Request):

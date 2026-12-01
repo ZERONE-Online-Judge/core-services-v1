@@ -88,7 +88,7 @@ def enqueue(
 
 
 _FINISH = """UPDATE mail_deliveries SET status = :status, finished_at = :now,
-    recipient = NULL, subject = NULL, body_text = NULL, body_html = NULL,
+    recipient = NULL, dispatch_recipient = NULL, subject = NULL, body_text = NULL, body_html = NULL,
     lease_token = NULL, lease_until = NULL"""
 
 
@@ -112,8 +112,11 @@ def claim(db: sqlite3.Connection, *, now: int, lease_seconds: int, max_attempts:
         {"status": "failed", "now": now, "max_attempts": max_attempts},
     )
     row = db.execute(
-        """SELECT sender, delivery_id, recipient, subject, body_text, body_html, attempts, expires_at
-        FROM mail_deliveries
+        """SELECT sender, delivery_id, COALESCE(dispatch_recipient, account.email, delivery.recipient) AS recipient,
+                 subject, body_text, body_html, attempts, delivery.expires_at
+        FROM mail_deliveries AS delivery
+        LEFT JOIN account_email_aliases AS alias ON alias.email = delivery.recipient
+        LEFT JOIN accounts AS account ON account.account_id = alias.account_id
         WHERE (status = 'queued' AND available_at <= ?) OR (status = 'sending' AND lease_until <= ?)
         ORDER BY priority DESC, available_at, sender, delivery_id LIMIT 1""",
         (now, now),
@@ -123,9 +126,9 @@ def claim(db: sqlite3.Connection, *, now: int, lease_seconds: int, max_attempts:
     lease_token = uuid4().hex
     db.execute(
         """UPDATE mail_deliveries
-        SET status = 'sending', attempts = attempts + 1, lease_token = ?, lease_until = ?
+        SET status = 'sending', attempts = attempts + 1, lease_token = ?, lease_until = ?, dispatch_recipient = ?
         WHERE sender = ? AND delivery_id = ?""",
-        (lease_token, now + lease_seconds, row["sender"], row["delivery_id"]),
+        (lease_token, now + lease_seconds, row["recipient"], row["sender"], row["delivery_id"]),
     )
     values = dict(row)
     values["attempts"] += 1
@@ -171,8 +174,9 @@ def delivery_totals(db: sqlite3.Connection) -> dict:
 
 def list_deliveries(
     db: sqlite3.Connection, *, sender: DeliverySender | None, status: DeliveryStatus | None, limit: int, offset: int,
+    terminal_only: bool = False,
 ) -> dict:
-    where = []
+    where = ["status IN ('sent', 'failed', 'canceled')"] if terminal_only else []
     params = {"limit": limit, "offset": offset}
     if sender is not None:
         where.append("sender = :sender")
@@ -188,3 +192,13 @@ def list_deliveries(
         params,
     )
     return {"items": [dict(row) for row in rows], "total_count": count}
+
+
+def lookup_queued(db: sqlite3.Connection, search: str, limit: int, now: int) -> dict:
+    predicate = " WHERE status = 'queued' AND expires_at > ? AND (instr(lower(delivery_id), ?) > 0 OR instr(sender, ?) > 0)"
+    query = search.strip().lower()
+    params = (now, query, query)
+    total = db.execute("SELECT COUNT(*) FROM mail_deliveries" + predicate, params).fetchone()[0]
+    rows = db.execute("SELECT delivery_id,sender,status FROM mail_deliveries" + predicate
+                      + " ORDER BY available_at,sender,delivery_id LIMIT ?", (*params, limit))
+    return {"items": [dict(row) for row in rows], "total_count": total}

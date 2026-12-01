@@ -1,0 +1,44 @@
+.zoj-account-suspension {
+  box-sizing: border-box;
+  width: min(27rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  color: #181e2f;
+  background: #fff;
+  border: 1px solid #dce0eb;
+  border-radius: 15px;
+  box-shadow: 0 24px 68px #19203b38;
+  font: inherit;
+}
+.zoj-account-suspension::backdrop { background: #1016296b; }
+.zoj-account-suspension__body { margin: 0; padding: 1.35rem; }
+.zoj-account-suspension__eyebrow { margin: 0; color: #5b5778; font-size: .78rem; font-weight: 650; }
+.zoj-account-suspension h2 { margin: .35rem 0 1.2rem; font-size: 1.25rem; line-height: 1.4; font-weight: 750; }
+.zoj-account-suspension__caption { margin: 0 0 .4rem; color: #555d74; font-size: .85rem; font-weight: 650; }
+.zoj-account-suspension__reason {
+  margin: 0;
+  padding: .75rem .85rem;
+  background: #f5f5fa;
+  border-radius: 8px;
+  font-size: .94rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.zoj-account-suspension__actions { display: flex; justify-content: flex-end; padding-top: 1.1rem; }
+.zoj-account-suspension button {
+  min-width: 5rem;
+  min-height: 2.7rem;
+  padding: .4rem .8rem;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: #5145dc;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.zoj-account-suspension button:hover { background: #4236c4; }
+.zoj-account-suspension button:focus-visible { outline: 2px solid #5145dc; outline-offset: 3px; }
