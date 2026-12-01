@@ -304,14 +304,16 @@ def destination(settings: Settings, client: str | None, path: str | None) -> str
     return origin + target
 
 
-def browser_return(settings: Settings, client: str | None, target: str) -> str:
+def browser_return(settings: Settings, client: str | None, target: str) -> tuple[str, str]:
     if client:
-        return target
+        return target, client
     # A signed-out account page returns through /login?next=/account?... .
     context = parse_qs(urlsplit(target).query, keep_blank_values=True)
-    service = context.get("client", [None])[0]
+    service = context.get("client", [""])[0]
     origin = browser_origin(settings, service)
-    return origin + safe_path(context.get("next", [None])[0]) if origin else settings.home_origin + "/"
+    if not origin:
+        return settings.home_origin + "/", "home"
+    return origin + safe_path(context.get("next", [None])[0]), service
 
 
 def auth_route(route: str, client: str | None, path: str | None) -> str:
@@ -629,12 +631,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request, client: str | None = None, next: str | None = None, resume: bool = False,
     ):
         target = destination(settings, client, next)
+        return_to, return_client = browser_return(settings, client, target)
         data = {
             "next": target,
-            "return_to": browser_return(settings, client, target),
+            "return_to": return_to,
             "client": client,
             "passkeys": bool(settings.passkey_rp_id),
         }
+        if return_client == "contest":
+            data["presentation_login_url"] = settings.client_origins["contest"] + "/login?reason=presentation"
         if resume:
             data["resume_to"] = None
             token = request.cookies.get(COOKIE)

@@ -3,6 +3,8 @@ import { accountRoute, api, client, configuration, credentialJson, next, notice,
 const form = document.querySelector('#sign-in');
 const signup = location.pathname === '/signup';
 const returnLink = document.querySelector('#login-return');
+const presentation = document.querySelector('#login-presentation');
+const presentationLink = document.querySelector('#login-presentation-link');
 const identifier = document.querySelector('#identifier');
 const password = document.querySelector('#password');
 const passwordField = document.querySelector('#password-field');
@@ -714,6 +716,10 @@ async function refreshBrowserConfiguration(initial = false) {
       browserConfig = config;
       if (config.return_to || config.client) {
         returnLink.href = new URL('/', config.return_to ?? config.next).href;
+      }
+      if (!signup && config.presentation_login_url) {
+        presentationLink.href = config.presentation_login_url;
+        presentation.hidden = false;
       }
       passkeyEnabled = !signup && config.passkeys && passkeysAvailable();
       updateForm();

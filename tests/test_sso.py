@@ -1044,6 +1044,25 @@ def test_shared_account_keeps_a_validated_service_return(service):
     assert browser.get("/login", params={"next": account}, follow_redirects=False).headers["location"] == account
 
 
+def test_browser_configuration_exposes_presentation_login_for_contest(service):
+    browser, settings = service
+    settings.client_origins["contest"] = "https://contest-demo.example.org"
+    expected = "https://contest-demo.example.org/login?reason=presentation"
+    for params in (
+        {"client": "contest", "next": "/sso/return?moveTo=%2Fcontests%2F123"},
+        {"next": "/account?client=contest&next=%2Fcontests%2F123"},
+        {"client": "contest", "next": "//elsewhere.test"},
+    ):
+        result = browser.get("/api/browser", params=params).json()["data"]
+        assert result["presentation_login_url"] == expected
+
+    settings.home_origin = settings.client_origins["editor"] = settings.client_origins["contest"]
+    for params in ({}, {"client": "home"}, {"client": "editor"}, {"client": "problems"},
+                   {"client": "admin"}, {"next": "/account?client=editor"}):
+        result = browser.get("/api/browser", params=params).json()["data"]
+        assert "presentation_login_url" not in result
+
+
 def test_existing_passkeys_have_legacy_user_binding_and_one_use_challenges(service):
     browser, _ = service
     otp(browser)
