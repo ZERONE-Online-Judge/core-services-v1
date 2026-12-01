@@ -8,7 +8,7 @@
     <link rel="icon" href="/static/logo.png" />
     <link rel="stylesheet" href="/static/login.css?v=20261201-login" />
     <link rel="stylesheet" href="/static/header.css" />
-    <script type="module" src="/static/login.js?v=20261201-account-suspension"></script>
+    <script type="module" src="/static/login.js?v=20261202-current-device"></script>
   </head>
   <body id="top">
     <header class="site-header">
@@ -428,11 +428,23 @@
           <svg class="login-session-arrow" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 12h14m-5-5 5 5-5 5" />
           </svg>
-          <div class="login-session-device login-session-device--current">
+          <div class="login-session-device login-session-device--current" id="login-session-current-device">
             <span class="login-session-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
+              <svg data-device-icon="desktop" viewBox="0 0 24 24" hidden>
                 <rect x="2" y="3" width="20" height="14" rx="2" />
                 <path d="M8 22h8m-4-5v5" />
+              </svg>
+              <svg data-device-icon="mobile" viewBox="0 0 24 24" hidden>
+                <rect x="6" y="2" width="12" height="20" rx="3" />
+                <path d="M10 5h4m-3 14h2" />
+              </svg>
+              <svg data-device-icon="tablet" viewBox="0 0 24 24" hidden>
+                <rect x="4" y="2" width="16" height="20" rx="3" />
+                <path d="M10 5h4m-3 14h2" />
+              </svg>
+              <svg data-device-icon="unknown" viewBox="0 0 24 24">
+                <rect x="4" y="3" width="16" height="18" rx="3" />
+                <path d="M10 9a2 2 0 1 1 3 1.73c-1 .6-1 1-1 2.27m0 3h.01" />
               </svg>
             </span>
             <span class="login-session-label">옮길 곳</span>

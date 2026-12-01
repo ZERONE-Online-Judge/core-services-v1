@@ -1,4 +1,5 @@
 import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261201-account-suspension';
+import { currentDeviceType, renderDeviceIcons } from './session-device.js?v=20261202-current-device';
 
 const form = document.querySelector('#sign-in');
 const signup = location.pathname === '/signup';
@@ -32,6 +33,7 @@ const identifierError = document.querySelector('#login-email-error');
 const replacementDialog = document.querySelector('#login-session-dialog');
 const replacementClose = document.querySelector('#login-session-close');
 const replacementDeviceIcons = document.querySelectorAll('#login-session-device [data-device-icon]');
+const currentDeviceIcons = document.querySelectorAll('#login-session-current-device [data-device-icon]');
 const replacementCount = document.querySelector('#login-session-count');
 const replacementEnvironment = document.querySelector('#login-session-environment');
 const replacementOutcome = document.querySelector('#login-session-outcome');
@@ -391,9 +393,8 @@ function renderReplacementSessions(details) {
   if (/iPadOS/.test(environment)) device = 'tablet';
   else if (/iOS|Android/.test(environment)) device = 'mobile';
   else if (/Windows|macOS|ChromeOS|Linux/.test(environment)) device = 'desktop';
-  for (const icon of replacementDeviceIcons) {
-    icon.toggleAttribute('hidden', icon.dataset.deviceIcon !== device);
-  }
+  renderDeviceIcons(replacementDeviceIcons, device);
+  renderDeviceIcons(currentDeviceIcons, currentDeviceType());
   replacementCount.textContent = count > 1 ? `기존 로그인 ${count}개` : '기존 로그인';
   replacementEnvironment.textContent = environment;
   replacementOutcome.textContent = count > 1 ? '계속하면 모두 종료' : '계속하면 종료';
