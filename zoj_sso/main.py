@@ -74,6 +74,10 @@ def invalid_credentials():
     fail(401, "invalid_credentials", "로그인 정보가 올바르지 않거나 만료되었습니다.")
 
 
+def additional_verification_required():
+    fail(403, "additional_verification_required", "새로운 브라우저 또는 네트워크입니다. 이메일 인증이나 패스키로 확인해 주세요.")
+
+
 def not_signed_in():
     fail(401, "authentication_required", "ZOJ 로그인이 필요합니다.")
 
@@ -739,7 +743,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         network = login_network(request)
         recognized = login_security.known_environment(db, account_id, device, network, now)
         if action == "password_login" and not recognized:
-            fail(403, "additional_verification_required", "새로운 브라우저 또는 네트워크입니다. 이메일 인증이나 패스키로 확인해 주세요.")
+            additional_verification_required()
 
         previous = request.cookies.get(COOKIE)
         if replacing:
@@ -794,7 +798,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "SELECT * FROM login_transfers WHERE transfer_hash = ? AND device_hash = ? AND expires_at > ?",
                 (digest(payload.transfer_id), digest(device), now),
             ).fetchone()
-            if not transfer or transfer["address_hash"] != login_network(request):
+            if not transfer:
+                invalid_credentials()
+            # A verified passkey or OTP plus the same browser and one-time
+            # proof are sufficient even when the browser's egress IP rotates.
+            if transfer["action"] == "password_login" and transfer["address_hash"] != login_network(request):
+                additional_verification_required()
+            if transfer["action"] not in {"otp_login", "passkey_login", "password_login"}:
                 invalid_credentials()
             active = login_security.active_sessions(db, transfer["account_id"], now)
             if active and not hmac.compare_digest(transfer["session_snapshot"], login_security.session_snapshot(active)):

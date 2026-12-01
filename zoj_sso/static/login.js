@@ -430,8 +430,13 @@ async function confirmReplacement() {
     if (method === 'otp') finishOtp(result);
     else finish(result.next);
   } catch (error) {
-    if (error.code === 'invalid_credentials') {
-      resetLogin('로그인 확인이 만료됐습니다. 다시 로그인해 주세요.', true);
+    if (error.code === 'additional_verification_required') {
+      pendingTransfer = undefined;
+      replacementDialog.close();
+      verificationRequired = true;
+      changeMethod('environment');
+    } else if (error.code === 'invalid_credentials') {
+      resetLogin('로그인 전환을 완료하지 못했습니다. 다시 로그인해 주세요.', true);
     } else {
       replacementError.textContent = error.message;
       replacementError.hidden = false;
@@ -441,6 +446,7 @@ async function confirmReplacement() {
     updateForm();
     updateReplacementActions();
     if (replacementDialog.open) replaceSession.focus();
+    else if (method === 'environment') verifyEmail.focus();
     else if (method === 'identifier') identifier.focus();
   }
 }

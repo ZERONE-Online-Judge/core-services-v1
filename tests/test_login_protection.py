@@ -150,24 +150,48 @@ def test_session_transfer_is_explicit_bound_one_time_and_revokes_all_service_tok
     endpoint = "/api/auth/session/replace"
     other_device = create_browser(SECOND_IP)
     assert other_device.post(endpoint, json=confirmation).status_code == 401
-    other_ip = create_browser(FIRST_IP)
-    other_ip.cookies.update(replacement.cookies)
-    assert other_ip.post(endpoint, json=confirmation, headers={"X-Forwarded-For": SECOND_IP}).status_code == 401
+    moved = create_browser(FIRST_IP, SECOND_UA)
+    moved.cookies.update(replacement.cookies)
     for service, scoped in service_tokens.items():
         assert service_call(old, settings, service, "access-token/introspect", {"access_token": scoped}).status_code == 200
 
-    confirmed = replacement.post(endpoint, json=confirmation)
+    confirmed = moved.post(endpoint, json=confirmation)
     assert confirmed.status_code == 200 and confirmed.json()["data"]["next"] == "https://editor.zoj.kr/workspace"
-    assert replacement.get("/api/account").status_code == 200
+    assert moved.get("/api/account").status_code == 200
     assert old.get("/api/account").status_code == 401
-    assert replacement.post(endpoint, json=confirmation).status_code == 401
+    assert moved.post(endpoint, json=confirmation).status_code == 401
     assert len(notice_rows(settings)) == 1
     for service, scoped in service_tokens.items():
         assert service_call(old, settings, service, "access-token/introspect", {"access_token": scoped}).status_code == 401
         assert service_call(old, settings, service, "session", {"session_token": token}).status_code == 401
-        assert service_call(replacement, settings, service, "session", {
-            "session_token": replacement.cookies.get(COOKIE),
+        assert service_call(moved, settings, service, "session", {
+            "session_token": moved.cookies.get(COOKIE),
         }).status_code == 200
+
+
+def test_password_only_transfer_still_requires_verification_after_network_change(login_system):
+    create_browser, settings = login_system
+    old = enrolled_browser(create_browser(), settings)
+    second_tab = create_browser()
+    second_tab.cookies.update(old.cookies)
+    second_tab.cookies.delete(COOKIE)
+    conflict = second_tab.post("/api/auth/password", json=CREDS)
+    assert conflict.status_code == 409, conflict.text
+    confirmation = {"transfer_id": conflict.json()["error"]["details"]["transfer_id"]}
+    endpoint = "/api/auth/session/replace"
+
+    moved = create_browser(SECOND_IP)
+    moved.cookies.update(second_tab.cookies)
+    blocked = moved.post(endpoint, json=confirmation, headers={"X-Forwarded-For": FIRST_IP})
+    assert blocked.status_code == 403
+    assert blocked.json()["error"]["code"] == "additional_verification_required"
+    assert moved.get("/api/account").status_code == 401
+    assert old.get("/api/account").status_code == 200
+    assert not notice_rows(settings)
+
+    assert second_tab.post(endpoint, json=confirmation).status_code == 200
+    assert second_tab.get("/api/account").status_code == 200
+    assert old.get("/api/account").status_code == 401
 
 
 def test_expired_and_replaced_session_proofs_leave_current_session_intact(login_system):
@@ -236,7 +260,10 @@ def test_passkey_proof_is_scoped_to_requested_account_and_can_confirm_an_unknown
     assert old.get("/api/account").status_code == 200
     assert not notice_rows(settings)
     confirmation = {"transfer_id": result.json()["error"]["details"]["transfer_id"]}
-    done = candidate.post("/api/auth/session/replace", json=confirmation)
+    moved = create_browser(FIRST_IP, SECOND_UA)
+    moved.cookies.update(candidate.cookies)
+    done = moved.post("/api/auth/session/replace", json=confirmation)
     assert done.status_code == 200 and done.json()["data"]["next"] == "https://problems.zoj.kr/practice"
+    assert moved.get("/api/account").status_code == 200
     assert old.get("/api/account").status_code == 401
     assert len(notice_rows(settings)) == 1
