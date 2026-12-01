@@ -707,6 +707,61 @@ def test_public_signup_requires_handle_and_keeps_destination(service):
     assert browser.get(account).status_code == 200
 
 
+def test_login_options_select_the_existing_account_method_or_signup(service):
+    browser, settings = service
+    otp_email = "code-only@example.org"
+    with connect(settings.database_path, write=True) as db:
+        db.executemany(
+            "INSERT INTO accounts(account_id,email,display_name,created_at,handle,password_hash) VALUES (?,?,?,?,?,?)",
+            [
+                ("password-user", EMAIL, "Password user", int(time.time()), "shared_user", hash_password(PASSWORD)),
+                ("otp-user", otp_email, "OTP user", int(time.time()), "otp_user", None),
+            ],
+        )
+
+    for identifier, method in [
+        (EMAIL.upper(), "password"),
+        (" SHARED_USER ", "password"),
+        (otp_email.upper(), "otp"),
+        ("OTP_USER", "otp"),
+        ("new-user@example.org", "signup"),
+    ]:
+        response = browser.post("/api/auth/login-options", headers=BROWSER, json={
+            "identifier": identifier, "client": "editor", "next": "/projects/8?view=edit#statement",
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["data"] == {"method": method}
+        assert response.headers["cache-control"] == "no-store"
+        assert "set-cookie" not in response.headers
+
+    unknown = browser.post("/api/auth/login-options", headers=BROWSER, json={"identifier": "unknown_handle"})
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "unknown_identifier"
+    display = browser.post("/api/auth/login-options", headers=BROWSER, json={"identifier": "display@score.zoj.kr"})
+    assert display.status_code == 422
+    assert display.json()["error"]["code"] == "presentation_login_required"
+    invalid = browser.post("/api/auth/login-options", headers=BROWSER, json={"identifier": "user@"})
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["code"] == "invalid_identifier"
+    with connect(settings.database_path) as db:
+        assert db.execute("SELECT count(*) FROM otp_challenges").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM accounts").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
+
+
+def test_login_options_requires_the_sso_origin_and_limits_account_lookups(service):
+    browser, _ = service
+    path = "/api/auth/login-options"
+    payload = {"identifier": "new-user@example.org"}
+    assert browser.post(path, json=payload).status_code == 403
+    assert browser.post(path, headers={"Origin": ORIGINS["editor"]}, json=payload).status_code == 403
+    for _ in range(20):
+        assert browser.post(path, headers=BROWSER, json=payload).status_code == 200
+    limit = browser.post(path, headers=BROWSER, json={"identifier": " NEW-USER@EXAMPLE.ORG "})
+    assert limit.status_code == 429
+    assert limit.json()["error"]["code"] == "rate_limited"
+
+
 def test_optional_signup_password_uses_fresh_one_time_email_proof(service):
     browser, settings = service
     prepare = "/api/account/onboarding"

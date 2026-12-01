@@ -52,6 +52,7 @@ const savedPanel = document.querySelector('#remembered-identifier-panel');
 const savedList = document.querySelector('#remembered-identifier-list');
 const savedClear = document.querySelector('#remembered-identifier-clear');
 const rememberedKey = 'zoj.sso.login-identifiers.v1';
+const signupHandoffKey = 'zoj.sso.signup-handoff.v1';
 const rememberedLimit = 5;
 const resendDelaySeconds = 10;
 const sessionDate = new Intl.DateTimeFormat('ko-KR', {
@@ -75,6 +76,7 @@ if (signup) {
 }
 
 let method = 'identifier';
+let passwordAvailable = null;
 let busy = false;
 let passkeyEnabled = false;
 let recoveringPassword = false;
@@ -104,6 +106,31 @@ function normalizeIdentifier(value) {
 function normalizeRemembered(value) {
   const normalized = normalizeIdentifier(value);
   return normalized.endsWith('@score.zoj.kr') ? '' : normalized;
+}
+
+function takeSignupEmail() {
+  try {
+    const handoff = JSON.parse(sessionStorage.getItem(signupHandoffKey));
+    sessionStorage.removeItem(signupHandoffKey);
+    if (handoff?.path === location.pathname + location.search) {
+      const email = normalizeIdentifier(handoff.email);
+      return email.includes('@') ? email : '';
+    }
+  } catch {
+    // The signup form is still usable when storage is unavailable.
+  }
+  return '';
+}
+
+function openSignup(email) {
+  const path = accountRoute('/signup');
+  try {
+    sessionStorage.setItem(signupHandoffKey, JSON.stringify({ path, email }));
+  } catch {
+    // The user can enter an email on the signup page.
+  }
+  navigating = true;
+  location.assign(path);
 }
 
 function readRemembered(fallback = { enabled: false, identifiers: [] }) {
@@ -303,7 +330,7 @@ function updateForm() {
     const choice = button.dataset.method;
     button.hidden = choice === method ||
       (choice === 'passkey' && !passkeyEnabled) ||
-      (choice === 'password' && verificationRequired);
+      (choice === 'password' && (verificationRequired || passwordAvailable === false));
     button.disabled = busy;
     button.setAttribute('aria-pressed', String(choice === method));
   }
@@ -409,6 +436,7 @@ function resetLogin(message = '', error = false) {
   pendingTransfer = undefined;
   if (replacementDialog.open) replacementDialog.close();
   challenge = undefined;
+  passwordAvailable = null;
   verificationRequired = false;
   code.value = '';
   clearInterval(timer);
@@ -468,7 +496,7 @@ async function run(action) {
     await action();
   } catch (error) {
     const message = error.name === 'NotAllowedError' ? '패스키 인증을 완료하지 못했습니다.' : error.message;
-    if (error.code === 'invalid_identifier') {
+    if (['invalid_identifier', 'unknown_identifier', 'presentation_login_required'].includes(error.code)) {
       changeMethod('identifier');
       showIdentifierError(message);
       identifier.focus();
@@ -524,9 +552,10 @@ function finishOtp(result) {
   finish(enrollment);
 }
 
-function startPassword() {
+function chooseLoginMethod({ preferOtp = false } = {}) {
   if (busy || !identifier.value.trim()) return;
-  if (!normalizeIdentifier(identifier.value)) {
+  const account = normalizeIdentifier(identifier.value);
+  if (!account) {
     const message = identifier.value.includes('@')
       ? '올바른 이메일 주소를 입력해 주세요.'
       : '올바른 이메일 또는 아이디를 입력해 주세요.';
@@ -534,34 +563,50 @@ function startPassword() {
     identifier.focus();
     return;
   }
-  showIdentifierError('');
+  void run(async () => {
+    const options = await api('/api/auth/login-options', { method: 'POST', body: requestBody() });
+    if (options.method === 'signup') {
+      openSignup(account);
+    } else if (options.method === 'password' || options.method === 'otp') {
+      passwordAvailable = options.method === 'password';
+      if (passwordAvailable && !preferOtp) showPassword();
+      else await requestOtp();
+    } else {
+      throw new Error('로그인 방식을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    }
+  });
+}
+
+function showPassword() {
   changeMethod('password');
   password.focus();
 }
 
-function startOtp({ resending = false, recoverPassword = false } = {}) {
+async function requestOtp({ resending = false, recoverPassword = false } = {}) {
   if (!resending && challenge && secondsUntil(challenge.expiresAt)) {
     recoveringPassword = recoverPassword;
     changeMethod('otp');
     code.focus();
     return;
   }
-  void run(async () => {
-    const response = await api('/api/auth/otp/request', { method: 'POST', body: requestBody() });
-    const now = Date.now();
-    challenge = {
-      id: response.challenge_id,
-      expiresAt: now + response.expires_in * 1000,
-      resendAt: now + resendDelaySeconds * 1000,
-    };
-    code.value = '';
-    recoveringPassword = recoverPassword;
-    changeMethod('otp');
-    if (response.demo_code) notice('로컬 테스트 인증 코드 ' + response.demo_code);
-    clearInterval(timer);
-    timer = setInterval(updateClock, 1000);
-    code.focus();
-  });
+  const response = await api('/api/auth/otp/request', { method: 'POST', body: requestBody() });
+  const now = Date.now();
+  challenge = {
+    id: response.challenge_id,
+    expiresAt: now + response.expires_in * 1000,
+    resendAt: now + resendDelaySeconds * 1000,
+  };
+  code.value = '';
+  recoveringPassword = recoverPassword;
+  changeMethod('otp');
+  if (response.demo_code) notice('로컬 테스트 인증 코드 ' + response.demo_code);
+  clearInterval(timer);
+  timer = setInterval(updateClock, 1000);
+  code.focus();
+}
+
+function startOtp(options) {
+  void run(() => requestOtp(options));
 }
 
 function startPasskey() {
@@ -583,7 +628,7 @@ form.addEventListener('submit', (event) => {
   if (submit.disabled) return;
   if (method === 'identifier') {
     if (signup) startOtp();
-    else startPassword();
+    else chooseLoginMethod();
   } else if (method === 'passkey') {
     startPasskey();
   } else if (method === 'password') {
@@ -608,8 +653,11 @@ for (const button of methodButtons) {
     if (busy) return;
     const choice = button.dataset.method;
     if (choice === 'passkey') startPasskey();
-    else if (choice === 'otp') startOtp();
-    else startPassword();
+    else if (choice === 'otp') {
+      if (passwordAvailable === null) chooseLoginMethod({ preferOtp: true });
+      else startOtp();
+    } else if (passwordAvailable) showPassword();
+    else chooseLoginMethod();
   });
 }
 passkeyShortcut?.addEventListener('click', startPasskey);
@@ -697,7 +745,12 @@ window.addEventListener('storage', (event) => {
 });
 
 preference.checked = remembered.enabled;
-if (!signup) identifier.value ||= remembered.identifiers[0] || '';
+if (signup) {
+  const signupEmail = takeSignupEmail();
+  if (signupEmail) identifier.value = signupEmail;
+} else {
+  identifier.value ||= remembered.identifiers[0] || '';
+}
 updateForm();
 
 async function refreshBrowserConfiguration(initial = false) {

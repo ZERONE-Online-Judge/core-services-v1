@@ -731,6 +731,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             **({"demo_code": code} if settings.allow_demo_otp and email else {}),
         })
 
+    @app.post("/api/auth/login-options")
+    def login_options(payload: Identifier, request: Request):
+        require_origin(request)
+        destination(settings, payload.client, payload.next)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            rate_limit(db, f"login-options-address:{digest(remote_address(request))}",
+                       settings.auth_requests_per_address, 600, now)
+            email, account = identity_from_identifier(db, payload.identifier)
+            rate_limit(db, f"login-options-account:{digest(email or payload.identifier.strip().lower())}", 20, 300, now)
+
+        if email and email.endswith("@score.zoj.kr"):
+            fail(422, "presentation_login_required", "프레젠테이션 계정은 대회 서비스의 전용 로그인 화면을 이용해 주세요.")
+        if account is not None:
+            return envelope({"method": "password" if account["password_hash"] else "otp"})
+        if email:
+            return envelope({"method": "signup"})
+        fail(404, "unknown_identifier", "등록된 아이디를 찾지 못했습니다. 가입하려면 이메일을 입력해 주세요.")
+
     @app.post("/api/auth/otp/request")
     def request_login_otp(payload: Identifier, request: Request):
         return request_otp(
