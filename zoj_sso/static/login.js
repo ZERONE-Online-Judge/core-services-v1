@@ -1,4 +1,4 @@
-import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261201-login';
+import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261201-tab-resume';
 
 const form = document.querySelector('#sign-in');
 const signup = location.pathname === '/signup';
@@ -86,6 +86,9 @@ let browseAll = false;
 let activeIndex = -1;
 let visibleIdentifiers = [];
 let browserConfig;
+let checkingSession = false;
+let pendingSessionCheck = false;
+let navigating = false;
 
 function normalizeIdentifier(value) {
   if (typeof value !== 'string') return '';
@@ -448,6 +451,7 @@ async function confirmReplacement() {
     if (replacementDialog.open) replaceSession.focus();
     else if (method === 'environment') verifyEmail.focus();
     else if (method === 'identifier') identifier.focus();
+    if (pendingSessionCheck) void refreshBrowserConfiguration();
   }
 }
 
@@ -484,11 +488,13 @@ async function run(action) {
     } else if (method === 'passkey') {
       submit.focus();
     }
+    if (pendingSessionCheck) void refreshBrowserConfiguration();
   }
 }
 
 function finish(destination) {
   if (!signup) remember(identifier.value);
+  navigating = true;
   location.assign(destination);
 }
 
@@ -691,13 +697,46 @@ window.addEventListener('storage', (event) => {
 preference.checked = remembered.enabled;
 if (!signup) identifier.value ||= remembered.identifiers[0] || '';
 updateForm();
-try {
-  browserConfig = await configuration();
-  if (browserConfig.return_to || browserConfig.client) {
-    returnLink.href = new URL('/', browserConfig.return_to ?? browserConfig.next).href;
+
+async function refreshBrowserConfiguration(initial = false) {
+  // Account replacement and password recovery require the user's current proof.
+  if (navigating || (!initial && (document.hidden || pendingTransfer || recoveringPassword))) return;
+  if (checkingSession || busy) {
+    pendingSessionCheck = true;
+    return;
   }
-  passkeyEnabled = !signup && browserConfig.passkeys && passkeysAvailable();
-  updateForm();
-} catch (error) {
-  notice(error.message, true);
+  checkingSession = true;
+  pendingSessionCheck = false;
+  try {
+    const config = await configuration({ resume: true });
+    if (navigating) return;
+    if (initial) {
+      browserConfig = config;
+      if (config.return_to || config.client) {
+        returnLink.href = new URL('/', config.return_to ?? config.next).href;
+      }
+      passkeyEnabled = !signup && config.passkeys && passkeysAvailable();
+      updateForm();
+    }
+    if (config.resume_to && !document.hidden && !pendingTransfer && !recoveringPassword) {
+      if (busy) {
+        pendingSessionCheck = true;
+      } else {
+        navigating = true;
+        location.replace(config.resume_to);
+      }
+    }
+  } catch (error) {
+    if (initial && !navigating) notice(error.message, true);
+  } finally {
+    checkingSession = false;
+    if (pendingSessionCheck && !busy) void refreshBrowserConfiguration();
+  }
 }
+
+window.addEventListener('focus', () => void refreshBrowserConfiguration());
+document.addEventListener('visibilitychange', () => void refreshBrowserConfiguration());
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) void refreshBrowserConfiguration();
+});
+await refreshBrowserConfiguration(true);

@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import mimetypes
+import posixpath
 import secrets
 import sqlite3
 import time
@@ -296,7 +297,11 @@ def destination(settings: Settings, client: str | None, path: str | None) -> str
     origin = browser_origin(settings, client)
     if not origin:
         fail(400, "unknown_client", "등록되지 않은 서비스입니다.")
-    return origin + safe_path(path)
+    target = safe_path(path)
+    route = posixpath.normpath(unquote(urlsplit(target).path)).lower()
+    if route.split("/", 2)[1] in {"login", "signup"}:
+        target = "/"
+    return origin + target
 
 
 def browser_return(settings: Settings, client: str | None, target: str) -> str:
@@ -475,7 +480,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             frame_ancestor = "'none'"
             response.headers["X-Frame-Options"] = "DENY"
         if not request.url.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "no-store"
+            response.headers["Cache-Control"] = "private, no-store" if request.url.path == "/api/browser" else "no-store"
             response.headers["Content-Security-Policy"] = (
                 f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {frame_ancestor}; form-action 'self'"
             )
@@ -620,14 +625,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(STATIC / "contact.html")
 
     @app.get("/api/browser")
-    def browser_configuration(client: str | None = None, next: str | None = None):
+    def browser_configuration(
+        request: Request, client: str | None = None, next: str | None = None, resume: bool = False,
+    ):
         target = destination(settings, client, next)
-        return envelope({
+        data = {
             "next": target,
             "return_to": browser_return(settings, client, target),
             "client": client,
             "passkeys": bool(settings.passkey_rp_id),
-        })
+        }
+        if resume:
+            data["resume_to"] = None
+            token = request.cookies.get(COOKIE)
+            if token:
+                with connect(settings.database_path) as db:
+                    account = session_for_token(db, token, int(time.time()))
+                if account:
+                    data["resume_to"] = target if account["handle"] else registration_route(settings, target)
+        return envelope(data)
 
     @app.get("/api/header-session")
     def header_session(request: Request, response: Response):

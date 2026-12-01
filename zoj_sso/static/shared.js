@@ -21,10 +21,11 @@ export async function api(path, { method = 'GET', body } = {}) {
   return result.data;
 }
 
-export function configuration() {
+export function configuration({ resume = false } = {}) {
   const values = new URLSearchParams();
   if (client) values.set('client', client);
   if (next) values.set('next', next);
+  if (resume) values.set('resume', 'true');
   return api('/api/browser?' + values);
 }
 

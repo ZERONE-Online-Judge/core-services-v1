@@ -778,6 +778,42 @@ def test_browser_and_backchannel_trust_boundaries(service):
     assert browser.get("/login?next=%2Faccount%3Fsection%3Dpassword", follow_redirects=False).headers["location"] == "/account?section=password"
 
 
+def test_open_login_resumes_a_shared_browser_session_at_the_safe_destination(service):
+    browser, settings = service
+    path = "/sso/return?moveTo=%2Fcontests%2F19%3Ftab%3Dproblems%23task"
+    params = {"client": "contest", "next": path, "resume": "true"}
+    anonymous = browser.get("/api/browser", params=params)
+    assert anonymous.json()["data"]["resume_to"] is None
+    assert anonymous.headers["cache-control"] == "private, no-store"
+
+    otp(browser, client="editor", path="/projects")
+    token = browser.cookies.get(COOKIE)
+    enrollment = browser.get("/api/browser", params=params).json()["data"]["resume_to"]
+    assert urlsplit(enrollment).path == "/register-id"
+    assert parse_qs(urlsplit(enrollment).query) == {"client": ["contest"], "next": [path]}
+
+    set_handle(browser, "cross_tab_user")
+    active = browser.get("/api/browser", params=params)
+    assert active.json()["data"]["resume_to"] == ORIGINS["contest"] + path
+    assert active.headers["cache-control"] == "private, no-store"
+    assert "set-cookie" not in active.headers
+    assert browser.cookies.get(COOKIE) == token
+    assert "resume_to" not in browser.get("/api/browser", params={"client": "contest"}).json()["data"]
+
+    for target in (None, "//elsewhere.example", "/login?moveTo=//elsewhere.example", "/entry/../%6cogin/", "/SIGNUP"):
+        home = browser.get("/api/browser", params=params | {"next": target})
+        assert home.json()["data"]["resume_to"] == ORIGINS["contest"] + "/"
+    assert browser.get("/login", params={"client": "contest", "next": "/login"}, follow_redirects=False).headers["location"] == ORIGINS["contest"] + "/"
+    account = browser.get("/api/browser", params={"resume": "true", "next": "/account?section=password#password"})
+    assert account.json()["data"]["resume_to"] == "/account?section=password#password"
+    assert browser.get("/api/browser", params={"client": "home", "resume": "true"}).json()["data"]["resume_to"] == settings.home_origin + "/"
+
+    with connect(settings.database_path, write=True) as db:
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+        db.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) - 1,))
+    assert browser.get("/api/browser", params=params).json()["data"]["resume_to"] is None
+
+
 def test_header_session_reports_only_minimal_registered_account(service):
     browser, settings = service
     response = browser.get("/api/header-session", headers=service_auth("contest"))
