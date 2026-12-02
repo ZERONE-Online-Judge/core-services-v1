@@ -1,6 +1,12 @@
 # Core VM 전환
 
-Contest와 Editor의 SSO·메일, Admin, 공용 Judge를 Core VM에서 관리합니다. SSO 전환과 공용 채점 전환은 각각 검증하고 배포할 수 있습니다. Problems를 추가할 때는 서비스의 주소와 키를 등록한 뒤 같은 검사 도구에 `--services contest editor problems`를 전달합니다.
+Contest와 Editor의 SSO·메일, Admin, 공용 Judge를 Core VM에서 관리합니다. SSO 전환과 공용 채점 전환은 각각 검증하고 배포할 수 있습니다. Problems를 추가할 때는 서비스의 주소와 키를 등록하고 공통 환경 파일에 `CORE_ACTIVE_SERVICES=contest,editor,problems`를 함께 설정합니다. 이후 SSO·Judge 범위별 배포 검사도 자동으로 세 서비스의 주소·키가 모두 등록됐는지 확인합니다.
+
+이 값이 없으면 기존 운영 구성과 같이 `contest,editor`를 검사합니다. 쉼표로 구분한 값은
+`contest`, `editor`, `problems` 중 하나 이상이어야 하며 빈 값이나 알 수 없는 서비스는 거절합니다.
+명시적인 `--services contest editor problems` 옵션은 환경 파일과 프로세스 환경보다 우선합니다.
+세 서비스를 활성화한 환경에서 일부 서비스의 주소·키가 누락되거나 불필요한 등록이 있으면
+기존과 같이 검사가 실패합니다. 이 옵션은 서비스 등록 검증을 끄는 설정이 아닙니다.
 
 ## VM과 HTTPS 주소
 

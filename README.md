@@ -6,6 +6,10 @@ ZOJ Contest, Editor, Problems의 공통 계정과 로그인 세션을 별도 VM�
 
 `.env.example`은 Contest·Editor·Admin의 기본 운영 주소와 환경 변수 형식을 담고 있습니다. `SSO_SIGNING_KEY`, `SSO_ADMIN_CLIENT_SECRET`, `SSO_CLIENT_SECRETS`의 서비스 키는 각각 다른 32자 이상의 난수로 발급합니다. 각 서비스에는 해당 서비스의 키만 설정합니다. 운영에서 처음 전환할 때는 [Core VM 전환 절차](docs/core-vm-cutover.md)를 따라 계정 이관과 각 연결을 확인합니다.
 
+Problems를 운영에 연결하면 환경 파일의 `CORE_ACTIVE_SERVICES`도
+`contest,editor,problems`로 지정합니다. 배포 전 검사는 활성 서비스와 실제 SSO·Judge 등록을
+정확히 대조하며, 이 값을 지정하지 않은 기존 환경은 `contest,editor`를 유지합니다.
+
 ```sh
 cp .env.example .env
 chmod 600 .env

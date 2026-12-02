@@ -1,11 +1,13 @@
 """Validate production Core settings before changing any service routes."""
 
 import argparse
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 from pydantic_settings import SettingsError
+from dotenv import dotenv_values
 
 from zoj_judge.settings import SERVICES, Settings as JudgeSettings
 from zoj_sso.mail import configured as mail_configured
@@ -47,18 +49,42 @@ def judge_cutover_errors(judge, services):
     return errors
 
 
+def active_services(explicit, environment_file):
+    if explicit is not None:
+        return set(explicit)
+    if "CORE_ACTIVE_SERVICES" in os.environ:
+        configured = os.environ["CORE_ACTIVE_SERVICES"]
+    elif environment_file is not None:
+        values = dotenv_values(environment_file, interpolate=False)
+        if "CORE_ACTIVE_SERVICES" not in values:
+            return {"contest", "editor"}
+        configured = values["CORE_ACTIVE_SERVICES"]
+    else:
+        return {"contest", "editor"}
+    entries = [value.strip() for value in configured.split(",")] if isinstance(configured, str) else []
+    if not entries or any(not value or value not in SERVICES for value in entries):
+        raise ValueError("CORE_ACTIVE_SERVICES must be a nonempty comma-separated subset of contest, editor, problems.")
+    return set(entries)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, help="Load a local environment file outside Compose.")
     parser.add_argument("--scope", choices=("all", "sso", "judge"), default="all",
                         help="Validate the entire stack, SSO and mail, or Judge.")
-    parser.add_argument("--services", nargs="+", choices=SERVICES, default=["contest", "editor"])
+    parser.add_argument("--services", nargs="+", choices=SERVICES,
+                        help="Override CORE_ACTIVE_SERVICES for this check; defaults to contest and editor when unset.")
     options = parser.parse_args()
     if options.env_file is not None and not options.env_file.is_file():
         parser.error("The selected environment file does not exist.")
 
     errors = []
-    services = set(options.services)
+    try:
+        services = active_services(options.services, options.env_file)
+    except ValueError as error:
+        parser.exit(1, str(error) + "\n")
+    except OSError:
+        parser.exit(1, "The active Core service configuration could not be read.\n")
     checks = (
         ("sso", "SSO", IdentitySettings, sso_cutover_errors),
         ("judge", "Judge", JudgeSettings, judge_cutover_errors),
