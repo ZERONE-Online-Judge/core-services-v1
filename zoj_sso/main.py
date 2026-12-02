@@ -160,6 +160,10 @@ class SessionToken(Payload):
     session_token: str = Field(min_length=1, max_length=512)
 
 
+class AuthorAccess(Payload):
+    account_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class UserDirectoryRequest(SessionToken):
     search: str = Field(default="", max_length=254)
     limit: int = Field(default=30, ge=1, le=100)
@@ -1728,6 +1732,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 db.execute("DELETE FROM login_transfers WHERE account_id = ?", (account["account_id"],))
                 record_account_activity(db, account["account_id"], "passkey_removed", now)
             return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
+
+    @app.post("/api/services/{client}/admin-access")
+    def service_admin_access(client: str, payload: SessionToken, request: Request):
+        require_client(client, request)
+        if client != "problems":
+            fail(403, "service_access_denied", "문제집 운영 권한 확인 전용 경로입니다.")
+        with connect(settings.database_path) as db:
+            # Authorization must not link this service or issue user tokens.
+            # A read transaction also keeps the account and live grants coherent.
+            db.execute("PRAGMA query_only = ON")
+            db.execute("BEGIN")
+            actor = registered_operator(db, payload.session_token, int(time.time()))
+            if actor["suspended_at"] is not None:
+                raise SsoError(401, **suspension_error(actor["suspension_reason"]))
+            scopes = admin_identity.account_permissions(db, actor, master_email)
+            return envelope({
+                "account_id": actor["account_id"],
+                "is_service_master": is_canonical_master(actor, master_email),
+                "can_access_admin": True,
+                "permissions": [scope for scope in scopes if scope.startswith("problems.")],
+            })
+
+    @app.post("/api/services/{client}/author-access")
+    def service_author_access(client: str, payload: AuthorAccess, request: Request):
+        # This directory lookup is only for an already authenticated Problems
+        # author or an Editor-signed author delegation. Administrator mutations
+        # still require admin-access with the actual active SSO session.
+        require_client(client, request)
+        if client != "problems":
+            fail(403, "service_access_denied", "문제집 작성자 권한 확인 전용 경로입니다.")
+        with connect(settings.database_path) as db:
+            db.execute("PRAGMA query_only = ON")
+            db.execute("BEGIN")
+            account = existing_account(db, payload.account_id)
+            if account is None:
+                account_missing()
+            if account["suspended_at"] is not None:
+                raise SsoError(401, **suspension_error(account["suspension_reason"]))
+            scopes = admin_identity.account_permissions(db, account, master_email)
+            return envelope({
+                "account_id": account["account_id"],
+                "is_service_master": is_canonical_master(account, master_email),
+                "can_access_admin": admin_identity.can_access_admin(db, account, master_email),
+                "permissions": [scope for scope in scopes if scope.startswith("problems.")],
+            })
 
     @app.post("/api/services/{client}/session")
     def service_session(client: str, payload: ClientSession, request: Request):

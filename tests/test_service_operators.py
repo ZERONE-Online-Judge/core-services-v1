@@ -286,6 +286,117 @@ def test_judge_permission_authority_and_shared_asset_cors(system):
         assert "Access-Control-Allow-Origin" not in browser.get(asset, headers={"Origin": "https://foreign.example.org"}).headers
 
 
+PROBLEM_SCOPES = {
+    "problems.content.view", "problems.content.update", "problems.judge.view", "problems.judge.update", "problems.rejudge",
+}
+
+
+def test_problem_grants_are_explicit_and_admin_access_is_read_only(system):
+    browser, settings = system
+    _, owner_token = master(browser, settings)
+    delegated, token = create_user(browser, "problem-operator@example.org", "problem_operator")
+    legacy_scopes = ["problems.review.view", "problems.review.decide"]
+    assert admin(browser, f"operators/{delegated}/set", owner_token, permissions=legacy_scopes).status_code == 200
+    catalog = admin(browser, "permissions", owner_token).json()["data"]["permissions"]
+    assert PROBLEM_SCOPES <= {item["code"] for item in catalog}
+
+    def snapshot():
+        with connect(settings.database_path) as db:
+            return tuple(db.iterdump())
+
+    before = snapshot()
+    for _ in range(2):
+        response = service(browser, "problems", "admin-access", session_token=token)
+        assert response.status_code == 200, response.text
+        assert response.json()["data"] == {
+            "account_id": delegated, "is_service_master": False, "can_access_admin": True,
+            "permissions": sorted(legacy_scopes),
+        }
+    assert snapshot() == before  # No client link, tokens, activity or session touches.
+
+    for scope in sorted(PROBLEM_SCOPES):
+        assert admin(browser, f"operators/{delegated}/set", owner_token, permissions=[scope, "users.view"]).status_code == 200
+        assert service(browser, "problems", "admin-access", session_token=token).json()["data"]["permissions"] == [scope]
+    access = service(browser, "problems", "admin-access", session_token=owner_token).json()["data"]
+    assert access["is_service_master"] and PROBLEM_SCOPES <= set(access["permissions"])
+    assert all(scope.startswith("problems.") for scope in access["permissions"])
+
+    assert admin(browser, f"operators/{delegated}/remove", owner_token).status_code == 200
+    assert service(browser, "problems", "admin-access", session_token=token).status_code == 403
+
+
+def test_problem_admin_access_requires_service_and_live_unsuspended_session(system):
+    browser, settings = system
+    _, owner_token = master(browser, settings)
+    delegated, token = create_user(browser, "problem-auditor@example.org", "problem_auditor")
+    assert admin(browser, f"operators/{delegated}/set", owner_token, permissions=["problems.judge.view"]).status_code == 200
+    path = "/api/services/problems/admin-access"
+    assert browser.post(path, json={"session_token": token}).status_code == 401
+    assert browser.post(path, json={"session_token": token}, headers={"Authorization": "Bearer " + ADMIN_KEY}).status_code == 401
+    assert service(browser, "editor", "admin-access", session_token=token).status_code == 403
+    assert service(browser, "problems", "admin-access", session_token="missing").status_code == 401
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET suspended_at = 1, suspension_reason = ? WHERE account_id = ?", (REASON, delegated))
+    # Even a retained historical session cannot bypass the account's flag.
+    assert_suspended(service(browser, "problems", "admin-access", session_token=token))
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET suspended_at = NULL, suspension_reason = NULL WHERE account_id = ?", (delegated,))
+    assert admin(browser, f"users/{delegated}/suspend", owner_token, reason=REASON, confirm=True).status_code == 200
+    assert_suspended(service(browser, "problems", "admin-access", session_token=token))
+
+
+def test_problem_admin_access_cannot_refresh_an_expired_session(system):
+    browser, settings = system
+    _, owner_token = master(browser, settings)
+    delegated, token = create_user(browser, "expired-problem@example.org", "expired_problem")
+    assert admin(browser, f"operators/{delegated}/set", owner_token, permissions=["problems.content.update"]).status_code == 200
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE sessions SET expires_at = 1 WHERE account_id = ?", (delegated,))
+    with connect(settings.database_path) as db:
+        before = tuple(db.iterdump())
+    assert service(browser, "problems", "admin-access", session_token=token).status_code == 401
+    with connect(settings.database_path) as db:
+        assert tuple(db.iterdump()) == before
+
+
+def test_problem_author_directory_is_read_only_and_does_not_grant_execution(system):
+    browser, settings = system
+    owner, owner_token = master(browser, settings)
+    author, _ = create_user(browser, USER, "problem_author")
+    operator, _ = create_user(browser, "operator@example.org", "problem_editor")
+    assert admin(browser, f"operators/{operator}/set", owner_token,
+                 permissions=["problems.judge.update", "users.view"]).status_code == 200
+    with connect(settings.database_path) as db:
+        before = list(db.iterdump())
+    for _ in range(2):
+        normal = service(browser, "problems", "author-access", account_id=author)
+        assert normal.status_code == 200
+        assert normal.json()["data"] == {"account_id": author, "is_service_master": False,
+                                         "can_access_admin": False, "permissions": []}
+        delegated = service(browser, "problems", "author-access", account_id=operator)
+        assert delegated.json()["data"]["permissions"] == ["problems.judge.update"]
+        canonical = service(browser, "problems", "author-access", account_id=owner).json()["data"]
+        assert canonical["is_service_master"] and "problems.content.update" in canonical["permissions"]
+        assert all(scope.startswith("problems.") for scope in canonical["permissions"])
+    with connect(settings.database_path) as db:
+        assert list(db.iterdump()) == before
+    # A directory result cannot replace a live session at execution endpoints.
+    assert service(browser, "problems", "admin-access", session_token=author).status_code == 401
+    assert admin(browser, f"operators/{operator}/remove", owner_token).status_code == 200
+    assert service(browser, "problems", "author-access", account_id=operator).json()["data"]["permissions"] == []
+
+
+def test_problem_author_directory_rejects_untrusted_clients_and_suspended_accounts(system):
+    browser, settings = system
+    _, owner_token = master(browser, settings)
+    author, _ = create_user(browser, USER, "suspended_author")
+    assert browser.post("/api/services/problems/author-access", json={"account_id": author}).status_code == 401
+    assert service(browser, "editor", "author-access", account_id=author).status_code == 403
+    assert service(browser, "problems", "author-access", account_id="missing").status_code == 404
+    assert admin(browser, f"users/{author}/suspend", owner_token, reason=REASON, confirm=True).status_code == 200
+    assert_suspended(service(browser, "problems", "author-access", account_id=author))
+
+
 def test_admin_can_read_canonical_avatar_choices_without_credentials(system):
     browser, settings = system
     origin = settings.client_origins["admin"]

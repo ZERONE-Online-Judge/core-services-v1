@@ -21,7 +21,10 @@ _GROUPS = {
              "judge.policy.update": "채점 대기열 정책 수정", "judge.job.cancel": "채점 작업 취소"},
     "문의": {"inquiries.view": "문의 조회", "inquiries.update": "문의 답변"},
     "에디터": {"editor.projects.view": "에디터 프로젝트 조회"},
-    "문제집": {"problems.review.view": "문제 검토 보기", "problems.review.decide": "문제 검토 결정"},
+    "문제집": {"problems.review.view": "문제 검토 보기", "problems.review.decide": "문제 검토 결정",
+              "problems.content.view": "공개 문제 지문 조회", "problems.content.update": "공개 문제 지문 수정",
+              "problems.judge.view": "테스트·채점 설정 조회", "problems.judge.update": "테스트·채점 설정 수정",
+              "problems.rejudge": "문제 제출 재채점"},
 }
 PERMISSION_CATALOG = tuple({"code": code, "label": label, "group": group}
                            for group, items in _GROUPS.items() for code, label in items.items())
