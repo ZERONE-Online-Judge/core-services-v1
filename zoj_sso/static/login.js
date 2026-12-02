@@ -1,4 +1,4 @@
-import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261201-account-suspension';
+import { accountRoute, api, client, configuration, credentialJson, next, notice, passkeysAvailable, requestOptions } from './shared.js?v=20261202-profile-photo';
 import { currentDeviceType, renderDeviceIcons } from './session-device.js?v=20261202-current-device';
 
 const form = document.querySelector('#sign-in');

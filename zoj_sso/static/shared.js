@@ -7,11 +7,12 @@ export const client = query.get('client');
 export const next = query.get('next');
 
 export async function api(path, { method = 'GET', body } = {}) {
+  const binary = body instanceof Blob;
   const response = await fetch(path, {
     method,
     credentials: 'same-origin',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? {} : { 'Content-Type': binary ? body.type : 'application/json' },
+    body: body === undefined ? undefined : binary ? body : JSON.stringify(body),
   });
   const result = await response.json();
   if (!response.ok) {

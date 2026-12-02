@@ -4,6 +4,7 @@ import json
 import sqlite3
 
 from .store import is_canonical_master
+from .avatars import DEFAULT_ORIGIN, avatar_url
 
 _GROUPS = {
     "관리자 홈": {"overview.view": "운영 현황 보기", "analytics.view": "통계 보기"},
@@ -43,19 +44,21 @@ def can_access_admin(db: sqlite3.Connection, account: sqlite3.Row, master_email:
                 and account_permissions(db, account, master_email))
 
 
-def operator(db: sqlite3.Connection, account: sqlite3.Row, master_email: str) -> dict:
+def operator(db: sqlite3.Connection, account: sqlite3.Row, master_email: str,
+             avatar_origin: str = DEFAULT_ORIGIN) -> dict:
     return {**{key: account[key] for key in ("account_id", "email", "display_name", "handle")},
             "permissions": grants(db, account["account_id"]), "suspended": account["suspended_at"] is not None,
-            "can_access_admin": can_access_admin(db, account, master_email)}
+            "can_access_admin": can_access_admin(db, account, master_email),
+            "avatar_emoji": account["avatar_emoji"], "avatar_url": avatar_url(account, avatar_origin)}
 
 
-def list_operators(db: sqlite3.Connection, master_email: str) -> dict:
+def list_operators(db: sqlite3.Connection, master_email: str, avatar_origin: str = DEFAULT_ORIGIN) -> dict:
     rows = db.execute("""
         SELECT a.* FROM accounts AS a WHERE a.email != ? AND EXISTS (
             SELECT 1 FROM service_operator_grants AS g WHERE g.account_id = a.account_id
         ) ORDER BY a.email, a.account_id
     """, (master_email,)).fetchall()
-    items = [operator(db, row, master_email) for row in rows]
+    items = [operator(db, row, master_email, avatar_origin) for row in rows]
     return {"items": items, "total_count": len(items)}
 
 
@@ -65,7 +68,8 @@ def set_grants(db: sqlite3.Connection, account_id: str, permissions: set[str]) -
                    ((account_id, permission) for permission in sorted(permissions)))
 
 
-def lookup_accounts(db: sqlite3.Connection, search: str, limit: int, master_email: str) -> dict:
+def lookup_accounts(db: sqlite3.Connection, search: str, limit: int, master_email: str,
+                    avatar_origin: str = DEFAULT_ORIGIN) -> dict:
     search = search.strip().lower()
     if not search:
         return {"items": [], "total_count": 0}
@@ -75,12 +79,13 @@ def lookup_accounts(db: sqlite3.Connection, search: str, limit: int, master_emai
     params = (substring,) * len(fields)
     count = db.execute(f"SELECT count(*) FROM accounts WHERE {predicate}", params).fetchone()[0]
     rows = db.execute(f"""
-        SELECT account_id,email,display_name,handle,is_service_master,suspended_at FROM accounts
+        SELECT account_id,email,display_name,handle,is_service_master,suspended_at,avatar_emoji,avatar_version FROM accounts
         WHERE {predicate}
         ORDER BY (account_id = ? OR email = ? OR handle = ?) DESC, email LIMIT ?
     """, (*params, search, search, search, limit))
     items = [{**{field: row[field] for field in fields}, "is_service_master": is_canonical_master(row, master_email),
               "can_access_admin": can_access_admin(db, row, master_email),
+              "avatar_emoji": row["avatar_emoji"], "avatar_url": avatar_url(row, avatar_origin),
               "suspended": row["suspended_at"] is not None} for row in rows]
     return {"items": items, "total_count": count}
 

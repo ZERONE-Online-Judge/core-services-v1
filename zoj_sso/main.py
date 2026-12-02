@@ -17,9 +17,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 from webauthn.helpers.exceptions import WebAuthnException
 
-from . import admin_identity, auth_mail, contact, login_security, mail, passkeys
+from . import admin_identity, auth_mail, avatars, contact, login_security, mail, passkeys
 from .credentials import (
     email_address,
     hash_password,
@@ -480,9 +481,10 @@ def require_handle_change_ready(account: sqlite3.Row, now: int):
              handle_change_available_at=available_at)
 
 
-def browser_account_data(db: sqlite3.Connection, account: sqlite3.Row, master_email: str):
+def browser_account_data(db: sqlite3.Connection, account: sqlite3.Row, master_email: str,
+                         avatar_origin: str = avatars.DEFAULT_ORIGIN):
     return {
-        **account_data(account, master_email),
+        **account_data(account, master_email, avatar_origin=avatar_origin),
         "can_access_admin": admin_identity.can_access_admin(db, account, master_email),
         "avatar_emoji": account["avatar_emoji"],
         "handle_change_available_at": handle_change_available_at(account),
@@ -506,6 +508,7 @@ def update_account(db: sqlite3.Connection, current: sqlite3.Row, changes: Profil
         avatar = changes.avatar_emoji
         if avatar is not None and avatar not in AVATAR_EMOJIS:
             fail(422, "invalid_avatar_emoji", "목록에서 이모지를 선택해 주세요.")
+        avatars.clear_photo(db, current["account_id"])
     try:
         db.execute(
             "UPDATE accounts SET handle = ?, display_name = ?, avatar_emoji = ? WHERE account_id = ?",
@@ -546,8 +549,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["X-Frame-Options"] = "DENY"
         if not request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "private, no-store" if request.url.path == "/api/browser" else "no-store"
+            if request.url.path.startswith("/api/public/avatars/") and response.status_code in {200, 304}:
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            images = "; img-src 'self' blob:" if request.url.path == "/account" else ""
             response.headers["Content-Security-Policy"] = (
-                f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {frame_ancestor}; form-action 'self'"
+                f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {frame_ancestor}; form-action 'self'{images}"
             )
         if request.url.path == CONTACT_PATH or request.url.path in {
             "/static/avatar-emoji.json",
@@ -618,7 +624,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def operator_session_data(db, account, *, session=False):
         scopes = admin_identity.account_permissions(db, account, master_email) if account["handle"] else []
-        return {**account_data(account, master_email, session=session), "permissions": scopes, "can_access_admin": bool(scopes),
+        return {**account_data(account, master_email, session=session, avatar_origin=settings.public_origin), "permissions": scopes, "can_access_admin": bool(scopes),
                 "can_manage_operators": bool(scopes) and is_canonical_master(account, master_email),
                 "membership_email": account["membership_email"] or account["email"]}
 
@@ -756,6 +762,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     return envelope({"signed_in": False, "handle_required": True})
             result = {"signed_in": True,
                       "account": {field: account[field] for field in ("account_id", "handle", "email", "avatar_emoji")}}
+            result["account"]["avatar_url"] = avatars.avatar_url(account, settings.public_origin)
             access = operator_session_data(db, account)
             result.update({key: access[key] for key in ("permissions", "can_access_admin", "can_manage_operators")})
             if not account["handle"]:
@@ -1030,7 +1037,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def browser_account(request: Request):
         with connect(settings.database_path) as db:
             row = current_session(db, request, int(time.time()))
-            return envelope(browser_account_data(db, row, master_email))
+            return envelope(browser_account_data(db, row, master_email, settings.public_origin))
 
     @app.post("/api/account/handle-availability")
     def browser_check_handle(payload: AccountHandle, request: Request):
@@ -1062,7 +1069,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             except sqlite3.IntegrityError:
                 fail(409, "handle_taken", "이미 사용 중인 아이디입니다.")
-            return envelope(browser_account_data(db, current_session(db, request, now), master_email))
+            return envelope(browser_account_data(db, current_session(db, request, now), master_email, settings.public_origin))
 
     @app.put("/api/account/profile")
     def browser_update_profile(payload: Profile, request: Request):
@@ -1071,7 +1078,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path, write=True) as db:
             row = current_session(db, request, now)
             update_account(db, row, payload)
-            return envelope(browser_account_data(db, current_session(db, request, now), master_email))
+            return envelope(browser_account_data(db, current_session(db, request, now), master_email, settings.public_origin))
+
+    @app.put("/api/account/avatar")
+    async def browser_upload_avatar(request: Request):
+        require_origin(request)
+        now = int(time.time())
+        with connect(settings.database_path, write=True) as db:
+            account = current_session(db, request, now)
+            rate_limit(db, f"avatar:{account['account_id']}", 6, 60, now)
+        content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if content_type not in avatars.FORMATS:
+            fail(415, "unsupported_avatar_type", "JPG, PNG, WebP 사진을 선택해 주세요.")
+        declared_size = request.headers.get("content-length")
+        if declared_size is not None and (not declared_size.isdecimal() or int(declared_size) > avatars.MAX_UPLOAD_BYTES):
+            fail(413, "avatar_file_size", "10MB 이하의 사진을 선택해 주세요.")
+        content = bytearray()
+        async for chunk in request.stream():
+            if len(content) + len(chunk) > avatars.MAX_UPLOAD_BYTES:
+                fail(413, "avatar_file_size", "10MB 이하의 사진을 선택해 주세요.")
+            content.extend(chunk)
+        try:
+            image = await run_in_threadpool(avatars.prepare_photo, bytes(content), content_type)
+        except avatars.AvatarError as error:
+            fail(error.status, error.code, error.message)
+        # A logout or suspension while a large image was decoded must invalidate the save.
+        with connect(settings.database_path, write=True) as db:
+            now = int(time.time())
+            account = current_session(db, request, now)
+            avatars.save_photo(db, account["account_id"], image, now)
+            return envelope(browser_account_data(db, current_session(db, request, now), master_email, settings.public_origin))
+
+    @app.api_route("/api/public/avatars/{account_id}/{version}.webp", methods=["GET", "HEAD"])
+    def public_avatar(
+        account_id: Annotated[str, PathParameter(min_length=1, max_length=128)],
+        version: Annotated[str, PathParameter(pattern=r"^[a-f0-9]{64}$")], request: Request,
+    ):
+        with connect(settings.database_path) as db:
+            photo = db.execute("SELECT image FROM account_avatars WHERE account_id = ? AND version = ?", (account_id, version)).fetchone()
+        if photo is None:
+            fail(404, "avatar_not_found", "프로필 사진을 찾을 수 없습니다.")
+        tag = f'"{version}"'
+        headers = {"ETag": tag, "Cross-Origin-Resource-Policy": "cross-origin"}
+        if tag in (value.strip() for value in request.headers.get("if-none-match", "").split(",")):
+            return Response(status_code=304, headers=headers)
+        if request.method == "HEAD":
+            return Response(headers={**headers, "Content-Length": str(len(photo["image"]))}, media_type="image/webp")
+        return Response(content=photo["image"], media_type="image/webp", headers=headers)
 
     def active_signup(db: sqlite3.Connection, account: sqlite3.Row, now: int) -> bool:
         return bool(db.execute(
@@ -1169,7 +1222,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         account = existing_account(db, account_id)
         return {**{key: account[key] for key in (
             "account_id", "email", "display_name", "handle", "avatar_emoji", "suspended_at", "suspension_reason",
-        )}, "suspended": account["suspended_at"] is not None, "is_service_master": is_canonical_master(account, master_email),
+        )}, "avatar_url": avatars.avatar_url(account, settings.public_origin),
+                "suspended": account["suspended_at"] is not None, "is_service_master": is_canonical_master(account, master_email),
                 "can_access_admin": admin_identity.can_access_admin(db, account, master_email)}
 
     AccountId = Annotated[str, PathParameter(min_length=1, max_length=128)]
@@ -1187,7 +1241,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
             master_operator(db, payload.session_token, int(time.time()))
-            return envelope(admin_identity.list_operators(db, master_email))
+            return envelope(admin_identity.list_operators(db, master_email, settings.public_origin))
 
     @app.post("/api/internal/admin/operators/{account_id}/set")
     def admin_set_operator(account_id: AccountId, payload: AdminOperatorGrants, request: Request):
@@ -1203,7 +1257,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 admin_identity.set_grants(db, account_id, scopes)
                 admin_identity.record_admin_change(db, actor["account_id"], account_id, "operator.permissions.set",
                                                    now, permissions=sorted(scopes))
-            return envelope(admin_identity.operator(db, subject, master_email))
+            return envelope(admin_identity.operator(db, subject, master_email, settings.public_origin))
 
     @app.post("/api/internal/admin/operators/{account_id}/remove")
     def admin_remove_operator(account_id: AccountId, payload: SessionToken, request: Request):
@@ -1227,6 +1281,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return envelope(list_accounts(
                 db, now=now, search=payload.search, limit=payload.limit, offset=payload.offset,
                 password=payload.password, passkey=payload.passkey, master_email=master_email,
+                avatar_origin=settings.public_origin,
             ))
 
     @app.post("/api/internal/admin/users/lookup")
@@ -1235,7 +1290,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
             registered_operator(db, payload.session_token, int(time.time()), *admin_identity.ACCOUNT_LOOKUP_PERMISSIONS)
-            return envelope(admin_identity.lookup_accounts(db, payload.search, payload.limit, master_email))
+            return envelope(admin_identity.lookup_accounts(db, payload.search, payload.limit, master_email, settings.public_origin))
 
     @app.post("/api/internal/admin/users/{account_id}")
     def admin_user(
@@ -1247,7 +1302,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
             registered_operator(db, payload.session_token, now, "users.view")
-            account = account_detail(db, account_id, now, master_email)
+            account = account_detail(db, account_id, now, master_email, avatar_origin=settings.public_origin)
             if account is None:
                 account_missing()
             return envelope(account)
@@ -1288,10 +1343,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     fail(422, "validation_error", "이름을 올바르게 입력해 주세요.")
                 if name != account["display_name"]:
                     changes["display_name"] = name
-            if "avatar_emoji" in payload.model_fields_set and payload.avatar_emoji != account["avatar_emoji"]:
+            if "avatar_emoji" in payload.model_fields_set:
                 if payload.avatar_emoji is not None and payload.avatar_emoji not in AVATAR_EMOJIS:
                     fail(422, "invalid_avatar_emoji", "목록에서 이모지를 선택해 주세요.")
                 changes["avatar_emoji"] = payload.avatar_emoji
+                avatars.clear_photo(db, account_id)
             if changes:
                 try:
                     fields = ", ".join(f"{key} = ?" for key in changes)
@@ -1796,7 +1852,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 row = existing_account(db, account_id)
             if not row:
                 account_missing()
-            return envelope({**account_data(row, master_email), "can_access_admin": admin_identity.can_access_admin(db, row, master_email),
+            return envelope({**account_data(row, master_email, avatar_origin=settings.public_origin), "can_access_admin": admin_identity.can_access_admin(db, row, master_email),
                              "membership_email": row["membership_email"] or row["email"],
                              "suspended": row["suspended_at"] is not None})
 

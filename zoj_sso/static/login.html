@@ -7,13 +7,14 @@
     <title>ZOJ SSO | 로그인</title>
     <link rel="icon" href="/static/logo.png" />
     <link rel="stylesheet" href="/static/login.css?v=20261201-login" />
-    <link rel="stylesheet" href="/static/header.css" />
-    <script type="module" src="/static/login.js?v=20261202-current-device"></script>
+    <link rel="stylesheet" href="/static/header.css?v=20261202-logo-return" />
+    <script type="module" src="/static/login.js?v=20261202-profile-photo"></script>
+    <script type="module" src="/static/sso-return.js?v=20261202-profile-photo"></script>
   </head>
   <body id="top">
     <header class="site-header">
       <div class="site-header-inner">
-        <div class="site-header-brand">
+        <a class="site-header-brand" data-sso-return-brand href="https://zoj.kr/" aria-label="ZOJ SSO · 돌아가기">
           <img
             class="site-brand-icon"
             src="/static/logo.png"
@@ -23,7 +24,7 @@
           />
           <span class="site-brand-name">ZOJ <span>SSO</span></span>
           <span class="site-brand-description">통합 로그인</span>
-        </div>
+        </a>
         <a class="site-return-link" id="login-return" href="https://zoj.kr/">
           <svg
             aria-hidden="true"

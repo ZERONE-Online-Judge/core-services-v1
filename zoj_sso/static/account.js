@@ -1,4 +1,6 @@
-import { accountRoute, api, configuration, credentialJson, passkeysAvailable, requestOptions } from './shared.js?v=20261201-account-suspension';
+import { accountRoute, api, configuration, credentialJson, passkeysAvailable, requestOptions } from './shared.js?v=20261202-profile-photo';
+import { renderAvatar } from './zoj-shared/v11/zoj-avatar.js';
+import { prepareAvatarPhoto } from './avatar-photo.js?v=20261202-profile-photo';
 import { watchHandleInput } from './handle-input.js';
 import './zoj-shared/v8/zoj-service-master-badge.js';
 
@@ -18,8 +20,23 @@ const avatarPreview = document.querySelector('#profile-avatar-preview');
 const avatarSample = document.querySelector('#avatar-sample');
 const avatarDialogStatus = document.querySelector('#avatar-dialog-status');
 const saveAvatar = document.querySelector('#save-avatar');
+const avatarSourceTabs = Array.from(document.querySelectorAll('.avatar-source-tabs [role="tab"]'));
+const avatarEmojiPanel = document.querySelector('#avatar-emoji-panel');
+const avatarPhotoPanel = document.querySelector('#avatar-photo-panel');
+const avatarPhotoPreview = document.querySelector('#avatar-photo-preview');
+const avatarPhotoFile = document.querySelector('#avatar-photo-file');
+const avatarPhotoDrop = document.querySelector('#avatar-photo-drop');
+const chooseAvatarPhoto = document.querySelector('#choose-avatar-photo');
+const resetAvatarPhoto = document.querySelector('#reset-avatar-photo');
 let savedAvatar = null;
+let savedAvatarUrl = null;
 let avatarChoiceLoad;
+let avatarMode = 'emoji';
+let selectedPhoto = null;
+let selectedPhotoUrl = null;
+let photoSequence = 0;
+let processingPhoto = false;
+let savingAvatar = false;
 
 const openHandle = document.querySelector('#open-handle');
 const handleDialog = document.querySelector('#handle-dialog');
@@ -83,9 +100,25 @@ async function withPending(buttons, targetStatus, action) {
   }
 }
 
-function displayPortrait(portrait, emoji) {
-  portrait.textContent = emoji || handle.textContent.charAt(0).toUpperCase();
-  portrait.dataset.emoji = String(Boolean(emoji));
+function displayPortrait(portrait, emoji, photoUrl = null) {
+  // Saved portraits use the same renderer as every service header.
+  renderAvatar(portrait, { avatar_url: photoUrl, avatar_emoji: emoji, handle: handle.textContent, email: email.textContent });
+  portrait.dataset.emoji = String(Boolean(emoji && !photoUrl));
+}
+
+function displayPhotoPreview(portrait, url) {
+  if (!url || !url.startsWith('blob:')) {
+    displayPortrait(portrait, savedAvatar, savedAvatarUrl);
+    return;
+  }
+  const image = document.createElement('img');
+  image.src = url;
+  image.alt = '';
+  image.width = image.height = 256;
+  image.className = 'avatar-local-photo';
+  portrait.replaceChildren(image);
+  portrait.dataset.emoji = 'false';
+  portrait.dataset.photo = 'true';
 }
 
 function displayProfile(profile) {
@@ -94,8 +127,9 @@ function displayProfile(profile) {
   document.querySelector('zoj-service-master-badge').hidden = profile.can_access_admin !== true && profile.is_service_master !== true;
   document.querySelector('#verification-email').textContent = profile.email;
   savedAvatar = profile.avatar_emoji ?? null;
+  savedAvatarUrl = profile.avatar_url ?? null;
   handleAvailableAt = profile.handle_change_available_at ?? null;
-  displayPortrait(avatarPreview, savedAvatar);
+  displayPortrait(avatarPreview, savedAvatar, savedAvatarUrl);
 }
 
 function buildAvatarChoices(categories) {
@@ -125,65 +159,174 @@ function buildAvatarChoices(categories) {
   avatarChoices.replaceChildren(fragment);
 }
 
-function showSavedAvatarChoice() {
-  const saved = savedAvatar ?? '';
-  for (const choice of avatarGroup.querySelectorAll('input[type="radio"]')) {
-    choice.checked = choice.value === saved;
-  }
-  displayPortrait(avatarSample, savedAvatar);
-  saveAvatar.disabled = true;
+function updateAvatarControls() {
+  const locked = savingAvatar || processingPhoto;
+  avatarGroup.disabled = savingAvatar || Boolean(avatarChoiceLoad);
+  for (const tab of avatarSourceTabs) tab.disabled = savingAvatar;
+  chooseAvatarPhoto.disabled = savingAvatar;
+  resetAvatarPhoto.disabled = savingAvatar;
+  closeAvatar.disabled = cancelAvatar.disabled = savingAvatar;
+  saveAvatar.disabled = locked || (avatarMode === 'photo'
+    ? !selectedPhoto
+    : Boolean(avatarChoiceLoad) || (!savedAvatarUrl && avatarForm.elements.avatar_emoji.value === (savedAvatar ?? '')));
+  avatarForm.setAttribute('aria-busy', String(locked));
+  resetAvatarPhoto.hidden = !selectedPhoto;
 }
 
-openAvatar.addEventListener('click', async () => {
-  status(profileStatus);
-  status(avatarDialogStatus);
-  showSavedAvatarChoice();
-  avatarDialog.showModal();
-  avatarGroup.scrollTop = 0;
+function updateAvatarSample() {
+  if (avatarMode === 'photo') {
+    displayPhotoPreview(avatarSample, selectedPhotoUrl);
+    displayPhotoPreview(avatarPhotoPreview, selectedPhotoUrl);
+  } else {
+    displayPortrait(avatarSample, avatarForm.elements.avatar_emoji.value || null);
+  }
+  updateAvatarControls();
+}
+
+function setAvatarMode(mode, focus = false) {
+  avatarMode = mode;
+  for (const tab of avatarSourceTabs) {
+    const selected = tab.id === `avatar-${mode}-tab`;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    if (selected && focus) tab.focus();
+  }
+  avatarEmojiPanel.hidden = mode !== 'emoji';
+  avatarPhotoPanel.hidden = mode !== 'photo';
+  updateAvatarSample();
+}
+
+function releaseSelectedPhoto() {
+  photoSequence += 1;
+  processingPhoto = false;
+  selectedPhoto = null;
+  if (selectedPhotoUrl) URL.revokeObjectURL(selectedPhotoUrl);
+  selectedPhotoUrl = null;
+  avatarPhotoFile.value = '';
+}
+
+async function loadAvatarChoices() {
   if (avatarChoices.childElementCount) return;
-  avatarGroup.disabled = true;
-  status(avatarDialogStatus, '이모지 목록을 불러오는 중입니다.');
   avatarChoiceLoad ??= fetch('/static/avatar-emoji.json').then((response) => {
     if (!response.ok) throw new Error();
     return response.json();
   }).then(buildAvatarChoices);
+  updateAvatarControls();
   try {
     await avatarChoiceLoad;
-    showSavedAvatarChoice();
-    status(avatarDialogStatus);
+    for (const choice of avatarGroup.querySelectorAll('input[type="radio"]')) choice.checked = choice.value === (savedAvatar ?? '');
   } catch {
-    status(avatarDialogStatus, '이모지 목록을 불러오지 못했습니다. 다시 열어 주세요.', true);
+    if (avatarDialog.open) status(avatarDialogStatus, '이모지 목록을 불러오지 못했습니다. 다시 열어 주세요.', true);
   } finally {
     avatarChoiceLoad = null;
-    avatarGroup.disabled = false;
+    updateAvatarControls();
   }
+}
+
+openAvatar.addEventListener('click', () => {
+  status(profileStatus);
+  status(avatarDialogStatus);
+  releaseSelectedPhoto();
+  for (const choice of avatarGroup.querySelectorAll('input[type="radio"]')) choice.checked = choice.value === (savedAvatar ?? '');
+  setAvatarMode(savedAvatarUrl ? 'photo' : 'emoji');
+  avatarDialog.showModal();
+  avatarGroup.scrollTop = 0;
+  void loadAvatarChoices();
 });
 
-for (const button of [closeAvatar, cancelAvatar]) {
-  button.addEventListener('click', () => avatarDialog.close());
-}
-avatarDialog.addEventListener('cancel', (event) => {
-  if (cancelAvatar.disabled) event.preventDefault();
-});
-avatarForm.addEventListener('change', () => {
-  const choice = avatarForm.elements.avatar_emoji.value;
-  displayPortrait(avatarSample, choice);
-  saveAvatar.disabled = choice === (savedAvatar ?? '');
-  status(avatarDialogStatus);
-});
-avatarForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  void withPending([saveAvatar, closeAvatar, cancelAvatar], avatarDialogStatus, async () => {
-    const avatar_emoji = avatarForm.elements.avatar_emoji.value || null;
-    avatarGroup.disabled = true;
-    try {
-      displayProfile(await api('/api/account/profile', { method: 'PUT', body: { avatar_emoji } }));
-      avatarDialog.close();
-      status(profileStatus, '프로필 이모지를 저장했습니다.');
-    } finally {
-      avatarGroup.disabled = false;
-    }
+for (const tab of avatarSourceTabs) {
+  tab.addEventListener('click', () => setAvatarMode(tab.id === 'avatar-photo-tab' ? 'photo' : 'emoji'));
+  tab.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const photo = event.key === 'End' || (event.key !== 'Home' && avatarMode !== 'photo');
+    setAvatarMode(photo ? 'photo' : 'emoji', true);
   });
+}
+
+for (const button of [closeAvatar, cancelAvatar]) button.addEventListener('click', () => avatarDialog.close());
+avatarDialog.addEventListener('cancel', (event) => {
+  if (savingAvatar) event.preventDefault();
+});
+avatarDialog.addEventListener('close', () => {
+  releaseSelectedPhoto();
+  avatarPhotoDrop.classList.remove('is-dragging');
+});
+avatarGroup.addEventListener('change', () => {
+  status(avatarDialogStatus);
+  updateAvatarSample();
+});
+
+chooseAvatarPhoto.addEventListener('click', () => avatarPhotoFile.click());
+resetAvatarPhoto.addEventListener('click', () => {
+  releaseSelectedPhoto();
+  status(avatarDialogStatus);
+  updateAvatarSample();
+});
+async function selectAvatarPhoto(file) {
+  if (savingAvatar || !file) return;
+  const sequence = ++photoSequence;
+  processingPhoto = true;
+  status(avatarDialogStatus, '사진을 조정하고 있습니다.');
+  updateAvatarControls();
+  try {
+    const blob = await prepareAvatarPhoto(file);
+    if (sequence !== photoSequence || !avatarDialog.open) return;
+    if (selectedPhotoUrl) URL.revokeObjectURL(selectedPhotoUrl);
+    selectedPhoto = blob;
+    selectedPhotoUrl = URL.createObjectURL(blob);
+    status(avatarDialogStatus);
+  } catch (error) {
+    if (sequence === photoSequence && avatarDialog.open) status(avatarDialogStatus, error.message, true);
+  } finally {
+    if (sequence === photoSequence) {
+      processingPhoto = false;
+      updateAvatarSample();
+    }
+  }
+}
+avatarPhotoFile.addEventListener('change', () => {
+  const file = avatarPhotoFile.files[0];
+  avatarPhotoFile.value = '';
+  void selectAvatarPhoto(file);
+});
+for (const kind of ['dragenter', 'dragover']) avatarPhotoDrop.addEventListener(kind, (event) => {
+  event.preventDefault();
+  if (!savingAvatar) avatarPhotoDrop.classList.add('is-dragging');
+});
+avatarPhotoDrop.addEventListener('dragleave', (event) => {
+  if (!avatarPhotoDrop.contains(event.relatedTarget)) avatarPhotoDrop.classList.remove('is-dragging');
+});
+avatarPhotoDrop.addEventListener('drop', (event) => {
+  event.preventDefault();
+  avatarPhotoDrop.classList.remove('is-dragging');
+  if (event.dataTransfer.files.length !== 1) {
+    status(avatarDialogStatus, '사진을 한 장씩 선택해 주세요.', true);
+    return;
+  }
+  void selectAvatarPhoto(event.dataTransfer.files[0]);
+});
+window.addEventListener('pagehide', releaseSelectedPhoto);
+
+avatarForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (saveAvatar.disabled || savingAvatar) return;
+  savingAvatar = true;
+  status(avatarDialogStatus);
+  updateAvatarControls();
+  try {
+    const profile = avatarMode === 'photo'
+      ? await api('/api/account/avatar', { method: 'PUT', body: selectedPhoto })
+      : await api('/api/account/profile', { method: 'PUT', body: { avatar_emoji: avatarForm.elements.avatar_emoji.value || null } });
+    displayProfile(profile);
+    avatarDialog.close();
+    status(profileStatus, '프로필 이미지를 저장했습니다.');
+  } catch (error) {
+    status(avatarDialogStatus, error.message, true);
+  } finally {
+    savingAvatar = false;
+    updateAvatarControls();
+  }
 });
 
 function showHandleStep(step) {

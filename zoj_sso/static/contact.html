@@ -6,17 +6,18 @@
     <title>ZOJ SSO | 서비스 문의</title>
     <link rel="icon" href="/static/logo.png">
     <link rel="stylesheet" href="/static/style.css">
-    <link rel="stylesheet" href="/static/header.css">
+    <link rel="stylesheet" href="/static/header.css?v=20261202-logo-return">
     <script type="module" src="/static/zoj-shared/v10/zoj-contact-form.js"></script>
+    <script type="module" src="/static/sso-return.js?v=20261202-profile-photo"></script>
   </head>
   <body>
     <header class="site-header">
       <div class="site-header-inner">
-        <div class="site-header-brand">
+        <a class="site-header-brand" data-sso-return-brand href="/login" aria-label="ZOJ SSO · 돌아가기">
           <img class="site-brand-icon" src="/static/logo.png" width="32" height="32" alt="">
           <span class="site-brand-name">ZOJ <span>SSO</span></span>
           <span class="site-brand-description">통합 로그인</span>
-        </div>
+        </a>
         <a class="site-return-link" href="/login">통합 로그인</a>
       </div>
     </header>

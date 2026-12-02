@@ -889,7 +889,7 @@ def test_header_session_reports_only_minimal_registered_account(service):
     response = browser.get("/api/header-session")
     assert response.json() == {"data": {
         "signed_in": True,
-        "account": {"account_id": account_id, "handle": "test_identity", "email": EMAIL, "avatar_emoji": None},
+        "account": {"account_id": account_id, "handle": "test_identity", "email": EMAIL, "avatar_emoji": None, "avatar_url": None},
         "permissions": [], "can_access_admin": False, "can_manage_operators": False,
     }}
     assert response.headers["cache-control"] == "no-store"
@@ -935,7 +935,7 @@ def test_header_session_recognizes_legacy_sessions_linked_to_editor_and_contest(
     assert home.json() == {"data": {
         "signed_in": True,
         "handle_required": True,
-        "account": {"account_id": active.json()["data"]["account_id"], "handle": None, "email": EMAIL, "avatar_emoji": None},
+        "account": {"account_id": active.json()["data"]["account_id"], "handle": None, "email": EMAIL, "avatar_emoji": None, "avatar_url": None},
         "permissions": [], "can_access_admin": False, "can_manage_operators": False,
     }}
     assert home.headers["Cache-Control"] == "no-store"

@@ -159,7 +159,7 @@ def test_delegate_grants_are_live_independent_and_only_canonical_master_manages_
     assert admin(browser, "identity-audit", delegated_token).status_code == 403
     assert admin(browser, "operators", delegated_token).status_code == 403
     lookup = admin(browser, "users/lookup", delegated_token, search="selected_user").json()["data"]["items"][0]
-    assert set(lookup) == {"account_id", "email", "display_name", "handle", "is_service_master", "suspended", "can_access_admin"}
+    assert set(lookup) == {"account_id", "email", "display_name", "handle", "is_service_master", "suspended", "can_access_admin", "avatar_emoji", "avatar_url"}
     assert lookup["account_id"] == user
     assert admin(browser, f"users/{user}/update", delegated_token, display_name="New").status_code == 422
     assert admin(browser, f"users/{user}/update", delegated_token, display_name="New", confirm=1).status_code == 422

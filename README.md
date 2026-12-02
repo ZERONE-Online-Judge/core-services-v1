@@ -17,7 +17,7 @@ docker compose up -d --no-build --wait
 docker compose ps
 ```
 
-`sso`는 로그인·계정·세션·메일 접수 API를 제공합니다. `mail-worker`는 메일 큐에서 메시지를 꺼내 발송합니다. 두 컨테이너는 VM의 `identity-data` 영속 볼륨에 있는 `/data/identity.sqlite3`을 공유합니다. 이 볼륨과 데이터베이스 백업에는 계정 정보와 아직 발송하지 않은 메일이 들어갑니다.
+`sso`는 로그인·계정·세션·메일 접수 API를 제공합니다. `mail-worker`는 메일 큐에서 메시지를 꺼내 발송합니다. 두 컨테이너는 VM의 `identity-data` 영속 볼륨에 있는 `/data/identity.sqlite3`을 공유합니다. 이 볼륨과 데이터베이스 백업에는 계정 정보, 전처리한 프로필 사진과 아직 발송하지 않은 메일이 들어갑니다.
 
 운영 HTTPS 주소와 `SSO_COOKIE_DOMAIN=.zoj.kr`을 설정합니다. 기본 호스트 공개 주소는 `127.0.0.1:8180`이므로 VM의 HTTPS 프록시를 이 포트에 연결합니다. 개발 VM의 VPN 미리보기에서는 `SSO_BIND_ADDRESS=0.0.0.0`을 설정하고 브라우저에서 접속할 주소를 `SSO_PUBLIC_ORIGIN`과 각 서비스 주소에 등록합니다. 기존 계정을 가져올 때는 첫 Compose 기동 전에 [이전 절차](docs/migration.md)를 진행합니다.
 
@@ -56,7 +56,9 @@ docker compose ps
 | `/mail/{delivery_id}` | 없음 | 해당 서비스의 발송 상태 |
 | `/mail/{delivery_id}/cancel` | 없음 | 대기 중인 발송 취소 및 현재 상태 |
 
-`session_token`으로는 브라우저의 `zoj_identity` HttpOnly 쿠키를 전달합니다. 계정 응답에는 `account_id`, `email`, `display_name`, `handle`, `is_service_master`가 포함됩니다. 세션과 토큰의 만료 시간은 UTC 유닉스 초입니다. 로그아웃이나 비밀번호 변경으로 원래 세션이 폐기되면 연결된 토큰도 폐기됩니다.
+`session_token`으로는 브라우저의 `zoj_identity` HttpOnly 쿠키를 전달합니다. 계정 응답에는 `account_id`, `email`, `display_name`, `handle`, `avatar_emoji`, `avatar_url`, `is_service_master`가 포함됩니다. 세션과 토큰의 만료 시간은 UTC 유닉스 초입니다. 로그아웃이나 비밀번호 변경으로 원래 세션이 폐기되면 연결된 토큰도 폐기됩니다.
+
+프로필 사진 업로드·이모지 전환과 공통 표시 규칙은 [프로필 사진](docs/profile-photos.md)을 따릅니다.
 
 메일 발송 요청을 재시도할 때는 같은 서비스 키와 `delivery_id`, 같은 요청 본문을 사용합니다. 상태는 `queued`, `sending`, `sent`, `failed`, `canceled`이며 `sent_at`과 선택 만료 값 `expires_at`은 유닉스 초입니다. 완료한 항목의 본문은 큐에서 지우고 발송 상태는 기본 30일 보관합니다.
 

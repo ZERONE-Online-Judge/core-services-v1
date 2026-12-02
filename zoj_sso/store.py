@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     handle TEXT UNIQUE COLLATE NOCASE,
     handle_changed_at INTEGER,
     avatar_emoji TEXT,
+    avatar_version TEXT,
     membership_email TEXT,
     suspension_reason TEXT,
     suspended_at INTEGER,
@@ -30,6 +31,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at INTEGER NOT NULL,
     auth_at INTEGER NOT NULL,
     environment TEXT
+);
+CREATE TABLE IF NOT EXISTS account_avatars (
+    account_id TEXT PRIMARY KEY NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    image BLOB NOT NULL CHECK (length(image) <= 102400),
+    updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS sessions_account_auth ON sessions(account_id, auth_at DESC);
@@ -232,6 +239,8 @@ def initialize(path: str | Path) -> None:
         columns = {column["name"] for column in connection.execute("PRAGMA table_info(accounts)")}
         if "avatar_emoji" not in columns:
             connection.execute("ALTER TABLE accounts ADD COLUMN avatar_emoji TEXT")
+        if "avatar_version" not in columns:
+            connection.execute("ALTER TABLE accounts ADD COLUMN avatar_version TEXT")
         if "handle_changed_at" not in columns:
             connection.execute("ALTER TABLE accounts ADD COLUMN handle_changed_at INTEGER")
         for column, data_type in (("membership_email", "TEXT"), ("suspension_reason", "TEXT"), ("suspended_at", "INTEGER")):
@@ -292,13 +301,18 @@ def is_canonical_master(row: sqlite3.Row, master_email: str) -> bool:
     return bool(row["is_service_master"] and row["email"].lower() == master_email)
 
 
-def account_data(row: sqlite3.Row, master_email: str, *, session: bool = False) -> dict:
+def account_data(row: sqlite3.Row, master_email: str, *, session: bool = False,
+                 avatar_origin: str = "https://sso.zoj.kr") -> dict:
+    from .avatars import avatar_url
+
     result = {
         "account_id": row["account_id"],
         "email": row["email"],
         "display_name": row["display_name"],
         "handle": row["handle"],
         "handle_changed_at": row["handle_changed_at"],
+        "avatar_emoji": row["avatar_emoji"],
+        "avatar_url": avatar_url(row, avatar_origin),
         "is_service_master": is_canonical_master(row, master_email),
     }
     if session:
