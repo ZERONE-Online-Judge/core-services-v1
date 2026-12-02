@@ -15,11 +15,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, f
 from .errors import FormatError
 from .languages import LANGUAGES, ProblemStatements, ProgrammingLanguages, validate_statement_fields
 from .subtasks import Subtask, normalize_subtasks
+from .snapshot_limits import MAX_DATA_FILE
 
 
-MAX_UPLOAD = 512 * 1024 * 1024
+MAX_UPLOAD = 2 * 1024**3
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
-MAX_FILE = 256 * 1024 * 1024
+MAX_FILE = MAX_DATA_FILE
+MAX_PACKAGE_WORKLOAD = MAX_UNPACKED
 MAX_MANIFEST = 8 * 1024 * 1024
 MAX_ENTRIES = 20_000
 CHUNK = 1024 * 1024
@@ -192,7 +194,7 @@ def read_archive(source):
     try:
         source.seek(0, 2)
         if source.tell() > MAX_UPLOAD:
-            raise FormatError(413, 'problem_archive_too_large', '문제 ZIP은 512 MiB 이하만 지원합니다.')
+            raise FormatError(413, 'problem_archive_too_large', '문제 ZIP은 2 GiB 이하만 지원합니다.')
         # Reject oversized directories before zipfile allocates per-entry objects.
         source.seek(max(0, source.tell() - 65557))
         trailer = source.read()
@@ -253,6 +255,51 @@ def read_archive(source):
             archive.close()
 
 
+def _editor_build_resources(archive, assets, files):
+    """Select execution files without discarding Editor's archived project data.
+
+    Reexports may rename ZIP paths, so connect the validated Editor file
+    references to current manifest files by name, hash and size, not the
+    snapshot's historical blob paths. Legacy packages have no such metadata.
+    """
+    metadata = [asset for asset in assets if asset.original_filename == "editor-project.json"
+                and asset.category == "package-files/package-resource"]
+    if not metadata:
+        return None
+    error = FormatError(422, "problems_editor_metadata_invalid", "Editor 실행 자료 정보가 올바르지 않거나 ZIP 파일과 일치하지 않습니다.")
+    if len(metadata) != 1:
+        raise error
+    try:
+        value = json.loads(archive.read(metadata[0].file), object_pairs_hook=_unique_json)
+        if not isinstance(value, dict) or value.get("format") != "zoj-editor-source-v1":
+            raise ValueError("Invalid Editor snapshot")
+        document = value.get("document")
+        sources = document.get("files") if isinstance(document, dict) else None
+        if not isinstance(sources, dict) or len(sources) > 10000:
+            raise ValueError("Invalid Editor file list")
+        known = {(file.sha256, file.size) for file in files.values()}
+        selected = set()
+        for name, source in sources.items():
+            if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", name)
+                    or ".." in name or not isinstance(source, dict) or source.get("name") != name
+                    or source.get("kind") not in {"source", "resource", "aux", "statement"}
+                    or not isinstance(source.get("sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", source["sha256"])
+                    or type(source.get("size")) is not int or not 0 <= source["size"] <= MAX_FILE
+                    or (source["sha256"], source["size"]) not in known
+                    or (source.get("attach_to_build") is not None and type(source["attach_to_build"]) is not bool)):
+                raise ValueError("Invalid Editor file reference")
+            if source["kind"] == "resource" or source["kind"] == "aux" and source.get("attach_to_build") is not False:
+                selected.add((name, source["sha256"]))
+        available = {(asset.original_filename, files[asset.file].sha256) for asset in assets
+                     if asset.category in {"package-files/package-resource", "package-files/checker"}}
+        if not selected <= available:
+            raise ValueError("Missing Editor execution resource")
+        return selected
+    except (UnicodeError, ValueError, TypeError, RecursionError) as exc:
+        raise error from exc
+
+
 def package_spec(source):
     with read_archive(source) as (archive, manifest):
         active = next((item for item in manifest.testcase_sets if item.is_active), None)
@@ -269,11 +316,14 @@ def package_spec(source):
         if not problem.title.strip() or not problem.statement.strip():
             raise FormatError(422, "problems_statement_required", "문제 제목과 지문을 입력해 주세요.")
         files = {file.path: file for file in manifest.files}
+        build_resources = _editor_build_resources(archive, assets, files)
         resources = {checkers[0].original_filename: checkers[0]}
         for asset in assets:
             name = asset.original_filename
             if (asset.category != "package-files/package-resource" or name == "editor-project.json"
-                    or re.fullmatch(r"blob-[0-9a-f]{64}\.bin", name)):
+                    or re.fullmatch(r"blob-[0-9a-f]{64}\.bin", name)
+                    or (build_resources is not None and name != "testlib.h"
+                        and (name, files[asset.file].sha256) not in build_resources)):
                 continue
             if name in resources and resources[name].file != asset.file:
                 raise FormatError(422, "problems_resource_conflict", "채점 보조 파일의 이름이 중복됩니다.")
@@ -287,8 +337,8 @@ def package_spec(source):
         # across cases, so bound the expanded workload, not just the ZIP files.
         expanded_bytes = sum(files[case.input].size + files[case.output].size for case in active.testcases)
         expanded_bytes += sum(files[path].size for path in resource_paths)
-        if (any(files[path].size > 128 * 1024**2 for path in paths | resource_paths)
-                or expanded_bytes > 256 * 1024**2):
+        if (any(files[path].size > MAX_DATA_FILE for path in paths | resource_paths)
+                or expanded_bytes > MAX_PACKAGE_WORKLOAD):
             raise FormatError(422, "problems_judge_package_large", "활성 채점 자료의 크기 한도를 초과했습니다.")
         for path in paths:
             # The current judge protocol sends UTF-8 input/output text.

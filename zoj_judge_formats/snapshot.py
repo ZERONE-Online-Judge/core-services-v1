@@ -11,10 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .languages import LANGUAGES
 from .limits import agent_problem
 from .problem_package import ResourceLimit
+from .snapshot_limits import MAX_CONTENT, MAX_DATA_FILE, MAX_ENTRIES, MAX_MANIFEST, MAX_SOURCE
 
 HASH = r"^[a-f0-9]{64}$"
-MAX_CONTENT = 512 * 1024**2
-MAX_ENTRIES = 2102
 
 
 class Strict(BaseModel):
@@ -101,7 +100,7 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
                     raise ValueError("Invalid snapshot file entry")
                 if entry.filename != "manifest.json" and not re.fullmatch(r"blobs/[a-f0-9]{64}", entry.filename):
                     raise ValueError("Invalid snapshot path")
-            if archive.getinfo("manifest.json").file_size > 2 * 1024**2:
+            if archive.getinfo("manifest.json").file_size > MAX_MANIFEST:
                 raise ValueError("Snapshot manifest too large")
             snapshot = Snapshot.model_validate_json(archive.read("manifest.json"))
             if snapshot.operation_id != expected_id or len({case.index for case in snapshot.testcases}) != len(snapshot.testcases):
@@ -119,7 +118,7 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
             code = ""
             for sha in sorted(hashes):
                 entry = archive.getinfo("blobs/" + sha)
-                limit = 1024**2 if sha == snapshot.source.sha256 else 128 * 1024**2
+                limit = MAX_SOURCE if sha == snapshot.source.sha256 else MAX_DATA_FILE
                 if entry.file_size > limit:
                     raise ValueError("Snapshot file exceeds the size limit")
                 content = archive.read(entry)

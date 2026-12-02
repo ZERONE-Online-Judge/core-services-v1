@@ -423,13 +423,13 @@ def create_app(settings: Settings | None = None):
     @app.post("/api/judge/v1/problems/package/validate")
     async def validate_package(request: Request):
         client(request, "problems")
-        from zoj_judge_formats.problem_package import package_spec
+        from zoj_judge_formats.problem_package import MAX_UPLOAD, package_spec
 
         def validate(path):
             with path.open("rb") as source:
                 return package_spec(source)
 
-        async with prepare_limit["problems"], receive_file(request, incoming, settings.max_artifact_bytes) as (path, _, _):
+        async with prepare_limit["problems"], receive_file(request, incoming, MAX_UPLOAD) as (path, _, _):
             return envelope(await asyncio.to_thread(validate, path))
 
     @app.get("/api/judge/v1/admin/stats")
