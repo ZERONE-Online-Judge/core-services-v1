@@ -61,10 +61,40 @@ def test_active_workload_accepts_the_boundary_and_rejects_one_more_byte(monkeypa
     assert failure.value.detail["code"] == "problems_judge_package_large"
 
 
-def test_reused_blobs_still_count_per_case_in_the_active_workload(monkeypatch):
-    monkeypatch.setattr(problem_package, "MAX_PACKAGE_WORKLOAD", 1024)
+def test_reused_testcase_blobs_count_once_in_the_active_workload(monkeypatch):
+    monkeypatch.setattr(problem_package, "MAX_PACKAGE_WORKLOAD", 701)
+    spec = problem_package.package_spec(package(600, output_bytes=100, repeated=2))
+    assert len(spec["judge"]["testcases"]) == 2
+    monkeypatch.setattr(problem_package, "MAX_PACKAGE_WORKLOAD", 700)
     with pytest.raises(FormatError) as failure:
         problem_package.package_spec(package(600, output_bytes=100, repeated=2))
+    assert failure.value.detail["code"] == "problems_judge_package_large"
+
+
+def test_different_paths_and_roles_with_same_sha_share_payload_budget(monkeypatch):
+    source = package(600, output_bytes=100, repeated=2)
+    with zipfile.ZipFile(source) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        files = {name: archive.read(name) for name in archive.namelist() if name != "manifest.json"}
+    # Two ZIP paths share the input content; the checker has the output's
+    # content hash too. Validating a package never executes this fixture code.
+    files["alias.in"] = files["in.txt"]
+    files["checker.cpp"] = files["out.txt"]
+    manifest["testcase_sets"][0]["testcases"][1]["input"] = "alias.in"
+    manifest["files"] = [{"path": name, "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+                         for name, content in files.items()]
+    upload = io.BytesIO()
+    with zipfile.ZipFile(upload, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        for name, content in files.items():
+            archive.writestr(name, content)
+    monkeypatch.setattr(problem_package, "MAX_PACKAGE_WORKLOAD", 700)
+    spec = problem_package.package_spec(upload)
+    assert spec["judge"]["testcases"][0]["input_sha"] == spec["judge"]["testcases"][1]["input_sha"]
+    assert spec["judge"]["resources"][0]["sha256"] == spec["judge"]["testcases"][0]["answer_sha"]
+    monkeypatch.setattr(problem_package, "MAX_PACKAGE_WORKLOAD", 699)
+    with pytest.raises(FormatError) as failure:
+        problem_package.package_spec(upload)
     assert failure.value.detail["code"] == "problems_judge_package_large"
 
 

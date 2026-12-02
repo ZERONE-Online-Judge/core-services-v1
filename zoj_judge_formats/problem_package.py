@@ -333,12 +333,11 @@ def package_spec(source):
 
         paths = {case.input for case in active.testcases} | {case.output for case in active.testcases}
         resource_paths = {asset.file for asset in resources.values()}
-        # The judge expands each case's text even when the ZIP shares a blob
-        # across cases, so bound the expanded workload, not just the ZIP files.
-        expanded_bytes = sum(files[case.input].size + files[case.output].size for case in active.testcases)
-        expanded_bytes += sum(files[path].size for path in resource_paths)
-        if (any(files[path].size > MAX_DATA_FILE for path in paths | resource_paths)
-                or expanded_bytes > MAX_PACKAGE_WORKLOAD):
+        # Editor exports and execution snapshots deduplicate content by SHA.
+        # Repeated cases or ZIP paths must not consume the payload budget again.
+        payloads = {files[path].sha256: files[path].size for path in paths | resource_paths}
+        if (any(size > MAX_DATA_FILE for size in payloads.values())
+                or sum(payloads.values()) > MAX_PACKAGE_WORKLOAD):
             raise FormatError(422, "problems_judge_package_large", "활성 채점 자료의 크기 한도를 초과했습니다.")
         for path in paths:
             # The current judge protocol sends UTF-8 input/output text.
