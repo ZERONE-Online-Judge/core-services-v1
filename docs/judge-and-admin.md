@@ -26,6 +26,8 @@ Core Compose에는 `sso`, `mail-worker`, `judge`가 있습니다. `judge`는 에
 
 관리자에서 설정한 적 없는 노드는 `JUDGE_NODE_POOLS`에 지정된 기본값을 사용합니다. 해당 노드의 환경 설정도 없으면 세 서비스가 기본으로 선택됩니다. 노드 자체의 배정을 일시 중지하거나 서비스 큐 전체에서 새 배정을 멈출 수 있습니다. `JUDGE_CONCURRENT_LIMITS`는 서비스별 동시 실행 한도이며 `JUDGE_CONTEST_RESERVED_SLOTS`는 대회 작업을 받는 노드의 대회 예약 슬롯을 정합니다.
 
+`GET /api/judge/v1/{service}/queue-status`는 해당 서비스 키로 대기·실행 수, 배정 가능한 슬롯, 최근 30분의 완료 작업 실행 시간 중앙값을 확인하는 내부 경로입니다. 새 작업의 시작 시각은 근사치이며, 완료 시간 표본이 5건 이상일 때 혼잡한 대기열에서도 근사치를 계산할 수 있습니다.
+
 ## admin.zoj.kr 연결
 
 - `SSO_CLIENT_ORIGINS`에 `admin`의 공개 오리진을 추가합니다. Admin 웹에서 `VITE_ZOJ_SSO_ORIGIN`을 Core SSO로 설정하고 `/api/admin/*`를 별도 Admin API로 같은 오리진에서 프록시합니다. 프록시는 세션 쿠키와 브라우저 `Origin`을 전달합니다.

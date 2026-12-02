@@ -129,6 +129,79 @@ def final(client, job, **values):
     })
 
 
+def test_queue_status_uses_current_eligible_slots_and_service_order(client, settings):
+    path = f"{PREFIX}/problems/queue-status"
+    assert client.get(path, headers=headers("editor")).status_code == 401
+    assert client.get(path, headers=headers("problems")).json()["data"]["online_nodes"] == 0
+    node = register(client, slots=3)
+    assert submit(client, "problems", "bulk-problem", queue="bulk").status_code == 202
+    assert submit(client, "problems", "normal-problem").status_code == 202
+    assert submit(client, "problems", "special-problem", capabilities=["test-capability"]).status_code == 202
+    assert submit(client, "contest", "contest-job").status_code == 202
+    queued = client.get(path, headers=headers("problems")).json()["data"]
+    assert queued == {
+        "waiting_count": 3, "active_count": 0, "online_nodes": 1, "eligible_slots": 2, "free_slots": 2,
+        "uncontested_free_slots": 2, "paused": False, "competing_work": False,
+        "typical_job_seconds": None, "shared_delay_seconds": 0,
+        "waiting_positions": {"normal-problem": 0, "bulk-problem": 2},
+    }
+    assert client.put(f"{PREFIX}/admin/queues/contest", headers=ADMIN, json={"paused": True}).status_code == 200
+    claimed = claim(client, node)
+    assert len(claimed) == 2
+    active = client.get(path, headers=headers("problems")).json()["data"]
+    assert (active["active_count"], active["free_slots"], active["competing_work"]) == (2, 0, False)
+    for job in claimed:
+        assert final(client, job).status_code == 200
+    for index in range(3):
+        assert submit(client, "problems", f"sample-{index}").status_code == 202
+        [job] = claim(client, node)
+        assert final(client, job).status_code == 200
+    with Store(settings).connect(write=True) as db:
+        assert db.execute("SELECT count(*) FROM jobs WHERE service='problems' AND assigned_at IS NOT NULL").fetchone()[0] == 5
+        db.execute("UPDATE jobs SET assigned_at=finished_at-8 WHERE status='completed'")
+    assert client.get(path, headers=headers("problems")).json()["data"]["typical_job_seconds"] == 8
+    assert client.put(f"{PREFIX}/admin/nodes/{node}", headers=ADMIN, json={"services": ["editor"]}).status_code == 200
+    assert client.get(path, headers=headers("problems")).json()["data"]["eligible_slots"] == 0
+
+
+def test_queue_status_measures_only_competition_for_shared_slots(client, settings):
+    path = f"{PREFIX}/problems/queue-status"
+    node = register(client, slots=1)
+    assert submit(client, "editor", "editor-unmatched", capabilities=["unmatched"]).status_code == 202
+    assert client.get(path, headers=headers("problems")).json()["data"]["uncontested_free_slots"] == 1
+    for index, seconds in enumerate((8, 8, 8, 12, 26)):
+        assert submit(client, "editor", f"editor-finished-{index}").status_code == 202
+        [job] = claim(client, node)
+        assert final(client, job).status_code == 200
+        with Store(settings).connect(write=True) as db:
+            db.execute("UPDATE jobs SET assigned_at=finished_at-? WHERE core_id=?", (seconds, job["judge_job_id"]))
+    assert submit(client, "editor", "editor-running").status_code == 202
+    assert len(claim(client, node)) == 1
+    assert submit(client, "editor", "editor-waiting").status_code == 202
+    assert submit(client, "problems", "problems-waiting").status_code == 202
+    response = client.get(path, headers=headers("problems"))
+    snapshot = response.json()["data"]
+    assert snapshot["free_slots"] == snapshot["uncontested_free_slots"] == 0
+    assert snapshot["competing_work"] and snapshot["shared_delay_seconds"] == 24
+    assert snapshot["typical_job_seconds"] is None
+    assert snapshot["waiting_positions"] == {"problems-waiting": 0}
+    assert "editor-running" not in response.text and "editor-waiting" not in response.text and "unmatched" not in response.text
+    assert client.put(f"{PREFIX}/admin/queues/editor", headers=ADMIN, json={"paused": True}).status_code == 200
+    assert client.get(path, headers=headers("problems")).json()["data"]["shared_delay_seconds"] == 12
+
+
+def test_queue_status_migrates_old_jobs_without_inventing_timings(client, settings):
+    assert submit(client, "problems", "existing-job").status_code == 202
+    store = Store(settings)
+    with store.connect(write=True) as db:
+        db.execute("ALTER TABLE jobs DROP COLUMN assigned_at")
+    store.initialize()
+    path = f"{PREFIX}/problems/queue-status"
+    snapshot = client.get(path, headers=headers("problems")).json()["data"]
+    assert snapshot["waiting_count"] == 1
+    assert snapshot["typical_job_seconds"] is None
+
+
 def test_admin_node_logs_require_admin_and_hide_agent_key(client):
     node = register(client)
     assert client.post(f"{AGENT}/nodes/{node}/logs", json={

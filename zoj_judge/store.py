@@ -8,7 +8,9 @@ import secrets
 import sqlite3
 import time
 from contextlib import contextmanager
+from math import ceil
 from pathlib import Path
+from statistics import median
 from uuid import uuid4
 
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
@@ -357,6 +359,9 @@ class Store:
     def limit(self, service):
         return self.settings.concurrent_limits.get(service, 1024)
 
+    def reserved_slots(self, node, assigned):
+        return min(self.settings.contest_reserved_slots, max(node["slots"] - 1, 0)) if "contest" in assigned else 0
+
     def recover(self, db, now):
         db.execute(f"""
             UPDATE jobs SET status='waiting', node_id=NULL, node_name=NULL, agent_version=NULL,
@@ -397,7 +402,7 @@ class Store:
                 SELECT service,COUNT(*) AS n FROM jobs WHERE status IN {ACTIVE_SQL} GROUP BY service
             """)}
             capacity = min(max_count, self.settings.claim_batch_limit, node["free_slots"], node["slots"] - sum(actual.values()))
-            reserved = min(self.settings.contest_reserved_slots, max(node["slots"] - 1, 0)) if "contest" in assigned else 0
+            reserved = self.reserved_slots(node, assigned)
             background = actual.get("editor", 0) + actual.get("problems", 0)
             next_background = node["next_background"]
             claimed = []
@@ -575,6 +580,138 @@ class Store:
                 "reference_output_online_nodes": sum("editor-reference-output-v1" in values for values in node_capabilities),
                 "job_kinds": ["prepare", "verify", "validator-tests", "checker-tests", "stress", "package", "render"]}
 
+    def queue_status(self, service):
+        now = time.time()
+        with self.connect() as db:
+            db.execute("BEGIN")
+            pauses = {row["service"]: bool(row["paused"]) for row in db.execute("SELECT service,paused FROM queues")}
+            waiting = dict(db.execute("SELECT service,COUNT(*) FROM jobs WHERE status='waiting' GROUP BY service"))
+            active_by_node = {}
+            active_counts = {}
+            for row in db.execute(f"""
+                SELECT node_id,service,COUNT(*) AS count FROM jobs
+                WHERE status IN {ACTIVE_SQL} AND lease_until>? GROUP BY node_id,service
+            """, (now,)):
+                active_by_node.setdefault(row["node_id"], {})[row["service"]] = row["count"]
+                active_counts[row["service"]] = active_counts.get(row["service"], 0) + row["count"]
+            active = active_counts.get(service, 0)
+            pool = []
+            eligible_slots = free_slots = 0
+            for node in db.execute("SELECT * FROM nodes WHERE enabled=1"):
+                assigned = self.node_services(node)
+                if not self.online(node, now) or service not in assigned:
+                    continue
+                busy = active_by_node.get(node["id"], {})
+                slots = node["slots"]
+                physical_free = max(0, min(node["free_slots"], slots - sum(busy.values())))
+                available = physical_free
+                reserved = self.reserved_slots(node, assigned)
+                if service != "contest":
+                    slots -= reserved
+                    available = min(available, slots - busy.get("editor", 0) - busy.get("problems", 0))
+                available = max(0, available)
+                eligible_slots += slots
+                free_slots += available
+                pool.append({
+                    "id": node["id"], "assigned": assigned, "busy": busy, "slots": slots, "reserved": reserved,
+                    "protected": physical_free - available, "capabilities": set(json.loads(node["capabilities"])),
+                })
+
+            busy_other, waiting_other, immediate_other, shared_nodes = self.queue_competition(
+                db, pool, service, pauses, active_counts,
+            )
+            competing_work = bool(busy_other or waiting_other)
+            shared_delay_seconds = self.shared_queue_delay(db, shared_nodes, now, busy_other, waiting_other)
+
+            samples = self.recent_queue_durations(db, service, [node["id"] for node in pool], now)
+            positions = {}
+            for position, job in enumerate(db.execute("""
+                SELECT id,capabilities FROM jobs WHERE service=? AND status='waiting'
+                ORDER BY CASE queue WHEN 'normal' THEN 0 ELSE 1 END,created_at,core_id LIMIT 256
+            """, (service,))):
+                required = set(json.loads(job["capabilities"]))
+                # Estimates use a common slot pool. Omit jobs with a narrower pool.
+                if pool and all(required <= node["capabilities"] for node in pool):
+                    positions[job["id"]] = position
+
+        headroom = max(0, self.limit(service) - active)
+        return {
+            "waiting_count": waiting.get(service, 0), "active_count": active, "online_nodes": len(pool),
+            "eligible_slots": min(eligible_slots, self.limit(service)),
+            "free_slots": min(free_slots, headroom),
+            "uncontested_free_slots": min(max(0, free_slots - immediate_other), headroom),
+            "paused": pauses[service], "competing_work": competing_work,
+            "typical_job_seconds": median(samples) if len(samples) >= 5 else None,
+            "shared_delay_seconds": shared_delay_seconds,
+            "waiting_positions": positions,
+        }
+
+    def queue_competition(self, db, pool, service, pauses, active_counts):
+        busy_other = {}
+        shared_nodes = {}
+        for node in pool:
+            for other, count in node["busy"].items():
+                if other != service:
+                    if other == "contest":
+                        count = max(0, count - node["reserved"])
+                    if count:
+                        busy_other[other] = busy_other.get(other, 0) + count
+                        shared_nodes.setdefault(other, set()).add(node["id"])
+
+        # Background queues cannot get ahead of Contest on an available slot.
+        if service == "contest" or not pool:
+            return busy_other, {}, 0, {key: (nodes, busy_other[key]) for key, nodes in shared_nodes.items()}
+        waiting_other = {}
+        protected = {}
+        slots = {}
+        for row in db.execute("""
+            SELECT service,capabilities,COUNT(*) AS count FROM jobs
+            WHERE status='waiting' AND service<>? GROUP BY service,capabilities
+        """, (service,)):
+            other = row["service"]
+            if pauses[other]:
+                continue
+            required = set(json.loads(row["capabilities"]))
+            matching = [node for node in pool if other in node["assigned"] and required <= node["capabilities"]]
+            if matching:
+                waiting_other[other] = waiting_other.get(other, 0) + row["count"]
+                shared_nodes.setdefault(other, set()).update(node["id"] for node in matching)
+                matching_capacity = sum(node["slots"] for node in matching)
+                slots[other] = min(matching_capacity, slots.get(other, matching_capacity))
+                if other == "contest":
+                    rooms = min(node["protected"] for node in matching)
+                    protected[other] = min(rooms, protected.get(other, rooms))
+        immediate = 0
+        shared_waiting = {}
+        for other, count in waiting_other.items():
+            reserved = protected.get(other, 0)
+            shared_waiting[other] = max(0, count - reserved)
+            immediate += max(0, min(count, self.limit(other) - active_counts.get(other, 0)) - reserved)
+        return busy_other, {other: count for other, count in shared_waiting.items() if count}, immediate, {
+            key: (nodes, slots.get(key, busy_other.get(key, 0))) for key, nodes in shared_nodes.items()
+        }
+
+    def shared_queue_delay(self, db, shared_nodes, now, busy, waiting):
+        delay = 0.0
+        for other in busy.keys() | waiting.keys():
+            nodes, slots = shared_nodes[other]
+            durations = sorted(self.recent_queue_durations(db, other, nodes, now))
+            if len(durations) < 5:
+                return None
+            typical = durations[ceil(len(durations) * .75) - 1]
+            parallel = min(self.limit(other), slots)
+            delay += typical * ceil((busy.get(other, 0) + waiting.get(other, 0)) / max(1, parallel))
+        return delay
+
+    def recent_queue_durations(self, db, service, node_ids, now):
+        if not node_ids:
+            return []
+        placeholders = ",".join("?" for _ in node_ids)
+        return [row[0] for row in db.execute(f"""
+            SELECT finished_at-assigned_at FROM jobs WHERE service=? AND status='completed'
+            AND finished_at>=? AND assigned_at IS NOT NULL AND finished_at>assigned_at
+            AND node_id IN ({placeholders}) ORDER BY finished_at DESC LIMIT 100
+        """, (service, now - 1800, *node_ids))]
     def stats(self):
         now = time.time()
         with self.connect() as db:

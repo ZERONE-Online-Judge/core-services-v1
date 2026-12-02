@@ -367,6 +367,11 @@ def create_app(settings: Settings | None = None):
         client(request, service)
         return envelope(store.capabilities(service))
 
+    @app.get("/api/judge/v1/{service}/queue-status")
+    def queue_status(service: Service, request: Request):
+        client(request, service)
+        return envelope(store.queue_status(service))
+
     @app.put("/api/judge/v1/{service}/artifacts/{checksum}")
     async def upload_artifact(service: Service, checksum: Digest, request: Request):
         client(request, service)
