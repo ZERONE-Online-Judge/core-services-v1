@@ -46,6 +46,11 @@ The original browser URL remains intact. Both fallback types use `no-store` and
 `Retry-After: 30`. Document read timeouts are 15s; API/upload timeouts remain 300s.
 The internal static handler is not a public preview endpoint.
 
+The current HTML announces server replacement with an estimated completion
+around December 8, 2026. Keep this wording during the planned work; restore the
+generic outage copy from commit `1bb2972` when the replacement is complete so a
+later unrelated outage does not show an old maintenance date.
+
 `apply.mjs` is the one-time NPM 2.17.1 maintenance installer. Copy this directory
 to `/tmp/zoj-npm-outage` in the target NPM container and run it from `/app` with
 `node /tmp/zoj-npm-outage/apply.mjs tailgate` first, then `edge` on the front NPM.
