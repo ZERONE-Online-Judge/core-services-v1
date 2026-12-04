@@ -279,7 +279,7 @@ export default function JudgeTimeReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="time"
-      data-zoj-judge-version="1.0.0"
+      data-zoj-judge-version="1.0.1"
     >
       <JudgeTimeReferenceContent />
     </div>

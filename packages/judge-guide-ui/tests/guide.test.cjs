@@ -23,7 +23,7 @@ test("both module formats export the same public components and data", async () 
   ]) {
     assert.equal(typeof guide[name], "function");
     const markup = renderToStaticMarkup(React.createElement(guide[name]));
-    assert.match(markup, /data-zoj-judge-version="1.0.0"/);
+    assert.match(markup, /data-zoj-judge-version="1.0.1"/);
   }
 });
 
@@ -249,4 +249,35 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
       else global[key] = value;
     }
   }
+});
+
+test("guide typography stays independent of a 14px or 16px service parent", () => {
+  const css = readFileSync(path.join(__dirname, "../src/styles.css"), "utf8");
+  const markup = renderToStaticMarkup(
+    React.createElement(guide.JudgeGuideCommon),
+  );
+  const results = [];
+  for (const parentSize of [14, 16]) {
+    const dom = new JSDOM(
+      `<style>${css}</style><main style="font-size:${parentSize}px;font-weight:700">${markup}</main>`,
+    );
+    try {
+      const roots = [
+        ...dom.window.document.querySelectorAll(".zoj-judge-guide"),
+      ];
+      const values = roots.map((root) => {
+        const computed = dom.window.getComputedStyle(root);
+        assert.equal(
+          computed.fontSize,
+          root.dataset.zojJudgeSection === "hardware" ? "12px" : "16px",
+        );
+        assert.equal(computed.fontWeight, "400");
+        return [computed.fontSize, computed.fontWeight];
+      });
+      results.push(values);
+    } finally {
+      dom.window.close();
+    }
+  }
+  assert.deepEqual(results[0], results[1]);
 });
