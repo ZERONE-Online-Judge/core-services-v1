@@ -26,6 +26,7 @@ from zoj_judge_formats.catalog import (
     CATALOG_CAPABILITY, CATALOG_ID, CATALOG_DIGEST, PROFILES,
     assert_assignment_profile, bundle_profile,
 )
+from zoj_judge_formats.snapshot_limits import MAX_SOURCE
 
 
 LOGGER = logging.getLogger(__name__)
@@ -253,6 +254,15 @@ def assignment_artifacts(service, data, settings):
             raise JudgeError(422, "invalid_assignment")
     elif not isinstance(submission.get("language"), str) or not isinstance(submission.get("source_code"), str):
         raise JudgeError(422, "invalid_assignment")
+    else:
+        # JSON and snapshot admissions share the executable-source byte limit.
+        # Count UTF-8 bytes before saving or dispatching an unbuildable job.
+        try:
+            source_bytes = len(submission["source_code"].encode("utf-8"))
+        except UnicodeError as error:
+            raise JudgeError(422, "invalid_source_encoding") from error
+        if source_bytes > MAX_SOURCE:
+            raise JudgeError(413, "source_too_large")
     checksums = set()
 
     def check_url(value):

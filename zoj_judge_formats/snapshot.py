@@ -2,13 +2,13 @@
 import hashlib
 import re
 import stat
-import struct
 import zipfile
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .languages import LANGUAGES
+from .zip_safety import preflight_zip
 from .catalog import CATALOG_CAPABILITY, CATALOG_ID, CATALOG_DIGEST, profile_for_language, runtime_profile_id
 from .limits import agent_problem
 from .problem_package import ResourceLimit
@@ -99,16 +99,10 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
     size = source.tell()
     if size > MAX_CONTENT:
         raise ValueError("Snapshot exceeds 512MiB")
-    source.seek(max(0, size - 65557))
-    trailer = source.read()
-    end = trailer.rfind(b"PK\x05\x06")
-    if end < 0 or len(trailer) - end < 22:
-        raise ValueError("Invalid ZIP directory")
-    _, disk, directory_disk, disk_entries, count, directory_size, _, comment_size = struct.unpack("<4s4H2LH", trailer[end:end + 22])
-    if disk or directory_disk or disk_entries != count or count > MAX_ENTRIES or directory_size > MAX_ENTRIES * 512 or len(trailer) - end != 22 + comment_size:
-        raise ValueError("Invalid ZIP directory")
     source.seek(0)
     try:
+        preflight_zip(source, max_entries=MAX_ENTRIES,
+                      max_directory_bytes=MAX_ENTRIES * 512)
         with zipfile.ZipFile(source) as archive:
             entries = archive.infolist()
             names = {entry.filename for entry in entries}

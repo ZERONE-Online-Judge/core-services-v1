@@ -12,6 +12,7 @@ from zoj_judge_formats.catalog import (
     CATALOG_ID, CATALOG_DIGEST, CATALOG_CAPABILITY, PROFILES, INTERNAL_PROFILE_IDS,
     assignment_profile, runtime_profile_id, bundle_profile,
 )
+from zoj_judge_formats.snapshot_limits import MAX_SOURCE
 
 
 PREFIX = "/api/judge/v1"
@@ -737,3 +738,45 @@ def test_legacy_nodes_never_inflate_catalog_capability_counts(client):
     data=client.get(PREFIX+'/editor/capabilities',headers=headers('editor')).json()['data']
     assert all(data[key]==0 for key in ('online_nodes','full_suite_online_nodes','subtask_online_nodes','reference_output_online_nodes'))
     assert data['catalog_digest']==CATALOG_DIGEST and data['runtime_profile_ids']==[]
+
+
+@pytest.mark.parametrize("service", list(KEYS))
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+@pytest.mark.parametrize("multibyte", [False, True])
+def test_json_source_byte_boundary_matches_snapshot_limit(client, service, offset, multibyte):
+    size = MAX_SOURCE + offset
+    if multibyte:
+        # A short character count must not bypass the executable byte budget.
+        count, padding = divmod(size - 1, len("가".encode("utf-8")))
+        source = "#" + "가" * count + " " * padding
+    else:
+        source = "#" + "a" * (size - 1)
+    assert len(source.encode("utf-8")) == size
+    payload = assignment()
+    payload["submission"]["source_code"] = source
+    result = submit(client, service, "source-byte-boundary", payload)
+    if offset <= 0:
+        assert result.status_code == 202, result.text
+        saved = status(client, service, "source-byte-boundary")
+        assert saved.status_code == 200
+    else:
+        assert result.status_code == 413, result.text
+        assert result.json()["error"]["code"] == "source_too_large"
+        assert status(client, service, "source-byte-boundary").status_code == 404
+
+
+@pytest.mark.parametrize("service", list(KEYS))
+def test_invalid_utf8_source_rejected_before_queue_insert(client, service):
+    import json
+
+    payload = assignment()
+    payload["submission"]["source_code"] = "\ud800"
+    result = client.post(
+        f"{PREFIX}/{service}/jobs",
+        headers={**headers(service), "Content-Type": "application/json"},
+        # Preserve the malformed Unicode escape through the HTTP decoder.
+        content=json.dumps({"id": "bad-source-unicode", "assignment": payload}, ensure_ascii=True),
+    )
+    assert result.status_code == 422, result.text
+    assert result.json()["error"]["code"] == "invalid_source_encoding"
+    assert status(client, service, "bad-source-unicode").status_code == 404
