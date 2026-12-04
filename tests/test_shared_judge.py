@@ -129,6 +129,104 @@ def final(client, job, **values):
     })
 
 
+def test_claim_uses_current_request_after_stale_full_heartbeat(client, settings, monkeypatch):
+    node = register(client, slots=1)
+    for job_id in ("finished-slot", "next-slot"):
+        assert submit(client, "contest", job_id).status_code == 202
+    [first] = claim(client, node, count=1)
+    heartbeat = client.post(f"{AGENT}/nodes/{node}/heartbeat", json={
+        "node_secret": NODE_SECRET, "total_slots": 1, "free_slots": 0, "running_job_count": 1,
+    })
+    assert heartbeat.status_code == 200
+    assert final(client, first).status_code == 200
+    with Store(settings).connect() as db:
+        assert db.execute("SELECT free_slots FROM nodes WHERE id=?", (node,)).fetchone()[0] == 0
+
+    original = Store.claim
+    calls = []
+
+    def only_first_poll(store, *args):
+        calls.append(args)
+        assert len(calls) == 1, "A fresh free slot must not wait for another heartbeat or poll"
+        return original(store, *args)
+
+    monkeypatch.setattr(Store, "claim", only_first_poll)
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={
+        "node_secret": NODE_SECRET, "max_count": 1, "wait_seconds": 60,
+    })
+    assert response.status_code == 200
+    [second] = response.json()["data"]["jobs"]
+    assert second["judge_job_id"] != first["judge_job_id"]
+    assert len(calls) == 1
+
+
+def test_zero_claim_does_not_assign_and_api_validation_stays_unchanged(client, settings):
+    node = register(client, slots=1)
+    assert submit(client, "contest", "waiting").status_code == 202
+    assert Store(settings).claim(node, NODE_SECRET, 0) == []
+    route = f"{AGENT}/nodes/{node}/assignments:claim"
+    assert client.post(route, json={"node_secret": NODE_SECRET, "max_count": 0}).status_code == 422
+    assert client.post(route, json={"node_secret": "wrong", "max_count": 1}).status_code == 403
+    waiting = status(client, "contest", "waiting").json()["data"]
+    assert waiting["status"] == "waiting" and waiting["attempts"] == 0
+
+
+@pytest.mark.parametrize("slots,max_count,batch_limit", [(1, 1, 8), (3, 100, 8), (8, 100, 2)])
+def test_concurrent_current_claims_keep_atomic_node_and_batch_capacity(
+    client, settings, slots, max_count, batch_limit,
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    node = register(client, slots=slots)
+    total = slots + 5
+    for index in range(total):
+        assert submit(client, "contest", f"concurrent-{index}").status_code == 202
+    assert client.post(f"{AGENT}/nodes/{node}/heartbeat", json={
+        "node_secret": NODE_SECRET, "total_slots": slots, "free_slots": 0, "running_job_count": slots,
+    }).status_code == 200
+    store = Store(settings.model_copy(update={"claim_batch_limit": batch_limit}))
+    gate = Barrier(12)
+
+    def request(_):
+        gate.wait(timeout=5)
+        return store.claim(node, NODE_SECRET, max_count)
+
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        results = list(executor.map(request, range(12)))
+    jobs = [job for batch in results for job in batch]
+    assert len(jobs) == slots
+    assert len({job["judge_job_id"] for job in jobs}) == slots
+    assert all(len(batch) <= min(max_count, batch_limit) for batch in results)
+    with store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM jobs WHERE status='preparing'").fetchone()[0] == slots
+        assert db.execute("SELECT COUNT(*) FROM jobs WHERE status='waiting'").fetchone()[0] == total - slots
+
+
+def test_current_claim_preserves_global_service_caps_and_contest_priority(client, settings):
+    settings.node_secrets["other-runner"] = settings.node_secrets["runner"]
+    first = register(client, slots=3)
+    second = client.post(AGENT + "/nodes/register", json={
+        "node_name": "other-runner", "node_secret": NODE_SECRET, "total_slots": 3,
+    }).json()["data"]["judge_node_id"]
+    for node in (first, second):
+        assert client.post(f"{AGENT}/nodes/{node}/heartbeat", json={
+            "node_secret": NODE_SECRET, "total_slots": 3, "free_slots": 0, "running_job_count": 3,
+        }).status_code == 200
+    for service in KEYS:
+        for index in range(2):
+            assert submit(client, service, f"limited-{index}", assignment(service)).status_code == 202
+    store = Store(settings.model_copy(update={"concurrent_limits": {service: 1 for service in KEYS}}))
+    jobs = store.claim(first, NODE_SECRET, 100)
+    assert [job["submission"]["source_code"] for job in jobs] == [
+        "print('contest')", "print('problems')", "print('editor')",
+    ]
+    assert store.claim(second, NODE_SECRET, 100) == []
+    assert final(client, jobs[0]).status_code == 200
+    [replacement] = store.claim(second, NODE_SECRET, 100)
+    assert replacement["submission"]["source_code"] == "print('contest')"
+
+
 def test_queue_status_uses_current_eligible_slots_and_service_order(client, settings):
     path = f"{PREFIX}/problems/queue-status"
     assert client.get(path, headers=headers("editor")).status_code == 401

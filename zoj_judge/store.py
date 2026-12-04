@@ -401,7 +401,10 @@ class Store:
             total = {row["service"]: row["n"] for row in db.execute(f"""
                 SELECT service,COUNT(*) AS n FROM jobs WHERE status IN {ACTIVE_SQL} GROUP BY service
             """)}
-            capacity = min(max_count, self.settings.claim_batch_limit, node["free_slots"], node["slots"] - sum(actual.values()))
+            # The claim reports current local capacity after completed work is
+            # harvested; the previous heartbeat can still report zero slots.
+            # This write transaction fences leases against actual active work.
+            capacity = min(max_count, self.settings.claim_batch_limit, node["slots"] - sum(actual.values()))
             reserved = self.reserved_slots(node, assigned)
             background = actual.get("editor", 0) + actual.get("problems", 0)
             next_background = node["next_background"]
