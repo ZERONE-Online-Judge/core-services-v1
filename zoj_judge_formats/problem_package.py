@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, f
 
 from .errors import FormatError
 from .languages import LANGUAGES, ProblemStatements, ProgrammingLanguages, validate_statement_fields
+from .catalog import CATALOG_ID, CATALOG_DIGEST, profile_for_language, runtime_profile_id
 from .subtasks import Subtask, normalize_subtasks
 from .snapshot_limits import MAX_DATA_FILE
 
@@ -52,6 +53,8 @@ class ResourceLimit(ArchiveModel):
 
 
 class ArchiveProblem(ProblemStatements, ProgrammingLanguages, ArchiveModel):
+    catalog_id: Literal[CATALOG_ID] | None = None
+    catalog_digest: Literal[CATALOG_DIGEST] | None = None
     problem_code: str = Field(min_length=1, max_length=16)
     title: str = Field(min_length=1, max_length=255)
     statement: str = Field(max_length=4 * 1024 * 1024)
@@ -59,7 +62,7 @@ class ArchiveProblem(ProblemStatements, ProgrammingLanguages, ArchiveModel):
     # Include Editor base limits without rejecting older 100ms packages.
     time_limit_ms: StrictInt = Field(ge=100, le=15000)
     memory_limit_mb: StrictInt = Field(ge=4, le=1024)
-    language_resource_limits: dict[str, ResourceLimit] = Field(default_factory=dict, max_length=7)
+    language_resource_limits: dict[str, ResourceLimit] = Field(default_factory=dict, max_length=len(LANGUAGES))
     display_order: StrictInt = Field(ge=1, le=1_000_000)
 
     @field_validator('language_resource_limits')
@@ -67,8 +70,6 @@ class ArchiveProblem(ProblemStatements, ProgrammingLanguages, ArchiveModel):
     def known_languages(cls, value):
         if set(value) - set(LANGUAGES):
             raise ValueError('Unknown language')
-        if 'python313' in value and 'python311' not in value:
-            value = {**value, 'python311': value['python313']}
         return value
 
 
@@ -84,9 +85,24 @@ class ArchiveAsset(ArchiveModel):
     original_filename: str = Field(min_length=1, max_length=255)
     mime_type: str = Field(min_length=1, max_length=120)
     category: str = Field(max_length=80)
-    source_language: Literal['c99', 'cpp17', 'python311', 'python313', 'java8', 'pypy3', 'kotlin'] | None = None
+    source_language: str | None = None
+    runtime_profile_id: str | None = None
     asset_status: str = Field(default='active', min_length=1, max_length=32)
     created_at: str = Field(max_length=40)
+
+    @field_validator('source_language')
+    @classmethod
+    def active_source_language(cls, value):
+        if value is not None:
+            profile_for_language(value)
+        return value
+
+    @field_validator('runtime_profile_id')
+    @classmethod
+    def source_profile(cls, value, info):
+        if value is not None and value != runtime_profile_id(info.data.get('source_language')):
+            raise ValueError('Asset runtime profile does not match its language')
+        return value
 
     @field_validator('original_filename')
     @classmethod
@@ -352,6 +368,7 @@ def package_spec(source):
                 raise FormatError(422, "problems_test_encoding", "채점 입력과 정답 파일은 UTF-8이어야 합니다.") from exc
 
         documents = {
+            "catalog_id": problem.catalog_id, "catalog_digest": problem.catalog_digest,
             "title": problem.title, "statement": problem.statement,
             "time_limit_ms": problem.time_limit_ms, "memory_limit_mb": problem.memory_limit_mb,
             "languages": problem.allowed_languages,
@@ -369,6 +386,7 @@ def package_spec(source):
             and asset.id in image_ids and files[asset.file].size <= 10 * 1024**2
         }
         judge = {
+            "catalog_id": problem.catalog_id, "catalog_digest": problem.catalog_digest,
             "testcases": [
                 {
                     "index": case.display_order, "input": case.input, "output": case.output,
@@ -379,7 +397,9 @@ def package_spec(source):
             ],
             "resources": [
                 {"name": name, "role": asset.category.removeprefix("package-files/"),
-                 "path": asset.file, "sha256": files[asset.file].sha256}
+                 "path": asset.file, "sha256": files[asset.file].sha256,
+                 **({"source_language": asset.source_language, "runtime_profile_id": asset.runtime_profile_id}
+                    if asset.category == "package-files/checker" else {})}
                 for name, asset in sorted(resources.items())
             ],
             "language_resource_limits": {

@@ -6,7 +6,7 @@ export function JudgeHardwareSpecs() {
     <aside
       className="zoj-judge-guide judge-hardware-specs"
       data-zoj-judge-section="hardware"
-      data-zoj-judge-version="1.0.1"
+      data-zoj-judge-version="1.1.0"
       aria-label="현재 채점 장비와 실행 자원"
     >
       <dl>

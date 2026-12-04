@@ -22,6 +22,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from .actor_references import reference_from_headers
 from .settings import SERVICES, Service, Settings, origin
 from .store import JudgeError, Store, authorized, rewrite_urls
+from zoj_judge_formats.catalog import (
+    CATALOG_CAPABILITY, CATALOG_ID, CATALOG_DIGEST, PROFILES,
+    assert_assignment_profile, bundle_profile,
+)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -83,6 +87,26 @@ class RegisterRequest(NodeRequest):
     agent_version: str = Field(default="0.1.0", max_length=64)
     execution_capabilities: list[Capability] = Field(default_factory=list, max_length=20)
     execution_revision: str | None = Field(default=None, min_length=1, max_length=128)
+    catalog_id: str | None = Field(default=None, min_length=1, max_length=128)
+    catalog_digest: str | None = Field(default=None, pattern=DIGEST_PATTERN)
+    runtime_profile_ids: list[str] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def catalog_registration(self):
+        if self.catalog_id is None and self.catalog_digest is None and not self.runtime_profile_ids:
+            if CATALOG_CAPABILITY in self.execution_capabilities:
+                raise ValueError("A catalog capability requires a verified full catalog identity")
+            return self
+        if self.catalog_id != CATALOG_ID or self.catalog_digest != CATALOG_DIGEST:
+            raise ValueError("runtime_catalog_mismatch")
+        from zoj_judge_formats.catalog import INTERNAL_PROFILE_IDS
+        known = {p["profile_id"] for p in PROFILES.values()} | set(INTERNAL_PROFILE_IDS)
+        if not self.runtime_profile_ids or set(self.runtime_profile_ids) - known:
+            raise ValueError("runtime_profile_mismatch")
+        if CATALOG_CAPABILITY not in self.execution_capabilities:
+            raise ValueError("The catalog capability is missing")
+        self.runtime_profile_ids = sorted(set(self.runtime_profile_ids))
+        return self
 
 
 class HeartbeatRequest(NodeRequest):
@@ -205,6 +229,11 @@ async def receive_file(request, directory, limit):
 
 def assignment_artifacts(service, data, settings):
     assignment = data.assignment
+    try:
+        assert_assignment_profile(assignment)
+    except (ValueError, TypeError, KeyError) as error:
+        raise JudgeError(422, "runtime_profile_mismatch") from error
+    data.required_capabilities = sorted(set([*data.required_capabilities, CATALOG_CAPABILITY]))
     if any(key in assignment for key in ("judge_job_id", "lease_token")):
         raise JudgeError(422, "invalid_assignment")
     submission = assignment.get("submission")
@@ -216,6 +245,8 @@ def assignment_artifacts(service, data, settings):
                 or not isinstance(assignment.get("input_url"), str) or not isinstance(assignment.get("input_sha256"), str)
                 or not re.fullmatch(DIGEST_PATTERN, assignment["input_sha256"])):
             raise JudgeError(422, "invalid_assignment")
+        if assignment["runtime_profile_id"] != bundle_profile("editor-" + assignment["runtime"] + "-v2")["runtime_profile_id"]:
+            raise JudgeError(422, "runtime_profile_mismatch")
         # An execution task must never be sent to a judge-only old agent.
         data.required_capabilities = sorted(set([*data.required_capabilities, EDITOR_PROTOCOL]))
         if assignment["input_url"].startswith("artifact://") and assignment["input_url"].removeprefix("artifact://") != assignment["input_sha256"]:

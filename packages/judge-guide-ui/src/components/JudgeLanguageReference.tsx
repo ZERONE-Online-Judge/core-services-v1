@@ -3,51 +3,8 @@ import {
   LANGUAGE_MEMORY_ADJUSTMENTS,
   LANGUAGE_TIME_ADJUSTMENTS,
 } from "../resourcePolicy.js";
-import type { JudgeLanguage } from "../resourcePolicy.js";
-
-const languages: {
-  id: JudgeLanguage;
-  name: string;
-  version: string;
-  execution: string;
-}[] = [
-  {
-    id: "c99",
-    name: "C99",
-    version: "GCC 14.2.0",
-    execution: "C99 표준 · -std=c99 · -O2 최적화",
-  },
-  {
-    id: "cpp17",
-    name: "C++17",
-    version: "G++ 14.2.0",
-    execution: "C++17 표준 · -std=c++17 · -O2 최적화",
-  },
-  {
-    id: "python311",
-    name: "Python 3.11",
-    version: "CPython 3.11.17",
-    execution: "문법 검사 후 CPython으로 실행",
-  },
-  {
-    id: "pypy3",
-    name: "PyPy 3.11",
-    version: "PyPy 8.0.1 · Python 3.11.17 호환",
-    execution: "문법 검사 후 PyPy로 실행",
-  },
-  {
-    id: "java8",
-    name: "Java 8 호환",
-    version: "Temurin OpenJDK 21.0.12.1+1 LTS",
-    execution: "javac --release 8로 컴파일 · JDK 21에서 실행",
-  },
-  {
-    id: "kotlin",
-    name: "Kotlin",
-    version: "Kotlin/JVM 1.9.24",
-    execution: "Temurin OpenJDK 21.0.12.1+1 LTS에서 실행",
-  },
-];
+import { ACTIVE_LANGUAGES } from "../catalog.js";
+const languages = ACTIVE_LANGUAGES;
 
 const exampleBaseSeconds = 1;
 const exampleBaseMemoryMib = 256;
@@ -76,7 +33,8 @@ function JudgeLanguageReferenceContent() {
         >
           <table className="judge-language-table">
             <caption className="sr-only">
-              지원 언어 6종의 실행 환경과 시간·메모리 제한 자동 보정
+              지원 언어 {languages.length}종의 실행 환경과 시간·메모리 제한 자동
+              보정
             </caption>
             <thead>
               <tr>
@@ -105,7 +63,7 @@ function JudgeLanguageReferenceContent() {
                   : exampleBaseMemoryMib;
                 return (
                   <tr key={language.id}>
-                    <th scope="row">{language.name}</th>
+                    <th scope="row">{language.label}</th>
                     <td className="judge-language-adjustment">
                       <strong>{timeFormula}</strong>
                       <small>
@@ -119,7 +77,11 @@ function JudgeLanguageReferenceContent() {
                       </small>
                     </td>
                     <td>{language.version}</td>
-                    <td>{language.execution}</td>
+                    <td>
+                      <span>{language.compileCommand}</span>
+                      <br />
+                      <span>{language.runCommand}</span>
+                    </td>
                   </tr>
                 );
               })}
@@ -134,8 +96,18 @@ function JudgeLanguageReferenceContent() {
         </p>
         <p className="judge-section-footnote">
           문제마다 허용 언어가 다를 수 있어요. 실제 제출 화면에서 선택 가능한
-          언어를 확인하세요. Python 3.13은 기존 제출의 기록·재채점용으로
-          유지하며, 새 Python 제출은 3.11을 사용합니다.
+          언어를 확인하세요. 이전 실행 환경의 제출 기록은 코드와 결과를 열람할
+          수 있지만 재채점할 수 없습니다. 에디터의 기존 자료는 현재 지원
+          환경으로 이관되며 다시 검증해야 합니다.
+        </p>
+        <p className="judge-section-footnote">
+          컴파일·실행 명령과 자동 보정은 BOJ 공개 기준을 따릅니다. ZOJ 추가
+          언어와 Kotlin의 공개 OpenJDK 사용, JVM의 동적 힙 제한은 별도
+          적용합니다. Java·Kotlin의 $JVM_OPTS에는 문제의 유효 메모리 제한에 맞춰
+          계산한 힙과 실행 설정이 들어갑니다. 전체 메모리 M(MiB)에서
+          reserve=min((M+1)//2,max(64,(M+3)//4))를 남기고 힙은
+          max(1,M−reserve)MiB로 제한합니다. UTF-8·SerialGC·스택 512MiB
+          (-Xss512m)와 CPU 1개(-XX:ActiveProcessorCount=1) 설정도 적용합니다.
         </p>
       </ExperienceReveal>
     </section>
@@ -147,7 +119,7 @@ export default function JudgeLanguageReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="languages"
-      data-zoj-judge-version="1.0.1"
+      data-zoj-judge-version="1.1.0"
     >
       <JudgeLanguageReferenceContent />
     </div>

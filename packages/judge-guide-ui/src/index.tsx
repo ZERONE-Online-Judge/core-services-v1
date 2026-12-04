@@ -30,3 +30,18 @@ export function JudgeGuideCommon() {
     </>
   );
 }
+
+export {
+  ACTIVE_LANGUAGES,
+  ACTIVE_LANGUAGE_IDS,
+  LANGUAGE_PROFILES,
+  CATALOG_ID,
+  CATALOG_DIGEST,
+  languageProfile,
+  languageLabel,
+  sourceExtension,
+  languagesForFilename,
+  inferSourceLanguage,
+  isActiveLanguage,
+  type ActiveLanguage,
+} from "./catalog.js";

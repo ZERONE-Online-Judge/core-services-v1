@@ -72,9 +72,9 @@ function JudgeMemoryReferenceContent() {
           발생하지 않아요.
         </p>
         <p className="judge-section-footnote">
-          현재 장비의 Python 3.13 호환 환경을 포함한 측정 자료예요. 현재 지원
-          언어와 버전은 <a href="#judge-languages">지원 언어 표</a>에서
-          확인하세요.
+          2026년 12월 4일의 이전 실행 환경(Python 3.13.16 등)에서 측정한
+          자료예요. 현재 언어·버전의 성능을 나타내지 않습니다. 현재 지원 언어와
+          버전은 <a href="#judge-languages">지원 언어 표</a>에서 확인하세요.
         </p>
         <div className="judge-speed-example">
           <span className="judge-small-label">크기를 가늠하는 첫 계산</span>
@@ -155,7 +155,7 @@ export default function JudgeMemoryReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="memory"
-      data-zoj-judge-version="1.0.1"
+      data-zoj-judge-version="1.1.0"
     >
       <JudgeMemoryReferenceContent />
     </div>

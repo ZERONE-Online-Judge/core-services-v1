@@ -23,7 +23,7 @@ test("both module formats export the same public components and data", async () 
   ]) {
     assert.equal(typeof guide[name], "function");
     const markup = renderToStaticMarkup(React.createElement(guide[name]));
-    assert.match(markup, /data-zoj-judge-version="1.0.1"/);
+    assert.match(markup, /data-zoj-judge-version="1.1.0"/);
   }
 });
 
@@ -166,7 +166,11 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
       ).length,
       6,
     );
-    assert.equal(container.querySelectorAll("#time-language option").length, 6);
+    assert.equal(
+      container.querySelectorAll("#time-language option").length,
+      guide.ACTIVE_LANGUAGE_IDS.length +
+        guide.judgeTimeBenchmark.languages.length,
+    );
     assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
     assert.equal(
       container.querySelectorAll(".judge-verdict-options button").length,
@@ -178,10 +182,31 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
     );
     const language = container.querySelector("#time-language");
     await act(async () => {
-      language.value = "python311";
+      language.value = "historical:python311";
       language.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    assert.equal(language.value, "python311");
+    assert.equal(language.value, "historical:python311");
+    for (const currentLanguage of guide.ACTIVE_LANGUAGE_IDS) {
+      await act(async () => {
+        language.value = currentLanguage;
+        language.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      assert.equal(container.querySelectorAll(".judge-time-profile").length, 6);
+      assert.ok(
+        [...container.querySelectorAll(".judge-time-profile strong")].every(
+          (value) => value.textContent.startsWith("—"),
+        ),
+      );
+      assert.equal(container.querySelector(".judge-time-budget"), null);
+      assert.match(
+        container.querySelector(".judge-time-calculator").textContent,
+        /실측 자료가 없어/,
+      );
+    }
+    await act(async () => {
+      language.value = "historical:python311";
+      language.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     const before = container.querySelector(".judge-time-budget").textContent;
     const profile = container.querySelector(".judge-time-profile");
     await act(async () => profile.click());
@@ -234,7 +259,11 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
     );
     const portal = document.body.querySelector(".zoj-judge-select-menu");
     assert.ok(portal && !container.contains(portal));
-    assert.equal(portal.querySelectorAll('[role="option"]').length, 6);
+    assert.equal(
+      portal.querySelectorAll('[role="option"]').length,
+      guide.ACTIVE_LANGUAGE_IDS.length +
+        guide.judgeTimeBenchmark.languages.length,
+    );
     const option = [...portal.querySelectorAll('[role="option"]')].find(
       (o) => o.textContent === "C++17",
     );
@@ -280,4 +309,37 @@ test("guide typography stays independent of a 14px or 16px service parent", () =
     }
   }
   assert.deepEqual(results[0], results[1]);
+});
+
+test("the current language table uses the canonical catalog and preserves historical samples", () => {
+  const dom = new JSDOM(
+    renderToStaticMarkup(React.createElement(guide.JudgeLanguageReference)),
+  );
+  try {
+    const rows = [
+      ...dom.window.document.querySelectorAll(".judge-language-table tbody tr"),
+    ];
+    assert.equal(rows.length, 22);
+    for (const profile of guide.ACTIVE_LANGUAGES) {
+      const row = rows.find(
+        (item) => item.querySelector("th").textContent === profile.label,
+      );
+      assert.ok(row, profile.id);
+      assert.ok(row.textContent.includes(profile.version));
+      assert.ok(row.textContent.includes(profile.compileCommand));
+      assert.ok(row.textContent.includes(profile.runCommand));
+    }
+    assert.match(
+      dom.window.document.body.textContent,
+      /이전 실행 환경.*재채점할 수 없습니다/,
+    );
+    assert.match(dom.window.document.body.textContent, /-Xss512m/);
+    assert.match(dom.window.document.body.textContent, /ActiveProcessorCount=1/);
+    assert.match(dom.window.document.body.textContent, /SerialGC/);
+    assert.equal(guide.languageProfile("java25").monacoLanguage, "java");
+    assert.equal(guide.sourceExtension("rust2024"), ".rs");
+    assert.equal(guide.judgeTimeBenchmark.cases.length, 36);
+  } finally {
+    dom.window.close();
+  }
 });

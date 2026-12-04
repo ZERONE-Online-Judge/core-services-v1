@@ -8,6 +8,10 @@ from fastapi.testclient import TestClient
 from zoj_judge.main import create_app
 from zoj_judge.settings import Settings
 from zoj_judge.store import Store
+from zoj_judge_formats.catalog import (
+    CATALOG_ID, CATALOG_DIGEST, CATALOG_CAPABILITY, PROFILES, INTERNAL_PROFILE_IDS,
+    assignment_profile, runtime_profile_id, bundle_profile,
+)
 
 
 PREFIX = "/api/judge/v1"
@@ -24,6 +28,7 @@ def headers(service):
 
 def assignment(output="yes"):
     return {
+        **assignment_profile("python311"),
         "submission": {"submission_id": "sample", "language": "python311", "source_code": f"print({output!r})"},
         "problem": {"time_limit_ms": 1000, "memory_limit_mb": 128},
         "testcases": [{"display_order": 1, "input_text": "", "output_text": output + "\n"}],
@@ -111,7 +116,9 @@ def status(client, service, job_id):
 def register(client, slots=3, capabilities=None):
     response = client.post(AGENT + "/nodes/register", json={
         "node_name": "runner", "node_secret": NODE_SECRET, "total_slots": slots, "agent_version": "agent-test",
-        "execution_capabilities": capabilities or [], "execution_revision": "revision1",
+        "execution_capabilities": [*(capabilities or []), CATALOG_CAPABILITY], "execution_revision": "revision1",
+        "catalog_id": CATALOG_ID, "catalog_digest": CATALOG_DIGEST,
+        "runtime_profile_ids": [*(p["profile_id"] for p in PROFILES.values()), *INTERNAL_PROFILE_IDS],
     })
     assert response.status_code == 200, response.text
     return response.json()["data"]["judge_node_id"]
@@ -208,6 +215,9 @@ def test_current_claim_preserves_global_service_caps_and_contest_priority(client
     first = register(client, slots=3)
     second = client.post(AGENT + "/nodes/register", json={
         "node_name": "other-runner", "node_secret": NODE_SECRET, "total_slots": 3,
+        "catalog_id": CATALOG_ID, "catalog_digest": CATALOG_DIGEST,
+        "runtime_profile_ids": [p["profile_id"] for p in PROFILES.values()],
+        "execution_capabilities": [CATALOG_CAPABILITY],
     }).json()["data"]["judge_node_id"]
     for node in (first, second):
         assert client.post(f"{AGENT}/nodes/{node}/heartbeat", json={
@@ -511,7 +521,7 @@ def test_artifact_ticket_and_editor_result_without_product_backend(client):
     assert client.put(upload_path, headers=headers("editor"), content=contents).status_code == 200
     assert client.head(upload_path, headers=headers("editor")).status_code == 204
     assert client.head(upload_path, headers=headers("contest")).status_code == 401
-    task = {"task_type": "editor-execute-v1", "submission": {"submission_id": "prepare-1"}, "runtime": "runtime",
+    task = {**bundle_profile(), "task_type": "editor-execute-v1", "submission": {"submission_id": "prepare-1"}, "runtime": "runtime",
             "input_url": "artifact://" + checksum, "input_sha256": checksum}
     assert submit(client, "editor", "prepare-1", task).status_code == 202
     assert claim(client, register(client)) == []
@@ -641,3 +651,89 @@ def test_existing_node_table_migrates_with_service_defaults(settings, admin_perm
         current = second.get(f"{PREFIX}/admin/stats", headers=ADMIN).json()["data"]["nodes"][0]
         assert current["id"] == node and current["services"] == ["editor"]
         assert current["enabled"] is True
+
+
+def test_runtime_catalog_rejects_missing_or_tampered_native_assignment(client):
+    valid = assignment()
+    for field in ('catalog_id', 'catalog_digest', 'runtime_profile_id'):
+        missing = {key: value for key, value in valid.items() if key != field}
+        response = submit(client, 'contest', 'missing-' + field, missing)
+        assert response.status_code == 422
+        tampered = {**valid, field: 'unsupported-profile'}
+        assert submit(client, 'contest', 'wrong-' + field, tampered).status_code == 422
+    wrong_language = {**valid, 'submission': {**valid['submission'], 'language': 'cpp23'}}
+    assert submit(client, 'contest', 'profile-language-mismatch', wrong_language).status_code == 422
+
+
+def test_legacy_node_cannot_claim_current_catalog_job(client):
+    response = client.post(AGENT + '/nodes/register', json={
+        'node_name': 'runner', 'node_secret': NODE_SECRET, 'total_slots': 1,
+        'agent_version': 'legacy', 'execution_capabilities': [], 'execution_revision': 'old',
+    })
+    assert response.status_code == 200
+    node = response.json()['data']['judge_node_id']
+    assert submit(client, 'contest', 'new-pinned-job').status_code == 202
+    assert claim(client, node) == []
+    assert status(client, 'contest', 'new-pinned-job').json()['data']['status'] == 'waiting'
+
+
+def test_claim_filters_profiles_atomically_and_retains_execution_identity(client, settings):
+    node = register(client, slots=2)
+    with Store(settings).connect(write=True) as db:
+        db.execute('UPDATE nodes SET runtime_profile_ids=? WHERE id=?',
+                   (__import__('json').dumps([runtime_profile_id('cpp23')]), node))
+    assert submit(client, 'contest', 'python-not-supported').status_code == 202
+    cpp = assignment()
+    cpp.update(assignment_profile('cpp23'))
+    cpp['submission'] = {**cpp['submission'], 'language': 'cpp23', 'source_code': 'int main(){}'}
+    assert submit(client, 'contest', 'cpp-supported', cpp).status_code == 202
+    [job] = claim(client, node)
+    assert job['submission']['language'] == 'cpp23'
+    assert job['catalog_digest'] == CATALOG_DIGEST
+    assert final(client, job).status_code == 200
+    completed = status(client, 'contest', 'cpp-supported').json()['data']
+    assert completed['catalog_id'] == CATALOG_ID
+    assert completed['catalog_digest'] == CATALOG_DIGEST
+    assert completed['runtime_profile_id'] == runtime_profile_id('cpp23')
+    with Store(settings).connect() as db:
+        saved = db.execute('SELECT assignment,catalog_digest,runtime_profile_id FROM jobs WHERE id=?',
+                           ('cpp-supported',)).fetchone()
+        assert saved['assignment'] == '{}'
+        assert saved['catalog_digest'] == CATALOG_DIGEST
+        assert saved['runtime_profile_id'] == runtime_profile_id('cpp23')
+
+
+def test_matching_short_capability_never_bypasses_full_digest(client, settings):
+    node = register(client)
+    assert submit(client, 'contest', 'full-digest-required').status_code == 202
+    with Store(settings).connect(write=True) as db:
+        db.execute('UPDATE nodes SET catalog_digest=? WHERE id=?', ('0' * 64, node))
+    assert claim(client, node) == []
+
+
+@pytest.mark.parametrize('language', list(PROFILES))
+def test_every_active_profile_can_be_admitted_claimed_and_traced(client, language):
+    node=register(client,slots=1)
+    payload=assignment()
+    payload.update(assignment_profile(language))
+    payload['submission']['language']=language
+    assert submit(client,'contest','profile-roundtrip',payload).status_code==202
+    [job]=claim(client,node,count=1)
+    assert job['runtime_profile_id']==runtime_profile_id(language)
+    assert job['catalog_digest']==CATALOG_DIGEST
+    assert final(client,job).status_code==200
+    completed=status(client,'contest','profile-roundtrip').json()['data']
+    assert completed['runtime_profile_id']==runtime_profile_id(language)
+    assert completed['catalog_digest']==CATALOG_DIGEST
+
+
+def test_legacy_nodes_never_inflate_catalog_capability_counts(client):
+    response=client.post(AGENT+'/nodes/register',json={
+        'node_name':'runner','node_secret':NODE_SECRET,'total_slots':2,
+        'execution_capabilities':['editor-execute-v1','editor-zoj-runtime-v1',
+                                  'editor-judge-full-v1','editor-reference-output-v1','zoj-judge-subtasks-v1'],
+        'execution_revision':'old-unpinned-image'})
+    assert response.status_code==200
+    data=client.get(PREFIX+'/editor/capabilities',headers=headers('editor')).json()['data']
+    assert all(data[key]==0 for key in ('online_nodes','full_suite_online_nodes','subtask_online_nodes','reference_output_online_nodes'))
+    assert data['catalog_digest']==CATALOG_DIGEST and data['runtime_profile_ids']==[]
