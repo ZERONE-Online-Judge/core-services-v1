@@ -10,13 +10,14 @@ from zoj_judge_formats import problem_package, snapshot, snapshot_limits
 from zoj_judge_formats.errors import FormatError
 
 
-def package(input_bytes=10, output_bytes=1, checker_bytes=1, *, repeated=1, inactive_bytes=0):
+def package(input_bytes=10, output_bytes=1, checker_bytes=1, *, repeated=1, inactive_bytes=0,
+            time_limit_ms=1000, memory_limit_mb=128):
     files = {"in.txt": b"i" * input_bytes, "out.txt": b"o" * output_bytes,
              "checker.cpp": b"c" * checker_bytes}
     manifest = {
         "format": "zoj-problem", "version": 1,
         "problem": {"problem_code": "A", "title": "Workload boundary", "statement": "Read input.",
-                    "display_order": 1, "time_limit_ms": 1000, "memory_limit_mb": 128,
+                    "display_order": 1, "time_limit_ms": time_limit_ms, "memory_limit_mb": memory_limit_mb,
                     "allowed_languages": ["cpp17"]},
         "assets": [{"id": "asset-1", "file": "checker.cpp", "original_filename": "checker.cpp",
                     "mime_type": "text/plain", "category": "package-files/checker",
@@ -120,16 +121,20 @@ def test_individual_file_limit_remains_independent(monkeypatch):
     assert failure.value.detail["code"] == "problems_judge_package_large"
 
 
-def test_accepted_package_roundtrips_through_stored_snapshot_with_wire_boundary(monkeypatch):
+@pytest.mark.parametrize("time_ms,memory_mb", [(100, 16), (1234, 16), (250, 4), (15000, 4), (15000, 1024)])
+def test_accepted_package_roundtrips_through_stored_snapshot_with_wire_boundary(monkeypatch, time_ms, memory_mb):
     monkeypatch.setattr(problem_package, "MAX_PACKAGE_WORKLOAD", 1024)
-    upload = package(1022)
-    spec = problem_package.package_spec(upload)["judge"]
+    upload = package(1022, time_limit_ms=time_ms, memory_limit_mb=memory_mb)
+    parsed = problem_package.package_spec(upload)
+    spec = parsed["judge"]
+    assert parsed["document"]["time_limit_ms"] == time_ms
+    assert parsed["document"]["memory_limit_mb"] == memory_mb
     code = b"int main() { return 0; }"
     code_sha = hashlib.sha256(code).hexdigest()
     operation = "a" * 32
     manifest = {
         "format": "zoj-editor-judge-v1", "operation_id": operation, "project_id": "b" * 32,
-        "context_hash": "c" * 64, "time_limit_ms": 1000, "memory_limit_mb": 128,
+        "context_hash": "c" * 64, "time_limit_ms": time_ms, "memory_limit_mb": memory_mb,
         "source": {"name": "solution.cpp", "language": "cpp17", "sha256": code_sha},
         "testcases": [{key: value for key, value in case.items() if key not in {"input", "output"}}
                       for case in spec["testcases"]],
@@ -149,9 +154,43 @@ def test_accepted_package_roundtrips_through_stored_snapshot_with_wire_boundary(
     assignment, _ = snapshot.assignment_from_snapshot(wire, operation, lambda content: hashlib.sha256(content).hexdigest())
     assert assignment["submission"]["source_code"] == code.decode()
     assert len(assignment["testcases"]) == 1
+    # Conversion preserves declared limits; the native executor separately
+    # applies its existing 16MiB minimum rather than rewriting the package.
+    assert assignment["problem"]["time_limit_ms"] == time_ms
+    assert assignment["problem"]["memory_limit_mb"] == memory_mb
     monkeypatch.setattr(snapshot, "MAX_CONTENT", len(wire.getvalue()) - 1)
     with pytest.raises(ValueError):
         snapshot.assignment_from_snapshot(wire, operation, lambda content: hashlib.sha256(content).hexdigest())
+
+
+@pytest.mark.parametrize("field,value", [("time_limit_ms", 99), ("time_limit_ms", 15001),
+                                        ("memory_limit_mb", 3), ("memory_limit_mb", 1025)])
+def test_base_resource_limits_reject_values_outside_the_import_contract(field, value):
+    limits = {"time_limit_ms": 1000, "memory_limit_mb": 128, field: value}
+    with pytest.raises(FormatError):
+        problem_package.package_spec(package(**limits))
+    with pytest.raises(ValueError):
+        snapshot.Snapshot.model_validate({
+            "format": "zoj-editor-judge-v1", "operation_id": "a" * 32, "project_id": "b" * 32,
+            "context_hash": "c" * 64, **limits,
+            "source": {"name": "main.cpp", "language": "cpp17", "sha256": "d" * 64},
+            "testcases": [{"index": 1, "input_sha": "e" * 64, "answer_sha": "f" * 64}],
+            "resources": [{"name": "checker.cpp", "role": "checker", "sha256": "0" * 64}],
+        })
+
+
+@pytest.mark.parametrize("field,value", [("time_limit_ms", 15000), ("memory_limit_mb", 4)])
+def test_base_expansion_does_not_expand_explicit_language_or_case_limits(field, value):
+    with pytest.raises(ValueError):
+        problem_package.ResourceLimit.model_validate({field: value})
+    with pytest.raises(ValueError):
+        problem_package.ArchiveCase.model_validate({
+            "display_order": 1, "input": "in.txt", "output": "out.txt", field + "_override": value,
+        })
+    with pytest.raises(ValueError):
+        snapshot.Case.model_validate({
+            "index": 1, "input_sha": "e" * 64, "answer_sha": "f" * 64, field + "_override": value,
+        })
 
 
 def test_package_validation_endpoint_keeps_the_boundary_error_contract(tmp_path, monkeypatch):
