@@ -1,0 +1,49 @@
+:host { display:block; min-width:0; color:#20283d; font-family:var(--zoj-header-font,"Pretendard Variable",Pretendard,system-ui,sans-serif); line-height:1.7; scroll-margin-block-start:100px; }
+*,*::before,*::after { box-sizing:border-box; }
+.judge-reference { width:100%; min-width:0; }
+h2,h3,h4,p { margin:0; }
+h2 { font-size:clamp(1.5rem,3vw,2rem); line-height:1.35; letter-spacing:-.045em; }
+h3 { margin-top:1.7rem; font-size:1.15rem; }
+h4 { margin:.85rem 0 .3rem; font-size:.9rem; }
+.reference-heading { margin-bottom:1.75rem; }
+.reference-heading h2 { margin:.3rem 0 .65rem; }
+.reference-heading>p:not(.eyebrow) { max-width:58rem; color:#65728a; }
+.eyebrow { color:#7863bd; font-size:.7rem; font-weight:750; letter-spacing:.14em; }
+.metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; margin-block:1.6rem 2.8rem; }
+.metric { min-width:0; border:1px solid #e0e4ed; border-radius:16px; background:#fff; padding:1.25rem; }
+.metric>span { display:block; color:#66738b; font-size:.83rem; font-weight:650; }
+.metric strong { display:block; margin:.35rem 0 .5rem; color:#272743; font-size:clamp(1.35rem,2.2vw,1.8rem); line-height:1.3; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.metric p { color:#728098; font-size:.78rem; }
+.section { margin-top:2.75rem; padding-top:2rem; border-top:1px solid #e2e7ef; }
+.section-heading { margin-bottom:1.15rem; }
+.section-heading>p { max-width:64rem; margin-top:.4rem; color:#6a7890; font-size:.93rem; }
+.table-scroll { width:100%; min-width:0; overflow-x:auto; overscroll-behavior-inline:contain; margin-top:1rem; border:1px solid #e0e5ee; border-radius:12px; background:#fff; }
+table { width:100%; border-collapse:collapse; font-size:.86rem; text-align:left; }
+thead { background:#f5f6fa; }
+th,td { padding:.9rem 1rem; vertical-align:top; border-bottom:1px solid #e7ebf1; }
+thead th { color:#66738a; font-size:.78rem; font-weight:650; white-space:nowrap; }
+tbody th { min-width:7rem; color:#2d3850; font-weight:650; }
+td { min-width:6rem; color:#57667f; }
+tbody tr:last-child>th,tbody tr:last-child>td { border-bottom:0; }
+.footnote { margin-top:.7rem; color:#75829a; font-size:.79rem; }
+.note { margin-top:1rem; padding:1rem 1.15rem; border-left:3px solid #b7a5ed; background:#f8f7fd; color:#5d607a; font-size:.87rem; }
+.details { margin-top:1.25rem; }
+summary { cursor:pointer; color:#61508d; font-size:.88rem; font-weight:600; }
+.details[open]>summary { margin-bottom:.8rem; }
+.language-filter label { display:flex; align-items:center; gap:.6rem; }
+.language-filter { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; margin-block:1rem; color:#5f6c83; font-size:.86rem; }
+select,button { min-height:2.5rem; border:1px solid #dce1eb; border-radius:8px; background:#fff; padding:.45rem .75rem; color:#3f4962; font:inherit; }
+button { cursor:pointer; }
+a { color:#6551b5; text-underline-offset:3px; }
+button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible { outline:2px solid #8269cf; outline-offset:3px; }
+.reference-link { display:inline-block; margin-top:1rem; font-size:.86rem; font-weight:600; }
+.code-details { min-width:9rem; }
+.code-details[open] { width:min(36rem,75vw); }
+pre { max-height:22rem; overflow:auto; margin:0; padding:.8rem; border-radius:8px; background:#f6f7fa; color:#39445a; font-family:"Cascadia Code",Consolas,monospace; font-size:.76rem; line-height:1.6; tab-size:2; white-space:pre; }
+ul { margin:.6rem 0 0; padding-left:1.2rem; color:#64728a; font-size:.88rem; }
+li+li { margin-top:.45rem; }
+.loading,.load-error { padding:1.5rem; border:1px solid #e2e5ef; border-radius:12px; color:#6b7790; background:#fff; }
+.load-error button { margin-top:.75rem; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+@media(max-width:700px) { .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.7rem; } .metric { padding:1rem; } th,td { padding:.7rem .8rem; } }
+@media(prefers-reduced-motion:no-preference) { button,select,a { transition:background-color .15s,color .15s,border-color .15s; } }

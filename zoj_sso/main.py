@@ -562,11 +562,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path == CONTACT_PATH or request.url.path in {
             "/static/avatar-emoji.json",
             "/static/zoj-shared/v9/zoj-account-suspension.js", "/static/zoj-shared/v9/zoj-account-suspension.css",
+            "/static/zoj-shared/v12/zoj-judge-reference.js",
+            "/static/zoj-shared/v12/zoj-judge-reference.css",
+            "/static/zoj-shared/v12/judge-reference.json",
         }:
             response.headers["Vary"] = "Origin"
             origin = request.headers.get("origin")
             if origin in header_origins:
                 response.headers["Access-Control-Allow-Origin"] = origin
+            if request.url.path.startswith("/static/zoj-shared/v12/"):
+                response.headers["Cache-Control"] = "public, max-age=0, must-revalidate"
         return response
 
     @app.exception_handler(SsoError)
