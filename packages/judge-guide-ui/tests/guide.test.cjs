@@ -1,0 +1,252 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const { JSDOM } = require("jsdom");
+const postcss = require("postcss");
+const React = require("react");
+const { act } = React;
+const { renderToStaticMarkup } = require("react-dom/server");
+const { createRoot } = require("react-dom/client");
+const guide = require("..");
+
+test("both module formats export the same public components and data", async () => {
+  const esm = await import("../dist/esm/index.js");
+  assert.deepEqual(Object.keys(esm).sort(), Object.keys(guide).sort());
+  for (const name of [
+    "JudgeLanguageReference",
+    "JudgeTimeReference",
+    "JudgeMemoryReference",
+    "JudgeVerdictReference",
+    "JudgeHardwareSpecs",
+    "JudgeGuideCommon",
+  ]) {
+    assert.equal(typeof guide[name], "function");
+    const markup = renderToStaticMarkup(React.createElement(guide[name]));
+    assert.match(markup, /data-zoj-judge-version="1.0.0"/);
+  }
+});
+
+test("single execution data preserves exact CPU statistics and sample inputs", () => {
+  assert.equal(guide.judgeTimeBenchmark.cases.length, 36);
+  assert.equal(Object.keys(guide.judgeTimeSources).length, 36);
+  for (const item of guide.judgeTimeBenchmark.cases) {
+    const source = guide.judgeTimeSources[item.id];
+    const values = source.serialMs;
+    assert.equal(values.length, 3);
+    assert.equal(item.sampleCount, 3);
+    assert.equal(item.runtimeMs.mean, values.reduce((a, b) => a + b) / 3);
+    assert.equal(item.runtimeMs.min, Math.min(...values));
+    assert.equal(item.runtimeMs.max, Math.max(...values));
+    assert.equal(item.serialMaxMs, Math.max(...values));
+    assert.ok(
+      Math.abs(
+        item.runtimeMs.sampleSd -
+          Math.sqrt(
+            values.reduce((sum, n) => sum + (n - item.runtimeMs.mean) ** 2, 0) /
+              2,
+          ),
+      ) < 1e-10,
+    );
+    assert.ok(source.source && source.input && source.output);
+  }
+  assert.equal(guide.judgeMemoryBenchmark.cases.length, 16);
+  assert.equal(guide.judgeMemoryBenchmark.measurementCount, 48);
+  assert.ok(guide.judgeMemoryBenchmark.cases.every((c) => c.sampleCount === 3));
+  assert.ok(
+    guide.judgeMemoryBenchmark.cases
+      .filter((c) => c.group === "measurement")
+      .every((c) => c.expected_status === "accepted"),
+  );
+  assert.equal(
+    guide.judgeTimeBenchmark.snapshotPath,
+    "https://contest.zoj.kr/guides/judge-solo-benchmark-2026-12-04.json",
+  );
+  assert.equal(
+    guide.judgeMemoryBenchmark.snapshotPath,
+    "https://contest.zoj.kr/guides/judge-memory-benchmark-2026-12-04.json",
+  );
+  const serialized = JSON.stringify([
+    guide.judgeTimeBenchmark,
+    guide.judgeMemoryBenchmark,
+  ]);
+  assert.doesNotMatch(
+    serialized,
+    /loaded_case|batch2000|throughput|contention|queue_wait/,
+  );
+});
+
+test("hardware distinguishes host, dedicated clock, VM and testcase budgets", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(guide.JudgeHardwareSpecs),
+  );
+  for (const text of [
+    "AMD EPYC 7452",
+    "64",
+    "128",
+    "256",
+    "2.0",
+    "12",
+    "4vCPU",
+    "8GiB",
+    "6GiB",
+    "논리 CPU 1개",
+    "채점 전용 CPU",
+  ])
+    assert.ok(html.includes(text), text);
+  const markup = renderToStaticMarkup(
+    React.createElement(guide.JudgeTimeReference),
+  );
+  assert.ok(
+    markup.indexOf("하는 일에 따라 달라지는 실행 시간") <
+      markup.indexOf("현재 채점 장비와 실행 자원"),
+  );
+  assert.ok(
+    markup.indexOf("현재 채점 장비와 실행 자원") <
+      markup.indexOf("내 풀이 언어"),
+  );
+});
+
+test("all CSS rules stay within the package or its uniquely named portal", () => {
+  const css = postcss.parse(
+    readFileSync(path.join(__dirname, "../src/styles.css"), "utf8"),
+  );
+  css.walkRules((rule) => {
+    if (rule.parent.type === "atrule" && rule.parent.name.endsWith("keyframes"))
+      return;
+    for (const selector of postcss.list.comma(rule.selector)) {
+      assert.match(
+        selector,
+        /^\.zoj-judge-(?:guide\b|select-(?:menu|option|group)\b)/,
+        selector,
+      );
+    }
+  });
+  css.walkAtRules((rule) => {
+    if (rule.name.endsWith("keyframes"))
+      assert.match(rule.params, /^zoj-judge-/);
+  });
+  const source = readFileSync(
+    path.join(__dirname, "../src/components/Select.tsx"),
+    "utf8",
+  );
+  assert.match(source, /createPortal/);
+  assert.doesNotMatch(source, /["']zoj-select/);
+});
+
+test("original six cards, calculator, four memory cards, source toggle and verdicts work", async () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="root"></div></body></html>',
+    { url: "https://editor.zoj.kr/judge-guide" },
+  );
+  const previous = {};
+  for (const key of [
+    "window",
+    "document",
+    "HTMLElement",
+    "HTMLSelectElement",
+    "Event",
+    "MouseEvent",
+    "Node",
+  ]) {
+    previous[key] = global[key];
+    global[key] = dom.window[key];
+  }
+  previous.IS_REACT_ACT_ENVIRONMENT = global.IS_REACT_ACT_ENVIRONMENT;
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.getElementById("root"));
+  try {
+    await act(async () =>
+      root.render(React.createElement(guide.JudgeGuideCommon)),
+    );
+    const container = document.getElementById("root");
+    assert.equal(
+      container.querySelectorAll(
+        '[data-zoj-judge-section="time"] .judge-time-profile',
+      ).length,
+      6,
+    );
+    assert.equal(container.querySelectorAll("#time-language option").length, 6);
+    assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
+    assert.equal(
+      container.querySelectorAll(".judge-verdict-options button").length,
+      9,
+    );
+    assert.equal(
+      container.querySelectorAll('[data-zoj-judge-section="hardware"]').length,
+      1,
+    );
+    const language = container.querySelector("#time-language");
+    await act(async () => {
+      language.value = "python311";
+      language.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    assert.equal(language.value, "python311");
+    const before = container.querySelector(".judge-time-budget").textContent;
+    const profile = container.querySelector(".judge-time-profile");
+    await act(async () => profile.click());
+    assert.equal(profile.getAttribute("aria-pressed"), "true");
+    assert.notEqual(
+      container.querySelector(".judge-time-budget").textContent,
+      before,
+    );
+    const calculatorSelect = container.querySelector(
+      ".judge-time-fields select",
+    );
+    await act(async () => {
+      calculatorSelect.value = "linear";
+      calculatorSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    assert.equal(calculatorSelect.value, "linear");
+    const source = container.querySelector("details.judge-time-source");
+    source.open = true;
+    assert.equal(source.open, true);
+    assert.ok(source.querySelector("code").textContent.includes("import"));
+    const oldMemory = container.querySelector(
+      ".judge-speed-card strong",
+    ).textContent;
+    const memoryButtons = [
+      ...container.querySelectorAll(".judge-memory-options button"),
+    ];
+    await act(async () => memoryButtons[2].click());
+    assert.equal(memoryButtons[2].getAttribute("aria-pressed"), "true");
+    assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
+    assert.notEqual(
+      container.querySelector(".judge-speed-card strong").textContent,
+      oldMemory,
+    );
+    const verdictButton = [
+      ...container.querySelectorAll(".judge-verdict-options button"),
+    ].find((b) => b.textContent.includes("WA · 형식"));
+    await act(async () => verdictButton.click());
+    assert.match(
+      container.querySelector(".judge-verdict-detail").textContent,
+      /틀렸습니다/,
+    );
+    assert.match(
+      container.querySelector(".judge-verdict-detail").textContent,
+      /공용 제출 채점/,
+    );
+    await act(async () =>
+      language.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, detail: 0 }),
+      ),
+    );
+    const portal = document.body.querySelector(".zoj-judge-select-menu");
+    assert.ok(portal && !container.contains(portal));
+    assert.equal(portal.querySelectorAll('[role="option"]').length, 6);
+    const option = [...portal.querySelectorAll('[role="option"]')].find(
+      (o) => o.textContent === "C++17",
+    );
+    await act(async () => option.click());
+    assert.equal(language.value, "cpp17");
+    assert.equal(document.body.querySelector(".zoj-judge-select-menu"), null);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete global[key];
+      else global[key] = value;
+    }
+  }
+});

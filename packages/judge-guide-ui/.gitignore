@@ -1,0 +1,5 @@
+node_modules
+dist/
+dist-consumer/
+!src/data/
+!src/data/**
