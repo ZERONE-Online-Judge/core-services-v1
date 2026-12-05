@@ -1,0 +1,35 @@
+{
+  "name": "@zoj/problem-workspace-ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./styles.css": {
+      "types": "./src/styles.css.d.ts",
+      "default": "./src/styles.css"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src"],
+  "sideEffects": ["**/*.css"],
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "npm run build && node --test tests/*.test.cjs"
+  },
+  "peerDependencies": {"react": ">=18 <20", "react-dom": ">=18 <20"},
+  "devDependencies": {
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "jsdom": "26.1.0",
+    "typescript": "6.0.2"
+  },
+  "engines": {"node": ">=20.19.0"}
+}
