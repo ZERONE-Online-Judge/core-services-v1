@@ -1,5 +1,4 @@
 """Validate ZOJ problem packages and derive the public judge specification."""
-import codecs
 import hashlib
 import json
 import re
@@ -350,16 +349,8 @@ def package_spec(source):
         if (any(size > MAX_DATA_FILE for size in payloads.values())
                 or sum(payloads.values()) > MAX_PACKAGE_WORKLOAD):
             raise FormatError(422, "problems_judge_package_large", "활성 채점 자료의 크기 한도를 초과했습니다.")
-        for path in paths:
-            # The current judge protocol sends UTF-8 input/output text.
-            decoder = codecs.getincrementaldecoder("utf-8-sig")()
-            try:
-                with archive.open(path) as stream:
-                    while chunk := stream.read(1024 * 1024):
-                        decoder.decode(chunk)
-                    decoder.decode(b"", final=True)
-            except UnicodeError as exc:
-                raise FormatError(422, "problems_test_encoding", "채점 입력과 정답 파일은 UTF-8이어야 합니다.") from exc
+        # Test data is transferred as immutable, hashed bytes. Executable
+        # source has its own UTF-8 admission check when a snapshot is submitted.
 
         documents = {
             "catalog_id": problem.catalog_id, "catalog_digest": problem.catalog_digest,

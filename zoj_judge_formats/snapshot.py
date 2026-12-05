@@ -145,8 +145,6 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
                     raise ValueError("Snapshot content checksum mismatch")
                 if sha == snapshot.source.sha256:
                     code = content.decode("utf-8-sig")
-                elif sha in tests:
-                    content.decode("utf-8-sig")
                 if sha in tests or any(item.sha256 == sha for item in snapshot.resources):
                     if put_artifact(content) != sha:
                         raise ValueError("Snapshot artifact checksum mismatch")

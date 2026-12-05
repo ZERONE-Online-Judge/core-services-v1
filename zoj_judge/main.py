@@ -242,7 +242,7 @@ def assignment_artifacts(service, data, settings):
         raise JudgeError(422, "invalid_assignment")
     kind = assignment.get("task_type")
     if kind is not None:
-        if (kind != EDITOR_PROTOCOL or service != "editor" or assignment.get("runtime") not in ("runtime", "renderer")
+        if (kind != EDITOR_PROTOCOL or service not in {"editor", "contest"} or assignment.get("runtime") not in ("runtime", "renderer")
                 or not isinstance(assignment.get("input_url"), str) or not isinstance(assignment.get("input_sha256"), str)
                 or not re.fullmatch(DIGEST_PATTERN, assignment["input_sha256"])):
             raise JudgeError(422, "invalid_assignment")
@@ -430,11 +430,17 @@ def create_app(settings: Settings | None = None):
     @app.post("/api/judge/v1/{service}/snapshots/{job_id}", status_code=202)
     async def submit_snapshot(service: Service, job_id: ID, request: Request):
         client(request, service)
+        cancelled = await asyncio.to_thread(store.cancellation_status, service, job_id)
+        if cancelled:
+            return envelope(cancelled)
         from zoj_judge_formats.snapshot import assignment_from_snapshot
 
         actor_reference = reference_from_headers(service, request.headers)
 
         def create_snapshot(path):
+            cancelled = store.cancellation_status(service, job_id)
+            if cancelled:
+                return envelope(cancelled)
             def put_artifact(content: bytes):
                 if len(content) > settings.max_artifact_bytes:
                     raise JudgeError(413, "request_too_large")

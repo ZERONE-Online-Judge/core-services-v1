@@ -84,6 +84,12 @@ CREATE INDEX IF NOT EXISTS judge_jobs_queue ON jobs(service, status, queue, crea
 CREATE INDEX IF NOT EXISTS judge_jobs_lease ON jobs(status, lease_until);
 CREATE INDEX IF NOT EXISTS judge_jobs_node ON jobs(node_id, status);
 CREATE INDEX IF NOT EXISTS judge_jobs_finished ON jobs(finished_at);
+CREATE TABLE IF NOT EXISTS job_cancellations (
+    service TEXT NOT NULL,
+    id TEXT NOT NULL,
+    cancelled_at REAL NOT NULL,
+    PRIMARY KEY(service, id)
+);
 CREATE TABLE IF NOT EXISTS artifacts (
     service TEXT NOT NULL,
     hash TEXT NOT NULL,
@@ -158,6 +164,16 @@ def public(row, *, include_result=True):
     }
 
 
+def cancellation_receipt(service, job_id, cancelled_at):
+    # No invented job, source, runtime or result is stored for a cancellation
+    # that arrives before its operation is created.
+    return {"id": job_id, "service": service, "status": "cancelled",
+            "kind": None, "queue": None, "attempts": 0,
+            "created_at": None, "updated_at": cancelled_at, "finished_at": cancelled_at,
+            "result_available": False, "result": None, "testcase_results": [],
+            "cancelled_before_create": True}
+
+
 ADMIN_JOB_COLUMNS = """core_id, node_id, id, service, kind, queue, status, current, total, phase,
     node_name, agent_version, execution_revision, catalog_id,catalog_digest,runtime_profile_id,
     created_at, first_assigned_at, assigned_at,
@@ -202,6 +218,8 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA + ACTOR_SCHEMA)
+            db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
+                          SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
         with self.connect(write=True) as db:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(nodes)")}
@@ -319,6 +337,10 @@ class Store:
                     raise JudgeError(409, "job_conflict")
                 remember_reference(db, row["core_id"], actor_reference)
                 return public(row)
+            cancelled = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                                   (service, data.id)).fetchone()
+            if cancelled:
+                return cancellation_receipt(service, data.id, cancelled["cancelled_at"])
             pending = db.execute("SELECT COUNT(*) FROM jobs WHERE service=? AND status='waiting'", (service,)).fetchone()[0]
             if pending >= self.settings.pending_limit:
                 raise JudgeError(429, "queue_capacity_exceeded")
@@ -347,11 +369,31 @@ class Store:
 
     def status(self, service, job_id):
         with self.connect() as db:
-            return public(self.find(db, service, job_id))
+            row = self.find(db, service, job_id, required=False)
+            if row:
+                return public(row)
+            cancelled = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                                   (service, job_id)).fetchone()
+            if cancelled:
+                return cancellation_receipt(service, job_id, cancelled["cancelled_at"])
+            raise JudgeError(404, "job_not_found")
+
+    def cancellation_status(self, service, job_id):
+        with self.connect() as db:
+            row = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                             (service, job_id)).fetchone()
+            return cancellation_receipt(service, job_id, row["cancelled_at"]) if row else None
 
     def cancel(self, service, job_id):
         with self.connect(write=True) as db:
-            row = self.find(db, service, job_id)
+            row = self.find(db, service, job_id, required=False)
+            if row is None or row["status"] in ("waiting", "cancelled", *ACTIVE):
+                db.execute("INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at) VALUES(?,?,?)",
+                           (service, job_id, time.time()))
+            if row is None:
+                cancelled = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                                       (service, job_id)).fetchone()
+                return cancellation_receipt(service, job_id, cancelled["cancelled_at"])
             if row["status"] == "waiting" or row["status"] in ACTIVE:
                 now = time.time()
                 row = db.execute("""
