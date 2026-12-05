@@ -1,0 +1,533 @@
+import { languageProfile } from '../../shared/judgeCatalog.ts';
+import type { JudgeLanguage } from '@/domains/submissionScoreboard/types';
+
+export type SubmissionEntryPointCheck = {
+  language: JudgeLanguage;
+  filename: string;
+  launchCommand: string;
+  issues: { code: string; title: string; description: string }[];
+  example: string;
+};
+
+type Token = import('../../shared/lib/sourceTokens.ts').SourceToken;
+import { sourceTokens } from '../../shared/lib/sourceTokens.ts';
+
+function precedingDeclaration(tokens: Token[], index: number): string[] {
+  const depth = tokens[index].depth;
+  let start = index - 1;
+  // Bound lookbehind even for malformed or adversarial source text.
+  while (start >= 0 && index - start <= 256) {
+    const token = tokens[start];
+    if (
+      token.depth < depth ||
+      (token.depth === depth && [';', '{', '}'].includes(token.value))
+    )
+      break;
+    start--;
+  }
+  return tokens.slice(start + 1, index).map((token) => token.value);
+}
+
+function closingParen(tokens: Token[], open: number): number {
+  return tokens[open]?.close ?? -1;
+}
+
+function javaIssues(
+  tokens: Token[],
+  modern: boolean,
+): SubmissionEntryPointCheck['issues'] {
+  const issues: SubmissionEntryPointCheck['issues'] = [];
+  if (tokens.some((token) => token.depth === 0 && token.value === 'package'))
+    issues.push({
+      code: 'java-package',
+      title: 'package 선언을 확인해 주세요',
+      description:
+        '채점기는 기본 패키지의 Main을 실행합니다. Main.java의 package 선언은 실행 경로와 맞지 않습니다.',
+    });
+  const types = tokens.flatMap((token, index) =>
+    token.depth === 0 &&
+    ['class', 'interface', 'enum', 'record'].includes(token.value)
+      ? [{ index, name: tokens[index + 1]?.value, kind: token.value }]
+      : [],
+  );
+  const parameters = (open: number) => {
+    const close = closingParen(tokens, open);
+    if (close < 0 || close - open > 256) return null;
+    const parts: Token[] = [];
+    for (let at = open + 1; at < close; at++) {
+      if (tokens[at].value === '@') {
+        at++;
+        while (at + 1 < close && tokens[at + 1].value === '.') at += 2;
+        if (tokens[at + 1]?.value === '(') {
+          const end = closingParen(tokens, at + 1);
+          if (end < 0) return null;
+          at = end;
+        }
+      } else if (tokens[at].value !== 'final') parts.push(tokens[at]);
+    }
+    return parts.map((t) => t.value).join('');
+  };
+  const stringArray = (value: string) =>
+    /^(?:java\.lang\.)?String(?:\[\]|\.\.\.)[\p{L}_$][\p{L}\p{N}_$]*$/u.test(
+      value,
+    ) || /^(?:java\.lang\.)?String[\p{L}_$][\p{L}\p{N}_$]*\[\]$/u.test(value);
+  const hasMethod = (start: number, depth: number, implicitPublic = false) => {
+    for (let index = start; index < tokens.length; index++) {
+      const token = tokens[index];
+      if (index > start && token.depth < depth) break;
+      if (
+        token.depth !== depth ||
+        token.value !== 'main' ||
+        tokens[index + 1]?.value !== '('
+      )
+        continue;
+      const prefix = precedingDeclaration(tokens, index);
+      if (prefix.at(-1) !== 'void') continue;
+      const args = parameters(index + 1);
+      if (args === null) continue;
+      if (
+        modern &&
+        !prefix.includes('private') &&
+        (args === '' || stringArray(args))
+      )
+        return true;
+      if (
+        (prefix.includes('public') ||
+          (implicitPublic && !prefix.includes('private'))) &&
+        prefix.includes('static') &&
+        stringArray(args)
+      )
+        return true;
+    }
+    return false;
+  };
+  const mainType = types.find((type) => type.name === 'Main');
+  // Java25 final compact-source syntax has an implicit Main class. No such
+  // relaxation applies to Java21, whose profile enables no preview features.
+  const compact = modern && !mainType && hasMethod(0, 0);
+  if (compact) return issues;
+  const publicOthers = types.filter(
+    ({ index, name }) =>
+      name !== 'Main' && precedingDeclaration(tokens, index).includes('public'),
+  );
+  if (publicOthers.length)
+    issues.push({
+      code: 'java-public-type',
+      title: 'Main.java와 클래스 이름을 맞춰 주세요',
+      description: `public 타입 ${publicOthers.map((t) => t.name).join(', ')}의 이름을 Main으로 바꾸세요. 보조 타입이면 public을 제거하세요.`,
+    });
+  if (!mainType) {
+    if (!publicOthers.length)
+      issues.push({
+        code: 'java-main-type',
+        title: 'Main 실행 시작점을 확인해 주세요',
+        description: modern
+          ? 'Main.java에서 class Main 또는 Java25의 최상위 void main(...)을 사용할 수 있습니다.'
+          : '실행할 클래스 이름은 Main이어야 합니다. 기본 제출 예시를 확인해 주세요.',
+      });
+    return issues;
+  }
+  let body = mainType.index + 2;
+  while (body < tokens.length && tokens[body].value !== '{') body++;
+  const inherited = tokens
+    .slice(mainType.index + 2, body)
+    .some((t) => t.value === 'extends');
+  // Public inherited main is valid. Resolving an unknown superclass requires
+  // the compiler, so do not falsely require a method declared in Main itself.
+  if (!hasMethod(body + 1, 1, mainType.kind === 'interface') && !inherited)
+    issues.push({
+      code: 'java-main-method',
+      title: 'main 메서드를 확인해 주세요',
+      description: modern
+        ? 'Java25의 main은 void 반환형과 String[] 인자 또는 인자 없음 형식을 사용합니다. private main은 실행 시작점이 아닙니다.'
+        : 'Main에서 public static void main(String[] args)를 실행할 수 있어야 합니다. interface의 implicit public, 상속한 main은 사용할 수 있습니다.',
+    });
+  return issues;
+}
+
+function kotlinIssues(tokens: Token[]): SubmissionEntryPointCheck['issues'] {
+  const owners: { kind: string; id: number }[] = [];
+  const candidates = new Set<number>();
+  let inferredReturn = false;
+  const aliased = tokens.some(
+    (t) => t.depth === 0 && ['typealias', 'as'].includes(t.value),
+  );
+  let renamedMain = false;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.value === '{') {
+      const declaration = precedingDeclaration(tokens, index);
+      owners.push({
+        id: index,
+        kind: declaration.includes('fun')
+          ? 'function'
+          : declaration.includes('object')
+            ? 'object'
+            : 'other',
+      });
+    } else if (token.value === '}') owners.pop();
+    if (
+      token.value !== 'fun' ||
+      tokens[index + 1]?.value !== 'main' ||
+      tokens[index + 2]?.value !== '('
+    )
+      continue;
+    const prefix = precedingDeclaration(tokens, index);
+    const declarationBoundary = Math.max(
+      ...['val', 'var', 'fun', 'class', 'object', 'typealias'].map((keyword) =>
+        prefix.lastIndexOf(keyword),
+      ),
+    );
+    const annotations = prefix.slice(declarationBoundary + 1);
+    const hasJvmStatic = annotations.some(
+      (value, annotationIndex) =>
+        value === '@' &&
+        (annotations[annotationIndex + 1] === 'JvmStatic' ||
+          annotations
+            .slice(annotationIndex + 1, annotationIndex + 6)
+            .join('') === 'kotlin.jvm.JvmStatic'),
+    );
+    const topLevel = token.depth === 0;
+    const staticObject = owners.at(-1)?.kind === 'object' && hasJvmStatic;
+    if (!topLevel && !staticObject) continue;
+    if (
+      annotations.some(
+        (value, annotationIndex) =>
+          value === '@' &&
+          (annotations[annotationIndex + 1] === 'JvmName' ||
+            annotations
+              .slice(annotationIndex + 1, annotationIndex + 6)
+              .join('') === 'kotlin.jvm.JvmName'),
+      )
+    ) {
+      // A literal JVM name of main is valid; unresolved constants/aliases
+      // cannot be diagnosed without the compiler.
+      const declarationStart = index - prefix.length;
+      const declaration = tokens.slice(Math.max(0, declarationStart), index);
+      for (let at = 0; at < declaration.length; at++) {
+        if (declaration[at].value !== '@') continue;
+        let next = at + 1;
+        if (
+          declaration[next]?.value === 'kotlin' &&
+          declaration[next + 1]?.value === '.' &&
+          declaration[next + 2]?.value === 'jvm' &&
+          declaration[next + 3]?.value === '.'
+        )
+          next += 4;
+        if (
+          declaration[next]?.value !== 'JvmName' ||
+          declaration[next + 1]?.value !== '('
+        )
+          continue;
+        const actual = declaration[next + 2]?.literal;
+        renamedMain ||= Boolean(actual && actual !== 'main');
+      }
+    }
+    const close = closingParen(tokens, index + 2);
+    if (close < 0 || close - index > 256) continue;
+    const parameter = tokens
+      .slice(index + 3, close)
+      .map(({ value }) => value)
+      .join('');
+    const stringType = '(?:kotlin\\.)?String';
+    const name = '[\\p{L}_$][\\p{L}\\p{N}_$]*';
+    const arrayArgument = new RegExp(
+      `^${name}:(?:kotlin\\.)?Array<(?:out)?${stringType}>[,]?$`,
+      'u',
+    ).test(parameter);
+    const varargArgument = new RegExp(
+      `^vararg${name}:${stringType}[,]?$`,
+      'u',
+    ).test(parameter);
+    if (!(topLevel && parameter === '') && !arrayArgument && !varargArgument)
+      continue;
+    // Explicit non-Unit results cannot be JVM entry points. Expression bodies
+    // can infer Unit; that requires a compiler, so leave them advisory only.
+    if (tokens[close + 1]?.value === ':') {
+      let end = close + 2;
+      while (
+        end < tokens.length &&
+        end - close <= 256 &&
+        !['{', '=', ';'].includes(tokens[end].value)
+      )
+        end++;
+      const result = tokens
+        .slice(close + 2, end)
+        .map(({ value }) => value)
+        .join('');
+      if (!['Unit', 'kotlin.Unit'].includes(result)) continue;
+    } else if (tokens[close + 1]?.value === '=') {
+      const result = tokens[close + 2];
+      inferredReturn ||= Boolean(
+        result &&
+        (result.value === '$literal' ||
+          /^(?:[0-9]|true$|false$|null$)/.test(result.value)),
+      );
+    }
+    // The no-arg and args overload in the same file belong to one facade.
+    candidates.add(topLevel ? -1 : (owners.at(-1)?.id ?? -1));
+  }
+  if (!candidates.size && aliased) return [];
+  if (!candidates.size)
+    return [
+      {
+        code: 'kotlin-main',
+        title: '실행할 main 함수를 확인해 주세요',
+        description:
+          '파일 최상위의 fun main()을 권장합니다. object·companion 방식은 @JvmStatic main(args: Array<String>)과 Unit 반환형을 확인해 주세요.',
+      },
+    ];
+  if (candidates.size > 1)
+    return [
+      {
+        code: 'kotlin-multiple-main',
+        title: '실행할 main을 하나로 정해 주세요',
+        description:
+          '여러 클래스에 main이 있어 JAR 시작점을 정하지 못할 수 있습니다.',
+      },
+    ];
+  if (renamedMain)
+    return [
+      {
+        code: 'kotlin-renamed-main',
+        title: 'main의 @JvmName을 확인해 주세요',
+        description:
+          '실행 메서드 이름은 main이어야 합니다. @file:JvmName은 사용할 수 있습니다.',
+      },
+    ];
+  if (inferredReturn)
+    return [
+      {
+        code: 'kotlin-inferred-return',
+        title: 'main이 Unit을 반환하는지 확인해 주세요',
+        description:
+          'fun main() = ...의 결과가 Unit인지 확인하거나 fun main() { ... } 형식으로 바꿔 주세요.',
+      },
+    ];
+  return [];
+}
+
+function compiledIssues(
+  tokens: Token[],
+  family: string,
+  source: string,
+): SubmissionEntryPointCheck['issues'] {
+  const issue = (code: string, title: string, description: string) => [
+    { code, title, description },
+  ];
+  if (family === 'go') {
+    const at = tokens.findIndex((t) => t.depth === 0 && t.value === 'package');
+    if (at < 0 || tokens[at + 1]?.value !== 'main')
+      return issue(
+        'go-package',
+        'package main을 확인해 주세요',
+        '실행할 Go 소스는 package main이어야 합니다. 파일 이름은 채점기가 Main.go로 지정합니다.',
+      );
+    const hasMain = tokens.some(
+      (t, i) =>
+        t.depth === 0 &&
+        t.value === 'func' &&
+        tokens[i + 1]?.value === 'main' &&
+        tokens[i + 2]?.value === '(' &&
+        tokens[i + 2]?.close === i + 3 &&
+        (tokens[i + 4]?.value === '{' ||
+          (tokens[i + 4]?.value === '(' &&
+            tokens[i + 4]?.close === i + 5 &&
+            tokens[i + 6]?.value === '{')),
+    );
+    return hasMain
+      ? []
+      : issue(
+          'go-main',
+          'func main()을 확인해 주세요',
+          '인자와 반환값이 없는 최상위 func main()이 필요합니다. 다른 소스 파일에서 제공하는 시작점은 직접 확인해 주세요.',
+        );
+  }
+  if (family === 'rust') {
+    if (
+      tokens.some(
+        (t, i) =>
+          t.depth === 0 && t.value === 'fn' && tokens[i + 1]?.value === 'main',
+      )
+    )
+      return [];
+    // Rust permits imported/aliased and macro-generated entrypoints. Any
+    // attribute can change conditional compilation or expand an entrypoint.
+    if (
+      tokens.some(
+        (t, i) =>
+          t.depth === 0 &&
+          (t.value === '#' ||
+            t.value === 'macro_rules' ||
+            (t.value === '!' &&
+              ['(', '{', '['].includes(tokens[i + 1]?.value))),
+      )
+    )
+      return [];
+    for (let at = 0; at < tokens.length; at++)
+      if (tokens[at].value === 'use' && tokens[at].depth === 0) {
+        let end = at + 1;
+        while (
+          end < tokens.length &&
+          !(tokens[end].depth === 0 && tokens[end].value === ';')
+        )
+          end++;
+        if (tokens.slice(at + 1, end).some((t) => t.value === 'main'))
+          return [];
+        at = end;
+      }
+    return issue(
+      'rust-main',
+      '실행할 main을 확인해 주세요',
+      '일반적인 실행 소스에는 최상위 fn main()이 필요합니다. use로 가져온 main, 매크로·특성이나 보조 파일에서 생성한 시작점은 실제 컴파일 결과로 확인해 주세요.',
+    );
+  }
+  if (family === 'csharp') {
+    // Main may live in any type, including async Task/int entrypoints. Class
+    // and filename Main are NOT required. Top-level statements are valid C#10.
+    if (
+      tokens.some(
+        (t, i) =>
+          t.value === 'Main' &&
+          tokens[i + 1]?.value === '(' &&
+          precedingDeclaration(tokens, i).includes('static'),
+      )
+    )
+      return [];
+    const root = tokens.filter((t) => t.depth === 0);
+    let at = 0;
+    while (at < root.length) {
+      if (root[at].value === 'using') {
+        let end = at + 1;
+        while (end < root.length && root[end].value !== ';') end++;
+        const statement = root.slice(at + 1, end);
+        if (
+          statement[0]?.value === '(' ||
+          statement[0]?.value === 'var' ||
+          (statement.some((t) => t.value === '=') &&
+            statement[1]?.value !== '=')
+        )
+          return [];
+      }
+      if (
+        root[at].value === 'using' ||
+        (root[at].value === 'global' && root[at + 1]?.value === 'using') ||
+        root[at].value === 'extern'
+      ) {
+        while (at < root.length && root[at++].value !== ';') {
+          // Consume this namespace/alias directive only once.
+        }
+        continue;
+      }
+      if (root[at].value === '[') {
+        while (at < root.length && root[at++].value !== ']') {
+          // Root attributes are not executable top-level statements.
+        }
+        continue;
+      }
+      break;
+    }
+    const prefix = root.slice(at).map((t) => t.value);
+    let modifier = 0;
+    while (
+      [
+        'public',
+        'internal',
+        'private',
+        'protected',
+        'static',
+        'abstract',
+        'sealed',
+        'partial',
+        'readonly',
+        'ref',
+        'unsafe',
+        'file',
+      ].includes(prefix[modifier])
+    )
+      modifier++;
+    if (
+      prefix.length > modifier &&
+      !['class', 'struct', 'interface', 'enum', 'record', 'namespace'].includes(
+        prefix[modifier],
+      )
+    )
+      return [];
+    return issue(
+      'csharp-main',
+      '실행 시작점을 확인해 주세요',
+      'C#은 최상위 실행문 또는 static Main 메서드를 사용할 수 있습니다. 클래스 이름은 Program 등 어떤 이름이어도 되며 Main.cs는 채점기가 지정합니다.',
+    );
+  }
+  // A custom include/macro may supply an entrypoint. Avoid pretending to be
+  // the preprocessor or the separately supplied grader/linker.
+  if (
+    /\\\r?\n/.test(source) ||
+    /^\s*#\s*(?:define\b|include\s*")/m.test(source)
+  )
+    return [];
+  const hasMain = tokens.some((t, i) => {
+    if (t.value !== 'main') return false;
+    let open = i + 1;
+    // A parenthesized C/C++ declarator, e.g. int (main)(void), is valid.
+    if (tokens[i - 1]?.value === '(')
+      while (open - i < 128 && tokens[open]?.value === ')') open++;
+    if (tokens[open]?.value !== '(') return false;
+    const close = tokens[open]?.close;
+    if (close === undefined) return false;
+    let next = close + 1;
+    while (
+      next < tokens.length &&
+      next - close < 128 &&
+      !['{', ';', '}'].includes(tokens[next].value)
+    )
+      next++;
+    return tokens[next]?.value === '{';
+  });
+  return hasMain
+    ? []
+    : issue(
+        'native-main',
+        'main 함수 정의를 확인해 주세요',
+        '일반적인 C/C++ 실행 소스에는 main 함수 정의가 필요합니다. 매크로·채점 보조 파일에서 제공하는 시작점은 직접 확인하고 계속 제출할 수 있습니다.',
+      );
+}
+
+export function inspectSubmissionEntryPoint(
+  language: JudgeLanguage,
+  sourceCode: string,
+): SubmissionEntryPointCheck | null {
+  const profile = languageProfile(language);
+  if (
+    !profile ||
+    !['java', 'kotlin', 'c', 'cpp', 'csharp', 'go', 'rust'].includes(
+      profile.monacoLanguage,
+    )
+  )
+    return null;
+  const family = profile.monacoLanguage;
+  const tokens = sourceTokens(sourceCode, family);
+  if (!tokens) return null;
+  const examples: Record<string, string> = {
+    java: 'class Main {\n    public static void main(String[] args) {\n        // 풀이 코드\n    }\n}',
+    kotlin: 'fun main() {\n    // 풀이 코드\n}',
+    c: 'int main(void) {\n    return 0;\n}',
+    cpp: 'int main() {\n    return 0;\n}',
+    csharp:
+      '// 최상위 실행문도 사용할 수 있습니다.\nSystem.Console.WriteLine(42);',
+    go: 'package main\n\nfunc main() {\n    // 풀이 코드\n}',
+    rust: 'fn main() {\n    // 풀이 코드\n}',
+  };
+  return {
+    language,
+    filename: profile.sourceName,
+    launchCommand: profile.runCommand,
+    issues:
+      family === 'java'
+        ? javaIssues(tokens, profile.id === 'java25')
+        : family === 'kotlin'
+          ? kotlinIssues(tokens)
+          : compiledIssues(tokens, family, sourceCode),
+    example: examples[family],
+  };
+}
