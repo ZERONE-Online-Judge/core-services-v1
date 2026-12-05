@@ -273,13 +273,12 @@ function JudgeTimeReferenceContent() {
           </summary>
           <div>
             <p>
-              {historical ? <>아래는 2026-12-04 이전 실행 환경에서 측정한 조건입니다. 채점기는
-              AMD EPYC 7452 × 2 서버이며, 채점 CPU는 2.0GHz 고정·부스트 해제
+              {historical ? <>아래는 2026-12-04 이전 실행 환경에서 측정한 조건입니다. 채점 CPU는 2.0GHz 고정·부스트 해제
               정책입니다. VM 12대에서 에이전트 0.3.5의 ZOJ 실행 정책 v1을
               사용합니다. 각 실행에는 게스트 논리 CPU 하나를 배정합니다. C/C++은
               GCC 14.2.0의 -O2, CPython은 3.11.17, PyPy는 8.0.1(Python
               3.11.17)입니다. Java는 JDK 21에서 Java 8 호환 대상으로 빌드하며,
-              Kotlin 1.9.24도 같은 Temurin 21.0.12.1+1 JVM을 사용합니다.</> : <>현재 22개 언어·버전을 AMD EPYC 7452 × 2 호스트의 채점 전용 2.0GHz 고정·부스트 해제 CPU에서 측정했습니다. 한 VM의 2CPU·8GiB 부모 컨테이너에서 테스트 하나당 논리 CPU 1개를 사용했습니다. VM에는 14GiB가 할당되어 있습니다. 언어 버전과 고정 명령은 지원 언어 표와 다운로드 기록에 있습니다.</>}
+              Kotlin 1.9.24도 같은 Temurin 21.0.12.1+1 JVM을 사용합니다.</> : <>현재 22개 언어·버전을 채점 전용 2.0GHz 고정·부스트 해제 CPU에서 측정했습니다. 테스트 하나당 논리 CPU 1개를 사용했습니다. 언어 버전과 고정 명령은 지원 언어 표와 다운로드 기록에 있습니다.</>}
             </p>
             <p>
               각 작업·언어를 단독으로 3번 실행했습니다. 총 {measurementCount}개 제출이 모두
@@ -331,7 +330,7 @@ export default function JudgeTimeReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="time"
-      data-zoj-judge-version="1.1.1"
+      data-zoj-judge-version="1.1.2"
     >
       <JudgeTimeReferenceContent />
     </div>
