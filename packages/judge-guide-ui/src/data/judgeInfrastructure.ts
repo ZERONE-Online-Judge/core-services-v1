@@ -1,9 +1,9 @@
-// Current host and runtime inventory, verified 2026-12-04.
+// Current host and runtime inventory, verified 2026-12-05.
 export const judgeInfrastructure = {
-  version: 'zoj-judge-environment-2026-12-04-v3',
-  as_of: '2026-12-04',
+  version: 'zoj-judge-environment-2026-12-05-v3',
+  as_of: '2026-12-05',
   source:
-    'Actual12-node native runtime inventory and host VM/clock policy audit',
+    'Actual14GiB fleet receipt, fresh host topology and v4 dedicated2GHz trace; single-node current runtime reference',
   host: {
     cpu_model: 'AMD EPYC 7452',
     cpu_sockets: 2,
@@ -24,23 +24,24 @@ export const judgeInfrastructure = {
     transition: '12대 운영',
     vcpus_per_agent: 4,
     physical_host_cores_per_agent: 2,
-    memory_gib_per_agent: 8,
+    memory_gib_per_agent: 14,
     submission_slots_per_agent: 1,
     planned_submission_slots: 12,
   },
+  measurement_configuration: { parent_cpus: 2, parent_memory_gib: 8, measured_nodes: 1, testcase_cpus: 1 },
   scope_notes: [
-    '12대 실제 에이전트에서 같은 컴파일러·런타임·native 실행 소스를 확인했습니다. 활성 연결 상태는 채점 현황에서 별도로 확인합니다.',
-    '각 VM은 호스트 물리 코어 2개와 SMT 형제 스레드를 포함한 4vCPU·8GiB이며 테스트별 논리 CPU 1개를 사용합니다. VM 전체 자원이 개별 풀이에 할당되는 것은 아닙니다.',
+    '현재 언어 22종의 단일 실측은 한 노드에서 검증했습니다. 활성 연결 상태는 채점 현황에서 별도로 확인합니다.',
+    '각 VM은 호스트 물리 코어 2개와 SMT 형제 스레드를 포함한 4vCPU·14GiB이며 테스트별 논리 CPU 1개를 사용합니다. VM 전체 자원이 개별 풀이에 할당되는 것은 아닙니다.',
     '채점 전용 CPU의 최소·최대 2.0GHz와 부스트 해제를 호스트에서 직접 확인했습니다.',
     '장착 DIMM 8개 × 32GB의 표기 속도와 펌웨어 설정 속도는 2933MT/s입니다. 이것은 실측 메모리 대역폭을 뜻하지 않습니다.',
-    '제출 슬롯은 노드별 1개이고 제출의 테스트는 최대 2개 병렬 실행합니다. 컨테이너는 3CPU·6GiB로 제한합니다.',
+    '제출 슬롯은 노드별 1개이고 제출의 테스트는 최대 2개 병렬 실행합니다. 단일 실측의 부모 컨테이너는 2CPU·8GiB입니다.',
     '3초·1024MiB는 에이전트 fallback입니다. 테스트별 재정의·언어별 직접 설정·문제 기본값과 언어 보정이 우선합니다.',
   ],
   agent_configuration: {
     source: 'verified deployment and per-node Docker resource inventory',
     container_cpus: 3,
-    container_memory: '6g',
-    container_memory_gib: 6,
+    container_memory: '12g',
+    container_memory_gib: 12,
     submission_slots: 1,
     testcases_parallel_per_submission: 2,
     max_parallel_testcases_per_agent: 2,
@@ -53,13 +54,11 @@ export const judgeInfrastructure = {
     long_poll_seconds: 20,
   },
   runtime_verification: {
-    agent_version: '0.3.5',
-    runtime_probe_nodes: 12,
-    gcc: '14.2.0',
-    python: '3.11.17',
-    python_compat: '3.13.16',
-    java_runtime: ['Temurin21.0.12.1+1'],
-    guest_cpu_mhz: [2000],
-    guest_clock_snapshot_is_not_host_frequency_trace: true,
-  },
+  "agent_version": "0.4.0",
+  "runtime_probe_nodes": 1,
+  "catalog_id": "boj-2026-12-v1",
+  "catalog_digest": "f9b6de58b8caffa279232ab5c5f485f193a40a188fbd73a7c9112a072991d7af",
+  "native_runtime_fingerprint": "52c82cde3e0096a8c724f2dbd3a61ab1b110227b10a3bf4441904527474f7aec",
+  "scope": "Single quiet measured node; fleet inventory is a separate release gate"
+},
 } as const;

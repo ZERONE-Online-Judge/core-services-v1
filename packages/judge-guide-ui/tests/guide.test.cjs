@@ -23,13 +23,13 @@ test("both module formats export the same public components and data", async () 
   ]) {
     assert.equal(typeof guide[name], "function");
     const markup = renderToStaticMarkup(React.createElement(guide[name]));
-    assert.match(markup, /data-zoj-judge-version="1.1.0"/);
+    assert.match(markup, /data-zoj-judge-version="1.1.1"/);
   }
 });
 
 test("single execution data preserves exact CPU statistics and sample inputs", () => {
-  assert.equal(guide.judgeTimeBenchmark.cases.length, 36);
-  assert.equal(Object.keys(guide.judgeTimeSources).length, 36);
+  assert.equal(guide.judgeTimeBenchmark.cases.length, 132);
+  assert.equal(Object.keys(guide.judgeTimeSources).length, 132);
   for (const item of guide.judgeTimeBenchmark.cases) {
     const source = guide.judgeTimeSources[item.id];
     const values = source.serialMs;
@@ -50,8 +50,8 @@ test("single execution data preserves exact CPU statistics and sample inputs", (
     );
     assert.ok(source.source && source.input && source.output);
   }
-  assert.equal(guide.judgeMemoryBenchmark.cases.length, 16);
-  assert.equal(guide.judgeMemoryBenchmark.measurementCount, 48);
+  assert.equal(guide.judgeMemoryBenchmark.cases.length, 88);
+  assert.equal(guide.judgeMemoryBenchmark.measurementCount, 264);
   assert.ok(guide.judgeMemoryBenchmark.cases.every((c) => c.sampleCount === 3));
   assert.ok(
     guide.judgeMemoryBenchmark.cases
@@ -60,11 +60,11 @@ test("single execution data preserves exact CPU statistics and sample inputs", (
   );
   assert.equal(
     guide.judgeTimeBenchmark.snapshotPath,
-    "https://contest.zoj.kr/guides/judge-solo-benchmark-2026-12-04.json",
+    "https://contest.zoj.kr/guides/judge-catalog-solo-benchmark-2026-12-05.json",
   );
   assert.equal(
     guide.judgeMemoryBenchmark.snapshotPath,
-    "https://contest.zoj.kr/guides/judge-memory-benchmark-2026-12-04.json",
+    "https://contest.zoj.kr/guides/judge-catalog-memory-benchmark-2026-12-05.json",
   );
   const serialized = JSON.stringify([
     guide.judgeTimeBenchmark,
@@ -89,7 +89,7 @@ test("hardware distinguishes host, dedicated clock, VM and testcase budgets", ()
     "12",
     "4vCPU",
     "8GiB",
-    "6GiB",
+    "14GiB",
     "논리 CPU 1개",
     "채점 전용 CPU",
   ])
@@ -169,7 +169,7 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
     assert.equal(
       container.querySelectorAll("#time-language option").length,
       guide.ACTIVE_LANGUAGE_IDS.length +
-        guide.judgeTimeBenchmark.languages.length,
+        guide.historicalJudgeTimeBenchmark.languages.length,
     );
     assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
     assert.equal(
@@ -194,14 +194,11 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
       assert.equal(container.querySelectorAll(".judge-time-profile").length, 6);
       assert.ok(
         [...container.querySelectorAll(".judge-time-profile strong")].every(
-          (value) => value.textContent.startsWith("—"),
+          (value) => !value.textContent.startsWith("—"),
         ),
       );
-      assert.equal(container.querySelector(".judge-time-budget"), null);
-      assert.match(
-        container.querySelector(".judge-time-calculator").textContent,
-        /실측 자료가 없어/,
-      );
+      assert.ok(container.querySelector(".judge-time-budget"));
+      assert.doesNotMatch(container.querySelector(".judge-time-calculator").textContent, /실측 자료가 없어/);
     }
     await act(async () => {
       language.value = "historical:python311";
@@ -240,6 +237,15 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
       container.querySelector(".judge-speed-card strong").textContent,
       oldMemory,
     );
+    const memoryLanguage = container.querySelector("#memory-language");
+    assert.equal(memoryLanguage.querySelectorAll('optgroup[label="현재 실행 환경"] option').length, 22);
+    for (const version of ["java25", "kotlin24", "python314", "csharp", "rust2024"]) {
+      await act(async () => { memoryLanguage.value = version; memoryLanguage.dispatchEvent(new Event("change", { bubbles: true })); });
+      assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
+      assert.ok(container.querySelectorAll(".judge-speed-card")[3].textContent.includes(guide.languageLabel(version)));
+    }
+    await act(async () => { memoryLanguage.value = "historical:java8"; memoryLanguage.dispatchEvent(new Event("change", { bubbles: true })); });
+    assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
     const verdictButton = [
       ...container.querySelectorAll(".judge-verdict-options button"),
     ].find((b) => b.textContent.includes("WA · 형식"));
@@ -262,7 +268,7 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
     assert.equal(
       portal.querySelectorAll('[role="option"]').length,
       guide.ACTIVE_LANGUAGE_IDS.length +
-        guide.judgeTimeBenchmark.languages.length,
+        guide.historicalJudgeTimeBenchmark.languages.length,
     );
     const option = [...portal.querySelectorAll('[role="option"]')].find(
       (o) => o.textContent === "C++17",
@@ -338,8 +344,18 @@ test("the current language table uses the canonical catalog and preserves histor
     assert.match(dom.window.document.body.textContent, /SerialGC/);
     assert.equal(guide.languageProfile("java25").monacoLanguage, "java");
     assert.equal(guide.sourceExtension("rust2024"), ".rs");
-    assert.equal(guide.judgeTimeBenchmark.cases.length, 36);
+    assert.equal(guide.judgeTimeBenchmark.cases.length, 132);
   } finally {
     dom.window.close();
   }
+});
+
+test("historical snapshots remain distinct and pressure observations are not forced MLE", () => {
+  assert.equal(guide.historicalJudgeTimeBenchmark.cases.length, 36);
+  assert.equal(guide.historicalJudgeMemoryBenchmark.cases.length, 16);
+  const probe = guide.judgeMemoryBenchmark.cases.filter((c) => c.observationOnly);
+  assert.equal(probe.length, 22);
+  assert.equal(probe.reduce((n,c) => n + (c.actualStatusCounts.accepted || 0), 0), 6);
+  assert.equal(probe.reduce((n,c) => n + (c.actualStatusCounts.memory_limit_exceeded || 0), 0), 60);
+  assert.ok(probe.every(c => c.expected_status === null));
 });

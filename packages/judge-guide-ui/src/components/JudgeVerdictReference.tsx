@@ -217,7 +217,7 @@ export default function JudgeVerdictReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="verdicts"
-      data-zoj-judge-version="1.1.0"
+      data-zoj-judge-version="1.1.1"
     >
       <VerdictReferenceContent />
     </div>
