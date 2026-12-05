@@ -14,6 +14,17 @@ Core Compose에는 `sso`, `mail-worker`, `judge`가 있습니다. `judge`는 에
 
 ## 공용 Judge 연결
 
+작업 취소는 생성 요청보다 먼저 도착할 수 있습니다. 인증된 서비스의
+`DELETE /api/judge/v1/{service}/jobs/{id}`는 아직 없는 작업에도 `cancelled`를
+반환하고 서비스·작업 ID만 별도 취소 기록에 보관합니다. 이후 같은 ID의 생성이나
+스냅샷 요청은 실행 대기열에 들어가지 않습니다. 이 기록은 완료 작업의 보관 기간이
+지나도 유지하며, 이미 완료한 작업의 결과는 취소 요청으로 바뀌지 않습니다.
+
+Contest의 검증 보조 도구도 자기 서비스 키로 공용 `editor-execute-v1` 실행을
+요청할 수 있습니다. 기존 catalog·profile·실행 이미지 capability·자료 무결성
+검사를 그대로 적용하며, 보조 작업은 `bulk` 큐를 사용합니다. 서비스 키를
+공유하거나 API 호스트에서 제출 코드를 실행하지 않습니다.
+
 - 제품과 에이전트는 Core의 사설 HTTPS 게이트웨이로 연결합니다. 제품 VM별로 해당 제품의 `/api/judge/v1/{service}/*`를 허용하고, 에이전트 VM에는 `/api/internal/judge/*`를 허용합니다. 상태 확인 경로는 각 연결 주체에게 함께 엽니다. Admin의 Judge API는 Core 호스트의 루프백을 사용합니다.
 - Core의 `JUDGE_CLIENT_SECRETS`에는 사용 중인 서비스별로 다른 키를 등록합니다. `JUDGE_NODE_SECRETS`에는 노드 이름별 키를 등록하며, 각 에이전트의 `JUDGE_NODE_NAME`과 `JUDGE_NODE_SECRET`을 그 등록값과 맞춥니다. 에이전트의 `INTERNAL_API_BASE_URL`은 사설 HTTPS 주소에 `/api`를 붙인 값입니다. Core의 `JUDGE_PUBLIC_ORIGIN`에는 에이전트가 자료를 받을 때 사용하는 같은 HTTPS 오리진을 지정합니다.
 - Contest는 `CORE_JUDGE_API_URL`, `CORE_JUDGE_TOKEN`, 로컬 전달 워커 전용 `CORE_JUDGE_WORKER_SECRET`을 설정합니다. 사설 CA 인증서를 읽기 전용으로 마운트하고 `CORE_JUDGE_CA_FILE`을 해당 파일로 지정합니다. 마이그레이션 `0075_core_judge_dispatch`를 적용한 뒤 `core-judge` 프로필로 전달 워커 한 개를 실행합니다. 워커는 Contest DB에서 제출 작업을 받아 고정된 테스트 자료를 Core에 복사하고, 진행률과 결과를 Contest에 반영합니다. 직접 배정을 끝낸 뒤에도 Contest DB의 제출·배정 기록과 전달 워커가 필요합니다. 공개 채점기 상태는 대회 작업을 처리할 수 있는 Core 물리 노드 수를 표시합니다.

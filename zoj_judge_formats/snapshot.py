@@ -2,13 +2,14 @@
 import hashlib
 import re
 import stat
-import struct
 import zipfile
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .languages import LANGUAGES
+from .zip_safety import preflight_zip
+from .catalog import CATALOG_CAPABILITY, CATALOG_ID, CATALOG_DIGEST, profile_for_language, runtime_profile_id
 from .limits import agent_problem
 from .problem_package import ResourceLimit
 from .snapshot_limits import MAX_CONTENT, MAX_DATA_FILE, MAX_ENTRIES, MAX_MANIFEST, MAX_SOURCE
@@ -22,8 +23,14 @@ class Strict(BaseModel):
 
 class Source(Strict):
     name: str = Field(min_length=1, max_length=150)
-    language: Literal["cpp17", "python311", "python313", "c99", "java8", "pypy3", "kotlin"]
+    language: str
     sha256: str = Field(pattern=HASH)
+
+    @field_validator("language")
+    @classmethod
+    def active_language(cls, value):
+        profile_for_language(value)
+        return value
 
 
 class Case(Strict):
@@ -41,6 +48,16 @@ class Resource(Strict):
     name: str = Field(min_length=1, max_length=150)
     role: Literal["checker", "package-resource"]
     sha256: str = Field(pattern=HASH)
+    source_language: str | None = None
+    runtime_profile_id: str | None = None
+
+    @field_validator("runtime_profile_id")
+    @classmethod
+    def active_checker_profile(cls, value, info):
+        language = info.data.get("source_language")
+        if info.data.get("role") == "checker" and (not language or value != runtime_profile_id(language)):
+            raise ValueError("Checker runtime profile is missing or mismatched")
+        return value
 
     @field_validator("name")
     @classmethod
@@ -55,13 +72,16 @@ class Snapshot(Strict):
     operation_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     project_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     context_hash: str = Field(pattern=HASH)
+    catalog_id: Literal[CATALOG_ID]
+    catalog_digest: Literal[CATALOG_DIGEST]
+    runtime_profile_id: str
     source: Source
     time_limit_ms: int = Field(ge=100, le=15000)
     memory_limit_mb: int = Field(ge=4, le=1024)
     collect_all_results: bool = False
     scoring_mode: Literal["icpc", "ioi"] = "icpc"
     reference_output: bool = False
-    language_resource_limits: dict[str, ResourceLimit] = Field(default_factory=dict, max_length=7)
+    language_resource_limits: dict[str, ResourceLimit] = Field(default_factory=dict, max_length=len(LANGUAGES))
 
     @field_validator("language_resource_limits")
     @classmethod
@@ -79,16 +99,10 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
     size = source.tell()
     if size > MAX_CONTENT:
         raise ValueError("Snapshot exceeds 512MiB")
-    source.seek(max(0, size - 65557))
-    trailer = source.read()
-    end = trailer.rfind(b"PK\x05\x06")
-    if end < 0 or len(trailer) - end < 22:
-        raise ValueError("Invalid ZIP directory")
-    _, disk, directory_disk, disk_entries, count, directory_size, _, comment_size = struct.unpack("<4s4H2LH", trailer[end:end + 22])
-    if disk or directory_disk or disk_entries != count or count > MAX_ENTRIES or directory_size > MAX_ENTRIES * 512 or len(trailer) - end != 22 + comment_size:
-        raise ValueError("Invalid ZIP directory")
     source.seek(0)
     try:
+        preflight_zip(source, max_entries=MAX_ENTRIES,
+                      max_directory_bytes=MAX_ENTRIES * 512)
         with zipfile.ZipFile(source) as archive:
             entries = archive.infolist()
             names = {entry.filename for entry in entries}
@@ -103,6 +117,11 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
             if archive.getinfo("manifest.json").file_size > MAX_MANIFEST:
                 raise ValueError("Snapshot manifest too large")
             snapshot = Snapshot.model_validate_json(archive.read("manifest.json"))
+            if snapshot.runtime_profile_id != runtime_profile_id(snapshot.source.language):
+                raise ValueError("Source runtime profile is missing or mismatched")
+            for resource in snapshot.resources:
+                if resource.role == "checker" and (not resource.source_language or resource.runtime_profile_id != runtime_profile_id(resource.source_language)):
+                    raise ValueError("Checker runtime profile is missing or mismatched")
             if snapshot.operation_id != expected_id or len({case.index for case in snapshot.testcases}) != len(snapshot.testcases):
                 raise ValueError("Snapshot operation or case IDs are invalid")
             if len({item.name for item in snapshot.resources}) != len(snapshot.resources) or sum(item.role == "checker" for item in snapshot.resources) != 1:
@@ -126,8 +145,6 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
                     raise ValueError("Snapshot content checksum mismatch")
                 if sha == snapshot.source.sha256:
                     code = content.decode("utf-8-sig")
-                elif sha in tests:
-                    content.decode("utf-8-sig")
                 if sha in tests or any(item.sha256 == sha for item in snapshot.resources):
                     if put_artifact(content) != sha:
                         raise ValueError("Snapshot artifact checksum mismatch")
@@ -138,7 +155,7 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
         "problem_id": snapshot.project_id, "time_limit_ms": snapshot.time_limit_ms,
         "memory_limit_mb": snapshot.memory_limit_mb, "language_resource_limits": snapshot.language_resource_limits,
     })
-    capabilities = []
+    capabilities = [CATALOG_CAPABILITY]
     if snapshot.source.language in {"python311", "pypy3", "kotlin"}:
         capabilities.append("judge-zoj-runtime-v1")
     if snapshot.collect_all_results:
@@ -148,6 +165,8 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
     if snapshot.reference_output:
         capabilities.append("editor-reference-output-v1")
     return {
+        "catalog_id": snapshot.catalog_id, "catalog_digest": snapshot.catalog_digest,
+        "runtime_profile_id": snapshot.runtime_profile_id,
         "submission": {"submission_id": expected_id, "submission_kind": "editor_verification",
                        "language": snapshot.source.language, "source_code": code},
         "problem": problem, "collect_all_results": snapshot.collect_all_results,
@@ -157,5 +176,6 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
                        "output_storage_key": case.answer_sha, **case.limits()}
                       for case in sorted(snapshot.testcases, key=lambda item: item.index)],
         "package_files": [{"asset_id": item.sha256, "original_filename": item.name, "role": item.role,
-                           "storage_key": item.sha256, "url": f"artifact://{item.sha256}"} for item in snapshot.resources],
+                           "storage_key": item.sha256, "url": f"artifact://{item.sha256}",
+                           **({"source_language": item.source_language, "runtime_profile_id": item.runtime_profile_id} if item.role == "checker" else {})} for item in snapshot.resources],
     }, capabilities

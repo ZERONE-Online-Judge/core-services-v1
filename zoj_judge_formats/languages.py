@@ -1,17 +1,15 @@
 import re
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from .catalog import ACTIVE_LANGUAGES, PROFILES
 
-DEFAULT_LANGUAGES = ("cpp17", "python311", "java8", "c99", "pypy3", "kotlin")
-LANGUAGES = (*DEFAULT_LANGUAGES, "python313")
+DEFAULT_LANGUAGES = LANGUAGES = ACTIVE_LANGUAGES
 
 
 def validate_languages(value):
     if not isinstance(value, list) or not value or len(value) > len(LANGUAGES) or any(item not in LANGUAGES for item in value) or len(set(value)) != len(value):
         raise ValueError("제출 가능한 언어를 중복 없이 한 개 이상 선택하세요.")
-    # Imported archives and older clients may still use the previous default ID.
-    # Admission uses the current runtime; stored submissions retain their own ID.
-    return list(dict.fromkeys("python311" if item == "python313" else item for item in value))
+    return list(value)
 
 
 class ProgrammingLanguages(BaseModel):

@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
+from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, assert_assignment_profile
 
 
 ACTIVE = ("preparing", "judging", "running")
@@ -34,6 +35,9 @@ CREATE TABLE IF NOT EXISTS nodes (
     version TEXT NOT NULL,
     capabilities TEXT NOT NULL,
     revision TEXT,
+    catalog_id TEXT,
+    catalog_digest TEXT,
+    runtime_profile_ids TEXT NOT NULL DEFAULT '[]',
     last_seen_at REAL NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     services_override TEXT,
@@ -56,6 +60,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     node_name TEXT,
     agent_version TEXT,
     execution_revision TEXT,
+    catalog_id TEXT,
+    catalog_digest TEXT,
+    runtime_profile_id TEXT,
     current INTEGER,
     total INTEGER,
     phase TEXT,
@@ -77,6 +84,12 @@ CREATE INDEX IF NOT EXISTS judge_jobs_queue ON jobs(service, status, queue, crea
 CREATE INDEX IF NOT EXISTS judge_jobs_lease ON jobs(status, lease_until);
 CREATE INDEX IF NOT EXISTS judge_jobs_node ON jobs(node_id, status);
 CREATE INDEX IF NOT EXISTS judge_jobs_finished ON jobs(finished_at);
+CREATE TABLE IF NOT EXISTS job_cancellations (
+    service TEXT NOT NULL,
+    id TEXT NOT NULL,
+    cancelled_at REAL NOT NULL,
+    PRIMARY KEY(service, id)
+);
 CREATE TABLE IF NOT EXISTS artifacts (
     service TEXT NOT NULL,
     hash TEXT NOT NULL,
@@ -142,6 +155,8 @@ def public(row, *, include_result=True):
         "status": row["status"], "progress_current": row["current"], "progress_total": row["total"],
         "progress_phase": row["phase"], "node_name": row["node_name"], "agent_version": row["agent_version"],
         "execution_revision": row["execution_revision"], "created_at": row["created_at"],
+        "catalog_id": row["catalog_id"], "catalog_digest": row["catalog_digest"],
+        "runtime_profile_id": row["runtime_profile_id"],
         "updated_at": row["updated_at"], "finished_at": row["finished_at"], "attempts": row["attempts"],
         "result_available": bool(row["result"] or row["result_file"]),
         **({"error": row["error"], "result": json.loads(row["result"]) if row["result"] else None,
@@ -149,8 +164,19 @@ def public(row, *, include_result=True):
     }
 
 
+def cancellation_receipt(service, job_id, cancelled_at):
+    # No invented job, source, runtime or result is stored for a cancellation
+    # that arrives before its operation is created.
+    return {"id": job_id, "service": service, "status": "cancelled",
+            "kind": None, "queue": None, "attempts": 0,
+            "created_at": None, "updated_at": cancelled_at, "finished_at": cancelled_at,
+            "result_available": False, "result": None, "testcase_results": [],
+            "cancelled_before_create": True}
+
+
 ADMIN_JOB_COLUMNS = """core_id, node_id, id, service, kind, queue, status, current, total, phase,
-    node_name, agent_version, execution_revision, created_at, first_assigned_at, assigned_at,
+    node_name, agent_version, execution_revision, catalog_id,catalog_digest,runtime_profile_id,
+    created_at, first_assigned_at, assigned_at,
     judging_started_at, updated_at, finished_at, attempts,
     result_file IS NOT NULL AS result_file, result IS NOT NULL AS result"""
 
@@ -192,6 +218,8 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA + ACTOR_SCHEMA)
+            db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
+                          SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
         with self.connect(write=True) as db:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(nodes)")}
@@ -199,10 +227,17 @@ class Store:
                 db.execute("ALTER TABLE nodes ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
             if "services_override" not in columns:
                 db.execute("ALTER TABLE nodes ADD COLUMN services_override TEXT")
+            for column, declaration in (("catalog_id", "TEXT"), ("catalog_digest", "TEXT"),
+                                        ("runtime_profile_ids", "TEXT NOT NULL DEFAULT '[]'")):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE nodes ADD COLUMN {column} {declaration}")
             job_columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
             for column in ("first_assigned_at", "assigned_at", "judging_started_at"):
                 if column not in job_columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} REAL")
+            for column in ("catalog_id", "catalog_digest", "runtime_profile_id"):
+                if column not in job_columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
 
     def node(self, db, node_id, secret):
         node = db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
@@ -217,14 +252,17 @@ class Store:
             raise JudgeError(403, "node_secret_invalid")
         with self.connect(write=True) as db:
             node = db.execute("""
-                INSERT INTO nodes(id, name, slots, free_slots, version, capabilities, revision, last_seen_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO nodes(id, name, slots, free_slots, version, capabilities, revision,
+                                  catalog_id, catalog_digest, runtime_profile_ids, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET slots = excluded.slots, free_slots = excluded.free_slots,
                     version = excluded.version, capabilities = excluded.capabilities, revision = excluded.revision,
-                    last_seen_at = excluded.last_seen_at
+                    catalog_id=excluded.catalog_id, catalog_digest=excluded.catalog_digest,
+                    runtime_profile_ids=excluded.runtime_profile_ids, last_seen_at = excluded.last_seen_at
                 RETURNING id
             """, (uuid4().hex, data.node_name, data.total_slots, data.total_slots, data.agent_version,
-                  dump(sorted(set(data.execution_capabilities))), data.execution_revision, time.time())).fetchone()
+                  dump(sorted(set(data.execution_capabilities))), data.execution_revision,
+                  data.catalog_id, data.catalog_digest, dump(data.runtime_profile_ids), time.time())).fetchone()
             return {"judge_node_id": node["id"], "heartbeat_interval_seconds": 2}
 
     def heartbeat(self, node_id, data):
@@ -285,6 +323,10 @@ class Store:
         return {"sha256": checksum, "size": size}
 
     def create(self, service, data, hashes, actor_reference=None):
+        try:
+            assert_assignment_profile(data.assignment)
+        except (ValueError, TypeError, KeyError) as error:
+            raise JudgeError(422, "runtime_profile_mismatch") from error
         body = dump(data.model_dump())
         fingerprint = digest(body)
         assignment = dump(data.assignment)
@@ -295,6 +337,10 @@ class Store:
                     raise JudgeError(409, "job_conflict")
                 remember_reference(db, row["core_id"], actor_reference)
                 return public(row)
+            cancelled = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                                   (service, data.id)).fetchone()
+            if cancelled:
+                return cancellation_receipt(service, data.id, cancelled["cancelled_at"])
             pending = db.execute("SELECT COUNT(*) FROM jobs WHERE service=? AND status='waiting'", (service,)).fetchone()[0]
             if pending >= self.settings.pending_limit:
                 raise JudgeError(429, "queue_capacity_exceeded")
@@ -305,10 +351,12 @@ class Store:
             now = time.time()
             core_id = uuid4().hex
             row = db.execute("""
-                INSERT INTO jobs(core_id, service, id, fingerprint, assignment, capabilities, queue, kind, created_at, updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING *
+                INSERT INTO jobs(core_id, service, id, fingerprint, assignment, capabilities, queue, kind,
+                                 catalog_id,catalog_digest,runtime_profile_id,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *
             """, (core_id, service, data.id, fingerprint, assignment, dump(data.required_capabilities),
-                  data.queue, data.assignment.get("task_type", "judge"), now, now)).fetchone()
+                  data.queue, data.assignment.get("task_type", "judge"), data.assignment["catalog_id"],
+                  data.assignment["catalog_digest"], data.assignment["runtime_profile_id"], now, now)).fetchone()
             db.executemany("INSERT INTO job_artifacts(core_id, service, hash) VALUES(?,?,?)", [(core_id, service, h) for h in hashes])
             remember_reference(db, core_id, actor_reference)
             return public(row)
@@ -321,11 +369,31 @@ class Store:
 
     def status(self, service, job_id):
         with self.connect() as db:
-            return public(self.find(db, service, job_id))
+            row = self.find(db, service, job_id, required=False)
+            if row:
+                return public(row)
+            cancelled = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                                   (service, job_id)).fetchone()
+            if cancelled:
+                return cancellation_receipt(service, job_id, cancelled["cancelled_at"])
+            raise JudgeError(404, "job_not_found")
+
+    def cancellation_status(self, service, job_id):
+        with self.connect() as db:
+            row = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                             (service, job_id)).fetchone()
+            return cancellation_receipt(service, job_id, row["cancelled_at"]) if row else None
 
     def cancel(self, service, job_id):
         with self.connect(write=True) as db:
-            row = self.find(db, service, job_id)
+            row = self.find(db, service, job_id, required=False)
+            if row is None or row["status"] in ("waiting", "cancelled", *ACTIVE):
+                db.execute("INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at) VALUES(?,?,?)",
+                           (service, job_id, time.time()))
+            if row is None:
+                cancelled = db.execute("SELECT cancelled_at FROM job_cancellations WHERE service=? AND id=?",
+                                       (service, job_id)).fetchone()
+                return cancellation_receipt(service, job_id, cancelled["cancelled_at"])
             if row["status"] == "waiting" or row["status"] in ACTIVE:
                 now = time.time()
                 row = db.execute("""
@@ -418,11 +486,14 @@ class Store:
                     if service != "contest" and background >= node["slots"] - reserved:
                         continue
                     row = db.execute("""
-                        SELECT * FROM jobs WHERE service=? AND status='waiting' AND NOT EXISTS (
+                        SELECT * FROM jobs WHERE service=? AND status='waiting'
+                          AND catalog_id=? AND catalog_digest=?
+                          AND runtime_profile_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
                             SELECT 1 FROM json_each(jobs.capabilities) AS required
                             WHERE required.value NOT IN (SELECT value FROM json_each(?))
                         ) ORDER BY CASE queue WHEN 'normal' THEN 0 ELSE 1 END, created_at, core_id LIMIT 1
-                    """, (service, node["capabilities"])).fetchone()
+                    """, (service, node["catalog_id"], node["catalog_digest"], node["runtime_profile_ids"],
+                          node["capabilities"])).fetchone()
                     if row:
                         break
                 else:
@@ -565,11 +636,15 @@ class Store:
     def online(self, node, now):
         return node["name"] in self.settings.node_secrets and node["last_seen_at"] >= now - self.settings.node_online_seconds
 
+    @staticmethod
+    def catalog_ready(node):
+        return node["catalog_id"] == CATALOG_ID and node["catalog_digest"] == CATALOG_DIGEST
+
     def capabilities(self, service):
         now = time.time()
         with self.connect() as db:
             online = [dict(node) for node in db.execute("SELECT * FROM nodes") if self.online(node, now)
-                      and node["enabled"] and service in self.node_services(node)]
+                      and node["enabled"] and service in self.node_services(node) and self.catalog_ready(node)]
         editor_runtime = {"editor-execute-v1", "editor-zoj-runtime-v1"}
         editor_nodes = [node for node in online if editor_runtime <= set(json.loads(node["capabilities"])) and node["revision"]]
         revision = digest(dump(sorted((node["version"], node["revision"]) for node in editor_nodes)))[:20]
@@ -577,6 +652,8 @@ class Store:
         full = {"editor-judge-full-v1"}
         subtask = {*full, "zoj-judge-subtasks-v1", "editor-zoj-runtime-v1"}
         return {"protocol": "editor-execute-v1", "online_nodes": len(editor_nodes if service == "editor" else online),
+                "catalog_id": CATALOG_ID, "catalog_digest": CATALOG_DIGEST,
+                "runtime_profile_ids": sorted({profile for node in online for profile in json.loads(node["runtime_profile_ids"])}),
                 "runtime_revision": "editor-agent-" + revision,
                 "full_suite_online_nodes": sum(full <= values for values in node_capabilities),
                 "subtask_online_nodes": sum(subtask <= values for values in node_capabilities),
@@ -602,7 +679,7 @@ class Store:
             eligible_slots = free_slots = 0
             for node in db.execute("SELECT * FROM nodes WHERE enabled=1"):
                 assigned = self.node_services(node)
-                if not self.online(node, now) or service not in assigned:
+                if not self.online(node, now) or service not in assigned or not self.catalog_ready(node):
                     continue
                 busy = active_by_node.get(node["id"], {})
                 slots = node["slots"]

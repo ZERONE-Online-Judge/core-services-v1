@@ -1,3 +1,4 @@
+from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, assignment_profile, runtime_profile_id
 """Exercise real package validation with small boundary fixtures, not large files."""
 import hashlib
 import io
@@ -18,10 +19,10 @@ def package(input_bytes=10, output_bytes=1, checker_bytes=1, *, repeated=1, inac
         "format": "zoj-problem", "version": 1,
         "problem": {"problem_code": "A", "title": "Workload boundary", "statement": "Read input.",
                     "display_order": 1, "time_limit_ms": time_limit_ms, "memory_limit_mb": memory_limit_mb,
-                    "allowed_languages": ["cpp17"]},
+                    "allowed_languages": ["cpp17"], "catalog_id": CATALOG_ID, "catalog_digest": CATALOG_DIGEST},
         "assets": [{"id": "asset-1", "file": "checker.cpp", "original_filename": "checker.cpp",
                     "mime_type": "text/plain", "category": "package-files/checker",
-                    "created_at": "2026-01-01T00:00:00+00:00"}],
+                    "created_at": "2026-01-01T00:00:00+00:00", "source_language": "cpp17", "runtime_profile_id": runtime_profile_id("cpp17")}],
         "testcase_sets": [{"version": 1, "is_active": True,
                            "testcases": [{"display_order": n + 1, "input": "in.txt", "output": "out.txt"}
                                          for n in range(repeated)]}],
@@ -133,7 +134,7 @@ def test_accepted_package_roundtrips_through_stored_snapshot_with_wire_boundary(
     code_sha = hashlib.sha256(code).hexdigest()
     operation = "a" * 32
     manifest = {
-        "format": "zoj-editor-judge-v1", "operation_id": operation, "project_id": "b" * 32,
+        **assignment_profile("cpp17"), "format": "zoj-editor-judge-v1", "operation_id": operation, "project_id": "b" * 32,
         "context_hash": "c" * 64, "time_limit_ms": time_ms, "memory_limit_mb": memory_mb,
         "source": {"name": "solution.cpp", "language": "cpp17", "sha256": code_sha},
         "testcases": [{key: value for key, value in case.items() if key not in {"input", "output"}}
@@ -256,7 +257,7 @@ def with_editor_resources(*, metadata=True, malformed=None):
         files[name] = content
         manifest["assets"].append({"id": "asset-" + str(len(manifest["assets"]) + 1), "file": name,
                                    "original_filename": name, "mime_type": "text/plain",
-                                   "category": "package-files/package-resource", "created_at": "2026-01-01T00:00:00+00:00"})
+                                   "category": "package-files/package-resource", "created_at": "2026-01-01T00:00:00+00:00", "source_language": "cpp17", "runtime_profile_id": runtime_profile_id("cpp17")})
 
     for name, kind, attach in [("resource.h", "resource", None), ("default-aux.h", "aux", None),
                                 ("included-aux.h", "aux", True), ("generator.cpp", "source", None),

@@ -1,13 +1,20 @@
+import { ACTIVE_LANGUAGES } from "../catalog.js";
+import Select from "./Select.js";
+import { currentJudgeMemoryBenchmark } from "../data/currentJudgeMemoryBenchmark.js";
 import InterfaceIcon from "./InterfaceIcon.js";
 import { useState } from "react";
 import { ExperienceReveal } from "./ExperienceReveal.js";
-import { judgeMemoryBenchmark as benchmark } from "../data/judgeMemoryBenchmark.js";
+import { judgeMemoryBenchmark as historicalBenchmark } from "../data/judgeMemoryBenchmark.js";
 
 function JudgeMemoryReferenceContent() {
   const [elements, setElements] = useState(1_000_000);
-  const cases = benchmark.cases.filter(
-    (c) => c.group === "measurement" && c.elements === elements,
-  );
+  const [comparison, setComparison] = useState("java8");
+  const historical = comparison.startsWith("historical:");
+  const benchmark = historical ? historicalBenchmark : currentJudgeMemoryBenchmark;
+  const language = comparison.replace(/^historical:/, "");
+  const slots = historical ? ["c99", "cpp17", "python313", language] : ["c99", "cpp17", "python311", language];
+  const cases = slots.map((name) => benchmark.cases.find((c) => c.group === "measurement" && c.elements === elements && c.language === name)).filter((item) => item !== undefined);
+  const historicalLanguages = historicalBenchmark.cases.filter((c) => c.group === "measurement" && c.elements === 0);
   return (
     <section
       className="experience-container experience-section"
@@ -20,6 +27,14 @@ function JudgeMemoryReferenceContent() {
             <h2>정수 100만 개, 얼마나 담을 수 있을까요?</h2>
           </div>
           <p>같은 개수도 언어와 저장 방식에 따라 달라요.</p>
+        </div>
+        <div className="judge-time-language">
+          <label htmlFor="memory-language">네 번째 비교 언어</label>
+          <Select id="memory-language" value={comparison} onChange={(event) => setComparison(event.target.value)}>
+            <optgroup label="현재 실행 환경">{ACTIVE_LANGUAGES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>
+            <optgroup label="2026-12-04 이전 환경 실측">{historicalLanguages.map((item) => <option key={item.language} value={"historical:" + item.language}>{item.label} · 이전 환경</option>)}</optgroup>
+          </Select>
+          <span>{historical ? "이전 환경의 같은 측정끼리 비교합니다." : "현재 언어 22종의 실측에서 비교할 언어를 고르세요."}</span>
         </div>
         <div
           className="judge-memory-options"
@@ -45,7 +60,7 @@ function JudgeMemoryReferenceContent() {
           {cases.map((item, index) => (
             <article
               className={`judge-speed-card ${index < 2 ? "is-cpp" : "is-python"}`}
-              key={item.language}
+              key={`${index}:${item.language}`}
             >
               <span>{item.label}</span>
               <p>
@@ -53,9 +68,10 @@ function JudgeMemoryReferenceContent() {
                 <span>MiB</span>
               </p>
               <small>
-                평균 · 최소 {(item.memoryKiB.min / 1024).toFixed(2)} ~ 최대{" "}
+                {historical ? "평균" : "프로세스 최대 RSS 평균"} · 최소 {(item.memoryKiB.min / 1024).toFixed(2)} ~ 최대{" "}
                 {(item.memoryKiB.max / 1024).toFixed(2)}
               </small>
+              {"cgroupMemoryKiB" in item && <small>cgroup 평균 {(item.cgroupMemoryKiB.mean / 1024).toFixed(2)}MiB</small>}
               <div className="judge-memory-meter" aria-hidden="true">
                 <i
                   style={{
@@ -68,13 +84,11 @@ function JudgeMemoryReferenceContent() {
         </div>
         <p className="judge-section-footnote">
           {benchmark.displayDate} 실측 · 조건별 3회 평균 · 막대는 측정용 제한
-          512MiB 대비 사용량이에요. 선택하면 저장된 측정값이 바뀌며 새 채점은
+          512MiB 대비 {historical ? "당시 채점기가 보고한 메모리" : "프로세스 최대 RSS"}예요. 선택하면 저장된 측정값이 바뀌며 새 채점은
           발생하지 않아요.
         </p>
         <p className="judge-section-footnote">
-          현재 장비의 Python 3.13 호환 환경을 포함한 측정 자료예요. 현재 지원
-          언어와 버전은 <a href="#judge-languages">지원 언어 표</a>에서
-          확인하세요.
+          {historical ? "2026년 12월 4일의 이전 실행 환경(Python 3.13.16 등) 자료입니다. 현재 언어·버전의 성능을 나타내지 않습니다." : "현재 22개 언어·버전을 같은 코드·입력으로 각각 3번 측정했습니다. 프로세스 최대 RSS와 cgroup 메모리는 별도의 관측값입니다."} 지원 버전은 <a href="#judge-languages">지원 언어 표</a>에서 확인하세요.
         </p>
         <div className="judge-speed-example">
           <span className="judge-small-label">크기를 가늠하는 첫 계산</span>
@@ -90,13 +104,13 @@ function JudgeMemoryReferenceContent() {
           <div>
             <p>
               0부터 N−1까지 저장하고 모든 원소의 합을 출력했어요. 배열 공간을
-              실제로 사용했으며, 정상 측정 36회는 모두 정답입니다. 단순히 공간만
+              실제로 사용했으며, 정상 측정 {historical ? 36 : 198}회는 모두 정답입니다. 단순히 공간만
               예약한 결과가 아니에요. 빈 배열 값도 같은 프로그램을 N=0으로
               실행한 측정값이에요.
             </p>
             <div className="zoj-horizontal-scroll">
               <table className="judge-memory-table">
-                <caption>제한을 낮춰 각각 3회 확인한 실제 MLE 사례</caption>
+                <caption>{historical ? "제한을 낮춰 각각 3회 확인한 실제 MLE 사례" : "제한을 낮춰 각각 3회 관측한 메모리 압박 결과"}</caption>
                 <thead>
                   <tr>
                     <th>저장 방식</th>
@@ -113,19 +127,17 @@ function JudgeMemoryReferenceContent() {
                         <th scope="row">{c.label}</th>
                         <td>{(c.elements / 10000).toLocaleString()}만</td>
                         <td>{c.memory_limit_mb}MiB</td>
-                        <td>3회 모두 MLE</td>
+                        <td>{"actualStatusCounts" in c ? <>{Object.entries(c.actualStatusCounts).map(([status,count]) => `${status === "accepted" ? "AC" : status === "memory_limit_exceeded" ? "MLE" : status} ${count}회`).join(" · ")} / cgroup OOM {c.confirmedCgroupOomCount}회</> : "3회 모두 MLE"}</td>
                       </tr>
                     ))}
                 </tbody>
               </table>
             </div>
             <p>
-              Java 2000만 개 사례는 전체 제한 128MiB 안에서 JVM 힙 상한 64MiB를
-              넘어 배열을 만들지 못했어요. 표시 메모리가 128MiB보다 작아도 MLE가
-              될 수 있어요.
+              {historical ? "Java 2000만 개 사례는 전체 제한 128MiB 안에서 JVM 힙 상한 64MiB를 넘어 배열을 만들지 못했어요. 표시 메모리가 128MiB보다 작아도 MLE가 될 수 있어요." : "메모리 압박 66회는 AC 6회·MLE 60회로 관측됐습니다. 할당 요청 크기만으로 MLE를 가정하지 않았고, JVM 힙 한도와 실제 cgroup OOM 관측도 구분합니다."}
             </p>
             <p>
-              일반 측정은 모든 언어 30초·512MiB, 한 번에 한 제출, 매번 새
+              일반 측정은 모든 언어 {historical ? "30초" : "10초"}·512MiB 직접 설정, 한 번에 한 제출, 매번 새
               프로세스입니다. 표시는 실제 채점기의 메모리 보고값이며 다른 작업은
               관측되지 않았어요. 1MiB는 1,048,576바이트입니다. 실제 문제의
               언어별·테스트별 제한을 먼저 확인하세요.
@@ -140,7 +152,7 @@ function JudgeMemoryReferenceContent() {
               href={benchmark.snapshotPath}
               download
             >
-              4개 언어 코드와 48회 측정 기록 다운로드{" "}
+              {historical ? "4개 언어 코드와 48회" : "22개 언어 코드와 264회"} 측정 기록 다운로드{" "}
               <InterfaceIcon name="arrowDown" />
             </a>
           </div>
@@ -155,7 +167,7 @@ export default function JudgeMemoryReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="memory"
-      data-zoj-judge-version="1.0.1"
+      data-zoj-judge-version="1.1.1"
     >
       <JudgeMemoryReferenceContent />
     </div>

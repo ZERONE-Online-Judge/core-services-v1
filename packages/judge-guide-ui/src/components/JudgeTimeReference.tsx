@@ -1,11 +1,14 @@
+import { ACTIVE_LANGUAGES } from "../catalog.js";
 import { JudgeHardwareSpecs } from "./JudgeHardwareSpecs.js";
 import Select from "./Select.js";
 import InterfaceIcon from "./InterfaceIcon.js";
 import { useState } from "react";
-import { judgeTimeSources } from "../data/judgeTimeSources.js";
+import { judgeTimeSources as historicalSources } from "../data/judgeTimeSources.js";
+import { currentJudgeTimeSources } from "../data/currentJudgeTimeSources.js";
+import { currentJudgeTimeBenchmark } from "../data/currentJudgeTimeBenchmark.js";
 import { ExperienceReveal } from "./ExperienceReveal.js";
 import {
-  judgeTimeBenchmark as data,
+  judgeTimeBenchmark as historicalData,
   estimateTimeBudget,
 } from "../data/judgeTimeBenchmark.js";
 import type { TimeComplexity } from "../data/judgeTimeBenchmark.js";
@@ -23,17 +26,25 @@ function JudgeTimeReferenceContent() {
   const [complexity, setComplexity] = useState<TimeComplexity>("quadratic");
   const [inputSize, setInputSize] = useState("10000");
   const [factor, setFactor] = useState("2");
+  const historical = language.startsWith("historical:");
+  const data = historical ? historicalData : currentJudgeTimeBenchmark;
+  const sourceData = historical ? historicalSources : currentJudgeTimeSources;
+  const measurementCount = historical ? 108 : currentJudgeTimeBenchmark.measurementCount;
+  const measuredLanguage = language.replace(/^historical:/, "");
   const profile = data.profiles.find((p) => p.id === profileId)!;
   const selected = data.cases.find(
-    (c) => c.language === language && c.profile === profileId,
-  )!;
-  const evidence = judgeTimeSources[selected.id];
-  const estimate = estimateTimeBudget(
-    { ...selected, runtimeMs: { max: selected.serialMaxMs } },
-    profileId === "search" ? "linear" : complexity,
-    Number(inputSize),
-    Number(factor),
+    (c) =>
+      c.language === measuredLanguage && c.profile === profileId,
   );
+  const evidence = selected ? sourceData[selected.id] : undefined;
+  const estimate = selected
+    ? estimateTimeBudget(
+        { ...selected, runtimeMs: { max: selected.serialMaxMs } },
+        profileId === "search" ? "linear" : complexity,
+        Number(inputSize),
+        Number(factor),
+      )
+    : null;
   return (
     <section
       className="experience-container experience-section"
@@ -55,24 +66,45 @@ function JudgeTimeReferenceContent() {
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
           >
-            {data.languages.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.label}
-              </option>
-            ))}
+            <optgroup label="현재 실행 환경">
+              {ACTIVE_LANGUAGES.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="2026-12-04 이전 환경 실측">
+              {historicalData.languages.map((l) => (
+                <option key={"historical:" + l.id} value={"historical:" + l.id}>
+                  {l.label} · 이전 환경
+                </option>
+              ))}
+            </optgroup>
           </Select>
-          <span>작업별 단독 3회 평균 CPU 시간이에요.</span>
+          <span>
+            {historical
+              ? "작업별 단독 3회 평균 CPU 시간이에요."
+              : "현재 언어·작업별 단독 3회 평균 CPU 시간이에요."}
+          </span>
         </div>
         <p className="judge-section-footnote">
-          {data.languages.find((item) => item.id === language)!.version}
+          {historical
+            ? data.languages.find((item) => item.id === measuredLanguage)
+                ?.version
+            : ACTIVE_LANGUAGES.find((item) => item.id === language)?.version}
           <br />
-          {data.calibrationNote}
+          {historical
+            ? "2026-12-04 이전 실행 환경의 측정값입니다. 현재 환경의 성능을 나타내지 않습니다. " +
+              data.calibrationNote
+            : "현재 카탈로그의 언어·작업별 실측입니다. " + currentJudgeTimeBenchmark.calibrationNote}
         </p>
         <div className="judge-time-profiles">
           {data.profiles.map((p) => {
             const c = data.cases.find(
-              (item) => item.language === language && item.profile === p.id,
-            )!;
+              (item) =>
+                item.language === measuredLanguage &&
+                item.profile === p.id,
+            );
             return (
               <button
                 key={p.id}
@@ -83,20 +115,30 @@ function JudgeTimeReferenceContent() {
               >
                 <span>{p.label}</span>
                 <small>
-                  {number(c.iterations)}회 {p.id === "search" ? "탐색" : "반복"}
+                  {c
+                    ? number(c.iterations) +
+                      "회 " +
+                      (p.id === "search" ? "탐색" : "반복")
+                    : "실측 자료 없음"}
                 </small>
                 <span className="judge-time-comparison">
                   <span>
                     <small>평균 CPU 시간</small>
                     <strong>
-                      {seconds(c.runtimeMs.mean)}
+                      {c ? seconds(c.runtimeMs.mean) : "—"}
                       <small>초</small>
                     </strong>
                   </span>
                 </span>
                 <small>
-                  범위 {seconds(c.runtimeMs.min)}~{seconds(c.runtimeMs.max)}초
-                  {" · "}표준편차 {seconds(c.runtimeMs.sampleSd)}초
+                  {c ? (
+                    <>
+                      범위 {seconds(c.runtimeMs.min)}~{seconds(c.runtimeMs.max)}
+                      초 · 표준편차 {seconds(c.runtimeMs.sampleSd)}초
+                    </>
+                  ) : (
+                    "이 언어·환경은 측정값이 등록되면 표시됩니다."
+                  )}
                 </small>
                 <span className="judge-time-description">{p.description}</span>
               </button>
@@ -104,33 +146,38 @@ function JudgeTimeReferenceContent() {
           })}
         </div>
         <p className="judge-section-footnote">
-          {data.displayDate} · 연산 6종 × 언어 6종 · 단독 3회씩, 총 108건. 이진
-          탐색은 탐색 1회 전체를 작업 1회로 셉니다.
+          {historical ? "이전 환경 " : "현재 환경 "}{data.displayDate} · 연산 6종 × 언어 {data.languages.length}종 · 단독 3회씩, 총 {measurementCount}건. 이진 탐색은 탐색 1회 전체를 작업 1회로 셉니다.
         </p>
         <details className="judge-inline-details judge-time-source">
           <summary>선택한 작업의 코드·입력·반복 측정값 보기</summary>
           <div>
             <p>
               단독 3회:{" "}
-              {evidence.serialMs.map((ms) => seconds(ms) + "초").join(" · ")}
+              {evidence
+                ? evidence.serialMs.map((ms) => seconds(ms) + "초").join(" · ")
+                : "이 언어·환경의 측정 자료가 없습니다."}
             </p>
-            {(language === "python311" || language === "pypy3") && (
-              <p>
-                CPython과 PyPy는 같은 Python 3.11.17 문법을 사용합니다. PyPy의
-                JIT 준비와 Python 객체 처리 비용도 측정에 포함돼요. 함수
-                배치·내장 함수·알고리즘이 다르면 실행 시간도 달라집니다.
-              </p>
-            )}
+            {historical &&
+              (measuredLanguage === "python311" ||
+                measuredLanguage === "pypy3") && (
+                <p>
+                  CPython과 PyPy는 같은 Python 3.11.17 문법을 사용합니다. PyPy의
+                  JIT 준비와 Python 객체 처리 비용도 측정에 포함돼요. 함수
+                  배치·내장 함수·알고리즘이 다르면 실행 시간도 달라집니다.
+                </p>
+              )}
             <span className="judge-small-label">실제로 제출한 코드</span>
             <pre>
-              <code>{evidence.source}</code>
+              <code>
+                {evidence?.source ?? "측정 코드가 등록되지 않았습니다."}
+              </code>
             </pre>
             <span className="judge-small-label">
               입력 · 작업 번호·반복 횟수·시드·시작 시각(0)
             </span>
-            <pre>{evidence.input}</pre>
+            <pre>{evidence?.input ?? "—"}</pre>
             <span className="judge-small-label">검증한 기대 출력</span>
-            <pre>{evidence.output}</pre>
+            <pre>{evidence?.output ?? "—"}</pre>
           </div>
         </details>
         <div className="judge-time-calculator">
@@ -186,7 +233,7 @@ function JudgeTimeReferenceContent() {
               </Select>
             </label>
           </div>
-          {estimate ? (
+          {estimate && selected ? (
             <div className="judge-time-result" role="status">
               <span>
                 가정한 작업 수 <strong>{number(estimate.count)}회</strong>
@@ -207,7 +254,11 @@ function JudgeTimeReferenceContent() {
               </p>
             </div>
           ) : (
-            <p role="status">입력 크기는 1~10억 사이의 정수로 입력해 주세요.</p>
+            <p role="status">
+              {selected
+                ? "입력 크기는 1~10억 사이의 정수로 입력해 주세요."
+                : "이 언어·환경의 실측 자료가 없어 시간 예산을 계산할 수 없습니다."}
+            </p>
           )}
           <p className="judge-section-footnote">
             여유 계수 2는 계획을 위한 선택이며 최악 실행시간의 상한이 아니에요.
@@ -222,15 +273,16 @@ function JudgeTimeReferenceContent() {
           </summary>
           <div>
             <p>
-              채점기는 AMD EPYC 7452 × 2 서버이며, 채점 CPU는 2.0GHz 고정·부스트
-              해제 정책입니다. VM 12대에서 에이전트 0.3.5의 ZOJ 실행 정책 v1을
+              {historical ? <>아래는 2026-12-04 이전 실행 환경에서 측정한 조건입니다. 채점기는
+              AMD EPYC 7452 × 2 서버이며, 채점 CPU는 2.0GHz 고정·부스트 해제
+              정책입니다. VM 12대에서 에이전트 0.3.5의 ZOJ 실행 정책 v1을
               사용합니다. 각 실행에는 게스트 논리 CPU 하나를 배정합니다. C/C++은
               GCC 14.2.0의 -O2, CPython은 3.11.17, PyPy는 8.0.1(Python
               3.11.17)입니다. Java는 JDK 21에서 Java 8 호환 대상으로 빌드하며,
-              Kotlin 1.9.24도 같은 Temurin 21.0.12.1+1 JVM을 사용합니다.
+              Kotlin 1.9.24도 같은 Temurin 21.0.12.1+1 JVM을 사용합니다.</> : <>현재 22개 언어·버전을 AMD EPYC 7452 × 2 호스트의 채점 전용 2.0GHz 고정·부스트 해제 CPU에서 측정했습니다. 한 VM의 2CPU·8GiB 부모 컨테이너에서 테스트 하나당 논리 CPU 1개를 사용했습니다. VM에는 14GiB가 할당되어 있습니다. 언어 버전과 고정 명령은 지원 언어 표와 다운로드 기록에 있습니다.</>}
             </p>
             <p>
-              각 작업·언어를 단독으로 3번 실행했습니다. 총 108개 제출이 모두
+              각 작업·언어를 단독으로 3번 실행했습니다. 총 {measurementCount}개 제출이 모두
               정답이고 다른 채점 작업 유입은 없었습니다. 카드는 산술평균과
               최솟값·최댓값·표본 표준편차를, 계산기는 3회 중 최댓값을
               사용합니다. 언어·작업마다 반복 횟수가 다르며, 3회 동안에는 같은
@@ -242,7 +294,7 @@ function JudgeTimeReferenceContent() {
               비교했습니다. 표시값은 isolate가 기록한 CPU 시간입니다. 배열
               생성·프로그램 초기화·JVM/JIT의 CPU 사용을 포함하고, CPU 배정
               대기·sleep·격리 준비·큐 대기·컴파일·checker는 제외합니다. 실험
-              제한은 모든 언어 120초·1024MiB이며 대회 문제의 제한과 별개입니다.
+              제한은 {historical ? "모든 언어 120초·1024MiB" : "모든 언어 10초·512MiB 직접 설정"}이며 대회 문제의 제한과 별개입니다.
             </p>
             <p>
               <strong>최악의 입력에서는 실제 반복 횟수를 세세요.</strong>{" "}
@@ -279,7 +331,7 @@ export default function JudgeTimeReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="time"
-      data-zoj-judge-version="1.0.1"
+      data-zoj-judge-version="1.1.1"
     >
       <JudgeTimeReferenceContent />
     </div>

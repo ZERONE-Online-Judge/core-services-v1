@@ -1,28 +1,22 @@
-export type JudgeLanguage =
-  | "c99"
-  | "cpp17"
-  | "python311"
-  | "python313"
-  | "pypy3"
-  | "java8"
-  | "kotlin";
-
+import { ACTIVE_LANGUAGES, type ActiveLanguage } from "./catalog.js";
+export type JudgeLanguage = ActiveLanguage;
 export const LANGUAGE_TIME_ADJUSTMENTS: Partial<
   Record<JudgeLanguage, { multiplier: number; bonusMs: number }>
-> = {
-  java8: { multiplier: 2, bonusMs: 1000 },
-  python311: { multiplier: 3, bonusMs: 2000 },
-  python313: { multiplier: 3, bonusMs: 2000 },
-  pypy3: { multiplier: 3, bonusMs: 2000 },
-  kotlin: { multiplier: 2, bonusMs: 1000 },
-};
-
+> = Object.fromEntries(
+  ACTIVE_LANGUAGES.filter(
+    (profile) => profile.timeMultiplier !== 1 || profile.timeBonusMs !== 0,
+  ).map((profile) => [
+    profile.id,
+    { multiplier: profile.timeMultiplier, bonusMs: profile.timeBonusMs },
+  ]),
+);
 export const LANGUAGE_MEMORY_ADJUSTMENTS: Partial<
   Record<JudgeLanguage, { multiplier: number; bonusMb: number }>
-> = {
-  java8: { multiplier: 2, bonusMb: 16 },
-  python311: { multiplier: 2, bonusMb: 32 },
-  python313: { multiplier: 2, bonusMb: 32 },
-  pypy3: { multiplier: 2, bonusMb: 128 },
-  kotlin: { multiplier: 2, bonusMb: 16 },
-};
+> = Object.fromEntries(
+  ACTIVE_LANGUAGES.filter(
+    (profile) => profile.memoryMultiplier !== 1 || profile.memoryBonusMb !== 0,
+  ).map((profile) => [
+    profile.id,
+    { multiplier: profile.memoryMultiplier, bonusMb: profile.memoryBonusMb },
+  ]),
+);

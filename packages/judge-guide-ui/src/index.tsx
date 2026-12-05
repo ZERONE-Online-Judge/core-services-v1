@@ -11,12 +11,15 @@ export {
 };
 export { JudgeHardwareSpecs } from "./components/JudgeHardwareSpecs.js";
 export {
-  judgeTimeBenchmark,
   estimateTimeBudget,
   type TimeComplexity,
 } from "./data/judgeTimeBenchmark.js";
-export { judgeTimeSources } from "./data/judgeTimeSources.js";
-export { judgeMemoryBenchmark } from "./data/judgeMemoryBenchmark.js";
+export { currentJudgeTimeBenchmark as judgeTimeBenchmark } from "./data/currentJudgeTimeBenchmark.js";
+export { currentJudgeTimeSources as judgeTimeSources } from "./data/currentJudgeTimeSources.js";
+export { judgeTimeBenchmark as historicalJudgeTimeBenchmark } from "./data/judgeTimeBenchmark.js";
+export { judgeTimeSources as historicalJudgeTimeSources } from "./data/judgeTimeSources.js";
+export { currentJudgeMemoryBenchmark as judgeMemoryBenchmark } from "./data/currentJudgeMemoryBenchmark.js";
+export { judgeMemoryBenchmark as historicalJudgeMemoryBenchmark } from "./data/judgeMemoryBenchmark.js";
 export { judgeInfrastructure } from "./data/judgeInfrastructure.js";
 
 /** Each service retains its page title, navigation and service-specific guide. */
@@ -30,3 +33,18 @@ export function JudgeGuideCommon() {
     </>
   );
 }
+
+export {
+  ACTIVE_LANGUAGES,
+  ACTIVE_LANGUAGE_IDS,
+  LANGUAGE_PROFILES,
+  CATALOG_ID,
+  CATALOG_DIGEST,
+  languageProfile,
+  languageLabel,
+  sourceExtension,
+  languagesForFilename,
+  inferSourceLanguage,
+  isActiveLanguage,
+  type ActiveLanguage,
+} from "./catalog.js";

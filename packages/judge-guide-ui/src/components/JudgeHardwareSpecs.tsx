@@ -6,7 +6,7 @@ export function JudgeHardwareSpecs() {
     <aside
       className="zoj-judge-guide judge-hardware-specs"
       data-zoj-judge-section="hardware"
-      data-zoj-judge-version="1.0.1"
+      data-zoj-judge-version="1.1.1"
       aria-label="현재 채점 장비와 실행 자원"
     >
       <dl>
@@ -36,11 +36,11 @@ export function JudgeHardwareSpecs() {
           </dd>
         </div>
         <div>
-          <dt>실행 자원</dt>
+          <dt>단일 실측 부모</dt>
           <dd>
-            에이전트 컨테이너{" "}
-            {infrastructure.agent_configuration.container_cpus}CPU ·{" "}
-            {infrastructure.agent_configuration.container_memory_gib}GiB /
+            부모 컨테이너{" "}
+            {infrastructure.measurement_configuration.parent_cpus}CPU ·{" "}
+            {infrastructure.measurement_configuration.parent_memory_gib}GiB /
             테스트 하나당 논리 CPU 1개
           </dd>
         </div>
