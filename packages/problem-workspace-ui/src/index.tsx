@@ -24,6 +24,14 @@ import { usePointerResize } from './usePointerResize.js';
 
 export type WorkspaceMode = 'combined' | 'problem' | 'submit';
 export { WORKSPACE_EDITOR_HEIGHT_KEY, WORKSPACE_LAYOUT_KEY } from './preferences.js';
+export {
+  StatementFontScope,
+  WorkspaceFontSizeControl,
+  useWorkspaceFontSize,
+  WORKSPACE_EDITOR_FONT_SIZE_KEY,
+  WORKSPACE_STATEMENT_FONT_SIZE_KEY,
+  type WorkspaceFontTarget,
+} from './typography.js';
 
 function keyValue(
   event: KeyboardEvent<HTMLElement>,
