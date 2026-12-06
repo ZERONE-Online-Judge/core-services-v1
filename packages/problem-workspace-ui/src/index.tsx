@@ -25,6 +25,7 @@ import { usePointerResize } from './usePointerResize.js';
 export type WorkspaceMode = 'combined' | 'problem' | 'submit';
 export { WORKSPACE_EDITOR_HEIGHT_KEY, WORKSPACE_LAYOUT_KEY } from './preferences.js';
 export {
+  StatementFontSizeProvider,
   StatementFontScope,
   WorkspaceFontSizeControl,
   useWorkspaceFontSize,

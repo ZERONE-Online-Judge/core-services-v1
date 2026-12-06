@@ -1,9 +1,17 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ElementType,
   type ReactNode,
+  type SelectHTMLAttributes,
 } from 'react';
 
 export type WorkspaceFontTarget = 'statement' | 'editor';
@@ -20,6 +28,18 @@ const listeners = {
   statement: new Set<() => void>(),
   editor: new Set<() => void>(),
 };
+
+const StatementFontSizeContext = createContext<{
+  defaultFontSize: number | null;
+  reportDefaultFontSize: (value: number) => void;
+} | null>(null);
+
+/** Connect one statement's measured responsive type to its nearby control. */
+export function StatementFontSizeProvider({ children }: { children: ReactNode }) {
+  const [defaultFontSize, reportDefaultFontSize] = useState<number | null>(null);
+  const value = useMemo(() => ({ defaultFontSize, reportDefaultFontSize }), [defaultFontSize]);
+  return <StatementFontSizeContext.Provider value={value}>{children}</StatementFontSizeContext.Provider>;
+}
 
 function normalize(target: WorkspaceFontTarget, value: unknown): number | null {
   const setting = configuration[target];
@@ -83,29 +103,33 @@ export function WorkspaceFontSizeControl({
   label = configuration[target].label,
   className = '',
   disabled = false,
+  SelectComponent = 'select',
 }: {
   target: WorkspaceFontTarget;
   label?: string;
   className?: string;
   disabled?: boolean;
+  SelectComponent?: ElementType<SelectHTMLAttributes<HTMLSelectElement>, 'select'>;
 }) {
   const { fontSize, setFontSize, reset, min, max } = useWorkspaceFontSize(target);
+  const statementMetrics = useContext(StatementFontSizeContext);
+  const measuredDefault = statementMetrics?.defaultFontSize;
   const id = useId();
   return (
-    <div className={`zoj-workspace-font-control ${className}`} role="group" aria-label={`${label} 크기`}>
+    <div className={`zoj-workspace-font-control ${className}`} data-font-target={target} role="group" aria-label={`${label} 크기`}>
       <label htmlFor={id}>{label}</label>
-      <select
+      <SelectComponent
         id={id}
         aria-label={`${label} 크기`}
         disabled={disabled}
         value={fontSize ?? ''}
         onChange={(event) => setFontSize(event.currentTarget.value === '' ? null : Number(event.currentTarget.value))}
       >
-        {target === 'statement' && <option value="">기본</option>}
+        {target === 'statement' && <option value="" hidden>{measuredDefault == null ? '—' : `${measuredDefault}px`}</option>}
         {Array.from({ length: max - min + 1 }, (_, index) => min + index).map((value) => (
           <option key={value} value={value}>{value}px</option>
         ))}
-      </select>
+      </SelectComponent>
       <button
         type="button"
         title="기본 글자 크기로 되돌리기"
@@ -124,9 +148,40 @@ export function WorkspaceFontSizeControl({
 /** Only statement text is scaled; navigation, metadata and the editor stay independent. */
 export function StatementFontScope({ children, className = '' }: { children: ReactNode; className?: string }) {
   const { fontSize } = useWorkspaceFontSize('statement');
+  const root = useRef<HTMLDivElement>(null);
+  const reportDefaultFontSize = useContext(StatementFontSizeContext)?.reportDefaultFontSize;
+  useLayoutEffect(() => {
+    const node = root.current;
+    if (!node || !reportDefaultFontSize || fontSize !== null) return;
+    let lastMeasured: number | null = null;
+    const measure = () => {
+      // Read the body inside this scope, never another preview or the wrapper's
+      // inherited size. Measurement only reports a label; it does not style text.
+      const statement = node.querySelector<HTMLElement>('.zoj-statement');
+      if (!statement) return;
+      const value = Number.parseFloat(window.getComputedStyle(statement).fontSize);
+      if (!Number.isFinite(value) || value <= 0) return;
+      const measured = Number(value.toFixed(3));
+      if (lastMeasured === measured) return;
+      lastMeasured = measured;
+      reportDefaultFontSize(measured);
+    };
+    measure();
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    resize?.observe(node);
+    const mutation = typeof MutationObserver === 'undefined' ? null : new MutationObserver(measure);
+    mutation?.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    window.addEventListener('resize', measure);
+    return () => {
+      resize?.disconnect();
+      mutation?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [fontSize, reportDefaultFontSize]);
   const style = fontSize === null ? undefined : { '--zoj-statement-font-size': `${fontSize}px` } as CSSProperties;
   return (
     <div
+      ref={root}
       className={`zoj-statement-typography ${className}`}
       data-custom-font={fontSize === null ? undefined : 'true'}
       style={style}

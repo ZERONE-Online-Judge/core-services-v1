@@ -4,12 +4,14 @@ const { JSDOM } = require('jsdom');
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://workspace.test/' });
 global.window = dom.window;
 global.document = dom.window.document;
+global.MutationObserver = dom.window.MutationObserver;
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const React = require('react');
 const { act } = React;
 const { createRoot } = require('react-dom/client');
 const {
   StatementFontScope,
+  StatementFontSizeProvider,
   WorkspaceFontSizeControl,
   useWorkspaceFontSize,
   WORKSPACE_EDITOR_FONT_SIZE_KEY,
@@ -17,21 +19,34 @@ const {
 } = require('../dist/cjs');
 const h = React.createElement;
 let root, originalGet, originalSet;
+const resizeObservers = new Set();
+global.ResizeObserver = class {
+  constructor(callback) { this.callback = callback; resizeObservers.add(this); }
+  observe() {}
+  disconnect() { resizeObservers.delete(this); }
+};
 
 function ConnectedEditor() {
   const { fontSize } = useWorkspaceFontSize('editor');
   return h('textarea', { 'aria-label': 'source', defaultValue: 'unsaved source', style: { fontSize: `${fontSize}px` } });
 }
 function view(key = 'one') {
-  return h('section', { key },
+  return h(StatementFontSizeProvider, { key }, h('section', null,
     h(WorkspaceFontSizeControl, { target: 'statement' }),
     h(WorkspaceFontSizeControl, { target: 'editor' }),
     h(StatementFontScope, null,
       h('article', { className: 'practice-detail-document' },
-        h('div', { className: 'zoj-statement' }, '문제 지문'))),
-    h(ConnectedEditor));
+        h('div', { className: 'zoj-statement', style: { fontSize: '18px' } }, '문제 지문'))),
+    h(ConnectedEditor)));
 }
 function select(target) { return document.querySelector(`[aria-label="${target === 'statement' ? '지문' : '코드'} 글자 크기"] select`) || document.querySelector(`select[aria-label="${target === 'statement' ? '지문' : '코드'} 글자 크기"]`); }
+function selectedLabel(element = select('statement')) { return element.selectedOptions[0].textContent; }
+async function responsiveSize(value) {
+  await act(() => {
+    document.querySelector('.zoj-statement').style.fontSize = `${value}px`;
+    window.dispatchEvent(new window.Event('resize'));
+  });
+}
 async function choose(target, value) {
   await act(() => {
     const element = select(target);
@@ -62,6 +77,7 @@ after(() => dom.window.close());
 test('statement and editor controls change independently without replacing an unsaved editor', async () => {
   await act(() => root.render(view()));
   assert.equal(select('statement').value, '');
+  assert.equal(selectedLabel(), '18px');
   assert.equal(select('editor').value, '14');
   assert.equal(scope().hasAttribute('data-custom-font'), false);
   const source = document.querySelector('textarea');
@@ -143,4 +159,89 @@ test('malformed and out-of-range preferences cannot produce invalid text sizes',
   const labels = [...document.querySelectorAll('.zoj-workspace-font-control label')];
   assert.equal(new Set(labels.map((label) => label.htmlFor)).size, 2);
   assert.ok(labels.every((label) => document.getElementById(label.htmlFor)?.tagName === 'SELECT'));
+});
+
+test('the default label follows measured responsive text without creating a fixed preference', async () => {
+  await act(() => root.render(view()));
+  assert.equal(selectedLabel(), '18px');
+  assert.equal(select('statement').querySelector('option[value=""]').hidden, true);
+  assert.ok([...select('statement').options].every((option) => !option.textContent.includes('기본')));
+  await responsiveSize(17.075);
+  assert.equal(selectedLabel(), '17.075px');
+  assert.equal(select('statement').value, '');
+  assert.equal(scope().hasAttribute('data-custom-font'), false);
+  assert.equal(window.localStorage.getItem(WORKSPACE_STATEMENT_FONT_SIZE_KEY), null);
+  await responsiveSize(16);
+  assert.equal(selectedLabel(), '16px');
+  assert.equal(select('editor').value, '14');
+});
+
+test('explicitly selecting the default number stays fixed until reset restores responsive measurements', async () => {
+  await act(() => root.render(view()));
+  const source = document.querySelector('textarea'); source.value = 'retain source';
+  await choose('statement', 18);
+  assert.equal(select('statement').value, '18');
+  assert.equal(scope().style.getPropertyValue('--zoj-statement-font-size'), '18px');
+  await responsiveSize(16);
+  assert.equal(selectedLabel(), '18px');
+  assert.equal(select('statement').value, '18');
+  assert.equal(JSON.parse(window.localStorage.getItem(WORKSPACE_STATEMENT_FONT_SIZE_KEY)), 18);
+  await act(() => document.querySelector('[aria-label="지문 글자 크기 기본값으로"]').click());
+  assert.equal(select('statement').value, '');
+  assert.equal(selectedLabel(), '16px');
+  assert.equal(scope().hasAttribute('data-custom-font'), false);
+  await responsiveSize(17.075);
+  assert.equal(selectedLabel(), '17.075px');
+  assert.equal(document.querySelector('textarea'), source);
+  assert.equal(source.value, 'retain source');
+  assert.equal(select('editor').value, '14');
+});
+
+test('providers measure their own statement and ignore wrapper inheritance or other previews', async () => {
+  const preview = (id, size) => h(StatementFontSizeProvider, { key: id }, h('section', { 'data-preview': id, style: { fontSize: '9px' } },
+    h(WorkspaceFontSizeControl, { target: 'statement' }),
+    h(StatementFontScope, null, h('div', { className: 'zoj-statement', style: { fontSize: `${size}px` } }, id))));
+  await act(() => root.render(h(React.Fragment, null, preview('one', 18), preview('two', 15))));
+  const controls = [...document.querySelectorAll('select')];
+  assert.equal(selectedLabel(controls[0]), '18px');
+  assert.equal(selectedLabel(controls[1]), '15px');
+  assert.equal(resizeObservers.size, 2);
+  await act(() => {
+    document.querySelector('[data-preview="one"] .zoj-statement').style.fontSize = '16px';
+    for (const observer of resizeObservers) observer.callback();
+  });
+  assert.equal(selectedLabel(controls[0]), '16px');
+  assert.equal(selectedLabel(controls[1]), '15px');
+  assert.equal(window.localStorage.getItem(WORKSPACE_STATEMENT_FONT_SIZE_KEY), null);
+});
+
+test('a late statement mount reports its real body size before using the responsive default', async () => {
+  const lateView = (loaded) => h(StatementFontSizeProvider, null,
+    h(WorkspaceFontSizeControl, { target: 'statement' }),
+    h(StatementFontScope, null, loaded ? h('div', { className: 'zoj-statement', style: { fontSize: '17.075px' } }, '지문') : null));
+  await act(() => root.render(lateView(false)));
+  assert.equal(selectedLabel(), '—');
+  await act(async () => { root.render(lateView(true)); await Promise.resolve(); });
+  assert.equal(selectedLabel(), '17.075px');
+  assert.equal(select('statement').value, '');
+  assert.equal(scope().hasAttribute('data-custom-font'), false);
+});
+
+test('a supplied platform select keeps the same numeric options and preference behavior', async () => {
+  const received = [];
+  function PlatformSelect(props) {
+    received.push(props);
+    return h('select', { ...props, className: 'zoj-select', 'data-platform-template': 'true' });
+  }
+  await act(() => root.render(h(StatementFontSizeProvider, null,
+    h(WorkspaceFontSizeControl, { target: 'statement', SelectComponent: PlatformSelect }),
+    h(StatementFontScope, null, h('div', { className: 'zoj-statement', style: { fontSize: '18px' } }, '지문')))));
+  assert.equal(select('statement').dataset.platformTemplate, 'true');
+  assert.equal(selectedLabel(), '18px');
+  assert.equal(select('statement').querySelector('option[value=""]').hidden, true);
+  assert.deepEqual([...select('statement').options].filter((option) => !option.hidden).map((option) => Number(option.value)), Array.from({ length: 17 }, (_, index) => 12 + index));
+  await choose('statement', 18);
+  assert.equal(scope().style.getPropertyValue('--zoj-statement-font-size'), '18px');
+  assert.equal(received.at(-1).value, 18);
+  assert.equal(select('statement').getAttribute('aria-label'), '지문 글자 크기');
 });

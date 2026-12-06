@@ -105,7 +105,13 @@
 
 .zoj-workspace-font-control { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; min-height: 34px; color: #65718a; font-size: 12px; line-height: 1.4; white-space: nowrap; }
 .zoj-workspace-font-control > label { font: inherit; }
-.zoj-workspace-font-control > select { min-height: 34px; width: 76px; padding: 5px 7px; border: 1px solid #dce1ec; border-radius: 7px; background: #fff; color: #35435d; font: inherit; font-variant-numeric: tabular-nums; }
+.zoj-workspace-font-control > select { min-height: 34px; width: 76px; padding: 5px 7px; border: 1px solid #dce1ec; border-radius: 7px; background-color: #fff; color: #35435d; font: inherit; font-variant-numeric: tabular-nums; }
+.zoj-workspace-font-control[data-font-target='statement'] > select { width: auto; min-width: 96px; }
+.zoj-workspace-font-control > select.zoj-select { min-height: 38px; padding-right: 32px; background-position: right 7px center; }
+@media (max-width: 767px) {
+  .zoj-workspace-font-control > select.zoj-select { min-height: 44px; }
+  .zoj-workspace-font-control[data-font-target='statement'] > select.zoj-select { min-width: 116px; }
+}
 .zoj-workspace-font-control > button { display: grid; place-items: center; width: 30px; min-height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #65718a; cursor: pointer; }
 .zoj-workspace-font-control > button:hover { background: #f0effa; color: #5142df; }
 .zoj-workspace-font-control > button:disabled { opacity: .4; cursor: default; }
