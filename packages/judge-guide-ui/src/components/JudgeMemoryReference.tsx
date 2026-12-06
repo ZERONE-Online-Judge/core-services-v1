@@ -167,7 +167,7 @@ export default function JudgeMemoryReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="memory"
-      data-zoj-judge-version="1.1.2"
+      data-zoj-judge-version="1.1.3"
     >
       <JudgeMemoryReferenceContent />
     </div>

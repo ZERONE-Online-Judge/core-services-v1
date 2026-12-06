@@ -51,10 +51,10 @@ function JudgeLanguageReferenceContent() {
                 const memory = LANGUAGE_MEMORY_ADJUSTMENTS[language.id];
                 const timeFormula = time
                   ? `기본 시간 × ${time.multiplier} + ${time.bonusMs / 1000}초`
-                  : "기본 시간 그대로";
+                  : "기본 시간";
                 const memoryFormula = memory
                   ? `기본 메모리 × ${memory.multiplier} + ${memory.bonusMb} MiB`
-                  : "기본 메모리 그대로";
+                  : "기본 메모리";
                 const exampleSeconds = time
                   ? exampleBaseSeconds * time.multiplier + time.bonusMs / 1000
                   : exampleBaseSeconds;
@@ -119,7 +119,7 @@ export default function JudgeLanguageReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="languages"
-      data-zoj-judge-version="1.1.2"
+      data-zoj-judge-version="1.1.3"
     >
       <JudgeLanguageReferenceContent />
     </div>
