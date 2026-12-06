@@ -4,9 +4,15 @@
   align-items: stretch;
   isolation: isolate;
 }
-.zoj-workspace-pane { min-width: 0; }
+.zoj-workspace-pane { min-width: 0; box-sizing: border-box; }
 .zoj-workspace-pane[hidden],
 .zoj-workspace-separator[hidden] { display: none !important; }
+.zoj-resizable-workspace[data-mode='combined'][data-stacked='false'] > .zoj-workspace-statement {
+  padding-inline-end: 16px;
+}
+.zoj-resizable-workspace[data-mode='combined'][data-stacked='false'] > .zoj-workspace-code {
+  padding-inline-start: 16px;
+}
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='true'] > .zoj-workspace-statement {
   /* Consumers may align other grid items to start. Keep this scroll pane
      inside its fixed row, including positioned math and image content. */
@@ -16,6 +22,10 @@
   overflow: auto;
   overscroll-behavior: contain;
   contain: paint;
+  padding-block-end: 16px;
+}
+.zoj-resizable-workspace[data-mode='combined'][data-stacked='true'] > .zoj-workspace-code {
+  padding-block-start: 16px;
 }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='false'] > .zoj-workspace-code > * {
   min-height: 100%;
