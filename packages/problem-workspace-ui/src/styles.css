@@ -8,9 +8,14 @@
 .zoj-workspace-pane[hidden],
 .zoj-workspace-separator[hidden] { display: none !important; }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='true'] > .zoj-workspace-statement {
+  /* Consumers may align other grid items to start. Keep this scroll pane
+     inside its fixed row, including positioned math and image content. */
+  align-self: stretch;
+  position: relative;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  contain: paint;
 }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='false'] > .zoj-workspace-code > * {
   min-height: 100%;
