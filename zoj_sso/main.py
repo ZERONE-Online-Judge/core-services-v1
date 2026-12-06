@@ -1899,16 +1899,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             fail(404, "mail_not_found", "발송 내역을 찾을 수 없습니다.")
         return envelope(receipt)
 
-    def find_account(column: str, value: str):
+    def find_account(column: str, value: str, *, client: str):
         with connect(settings.database_path) as db:
+            # Keep the directory identity and live grants in one read snapshot.
+            # The signed Editor bridge uses Contest's service credential; other
+            # clients must not receive unrelated service-wide permissions.
+            db.execute("BEGIN")
             row = db.execute(f"SELECT * FROM accounts WHERE {column} = ?", (value,)).fetchone()
             if not row and column == "email" and (account_id := admin_identity.alias_account_id(db, value)):
                 row = existing_account(db, account_id)
             if not row:
                 account_missing()
-            return envelope({**account_data(row, master_email, avatar_origin=settings.public_origin), "can_access_admin": admin_identity.can_access_admin(db, row, master_email),
-                             "membership_email": row["membership_email"] or row["email"],
-                             "suspended": row["suspended_at"] is not None})
+            result = {**account_data(row, master_email, avatar_origin=settings.public_origin), "can_access_admin": admin_identity.can_access_admin(db, row, master_email),
+                      "membership_email": row["membership_email"] or row["email"],
+                      "suspended": row["suspended_at"] is not None}
+            if client == "contest":
+                permissions = admin_identity.account_permissions(db, row, master_email) if row["handle"] and row["suspended_at"] is None else []
+                result["permissions"] = [permission for permission in permissions if permission.startswith("contest.")]
+            return envelope(result)
 
     @app.post("/api/services/{client}/accounts/by-email")
     def service_lookup_email(client: str, payload: EmailLookup, request: Request):
@@ -1917,7 +1925,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             value = email_address(payload.email)
         except ValueError:
             account_missing()
-        return find_account("email", value)
+        return find_account("email", value, client=client)
 
     @app.post("/api/services/{client}/accounts/by-handle")
     def service_lookup_handle(client: str, payload: HandleLookup, request: Request):
@@ -1926,12 +1934,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             value = normalize_handle(payload.handle)
         except ValueError:
             account_missing()
-        return find_account("handle", value)
+        return find_account("handle", value, client=client)
 
     @app.post("/api/services/{client}/accounts/{account_id}")
     def service_lookup_account(client: str, account_id: str, request: Request):
         require_client(client, request)
-        return find_account("account_id", account_id)
+        return find_account("account_id", account_id, client=client)
 
     return app
 
