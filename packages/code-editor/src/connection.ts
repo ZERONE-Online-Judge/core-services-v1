@@ -208,7 +208,7 @@ export class LanguageServiceConnection {
     if (this.disposed || generation !== this.generation) return;
     const result = await this.rpc('initialize', {
       processId: null,
-      clientInfo: { name: 'ZOJ code editor', version: '1.1.1' },
+      clientInfo: { name: 'ZOJ code editor', version: '1.1.2' },
       rootUri: session.documentUri.slice(0, session.documentUri.lastIndexOf('/')),
       capabilities: {
         general: { positionEncodings: ['utf-16'] },
@@ -350,7 +350,7 @@ export class LanguageServiceConnection {
         const value = this.pending.get(id); if (!value) return;
         this.pending.delete(id); clearTimeout(value.timer); value.cancel?.dispose(); resolve(undefined);
       };
-      const pending: Pending = { resolve, timer: setTimeout(() => { this.notify('$/cancelRequest', { id }); finish(); }, this.options.requestTimeoutMs ?? (method === 'initialize' ? 60_000 : 10_000)) };
+      const pending: Pending = { resolve, timer: setTimeout(() => { this.notify('$/cancelRequest', { id }); finish(); }, this.options.requestTimeoutMs ?? (method === 'initialize' ? 60_000 : method === 'textDocument/diagnostic' ? 25_000 : 10_000)) };
       this.pending.set(id, pending);
       if (token) pending.cancel = token.onCancellationRequested(() => { this.notify('$/cancelRequest', { id }); finish(); });
       if (!this.send({ jsonrpc: '2.0', id, method, params })) finish();
