@@ -24,3 +24,8 @@ test('ordinary symbols, Unicode and qualified names remain usable', () => {
   assert.equal(completionInsertion({ kind: 2, label: '함수()', insertText: '함수()' }), '함수');
   assert.equal(completionInsertion({ kind: 3, label: 'r#type()', filterText: 'r#type' }), 'r#type');
 });
+
+
+test('Rust macro completion keeps the macro name without inserting a snippet', () => {
+  assert.equal(completionInsertion({label:'println!(…)',kind:3,insertText:'println!(${1:format})',insertTextFormat:2}), 'println!');
+});

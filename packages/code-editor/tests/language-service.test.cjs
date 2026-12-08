@@ -241,3 +241,22 @@ test('pull diagnostics are bound to the exact current model and clear after a co
   assert.equal(f.diagnostics.at(-1).version, 2); assert.deepEqual(f.diagnostics.at(-1).diagnostics, []);
   client.dispose();
 });
+
+
+test('deferred completion resolves its opaque item without exposing it or duplicating a typed prefix', async () => {
+  const m = monacoFixture(), f = fixture({source: 'coor'});
+  f.model.getWordUntilPosition = () => ({ startColumn: 1, endColumn: 5 });
+  const service = attachLanguageService(m.api, f.editor, f.binding, () => {}, f.transport); await pause();
+  try {
+    const query = m.providers.completion.provideCompletionItems(f.model, {lineNumber: 1, column: 5}, {triggerKind: 0});
+    const raw = {label:'coordinate',kind:6,textEdit:{newText:'',insert:{start:{line:0,character:4},end:{line:0,character:4}},replace:{start:{line:0,character:4},end:{line:0,character:4}}},data:{KotlinCompletionItemKey:1}};
+    f.sockets[0].message({jsonrpc:'2.0',id:f.sockets[0].sent.at(-1).id,result:[raw]});
+    const item = (await query).suggestions[0]; assert.equal(item.insertText,'coordinate');assert.equal(item.range.startColumn,1);assert.equal(item.data,undefined);
+    const resolving = m.providers.completion.resolveCompletionItem(item);
+    const request=f.sockets[0].sent.at(-1);assert.equal(request.method,'completionItem/resolve');assert.deepEqual(request.params,raw);
+    f.sockets[0].message({jsonrpc:'2.0',id:request.id,result:{...raw,textEdit:{newText:'coordinate',range:{start:{line:0,character:0},end:{line:0,character:4}}}}});
+    const resolved=await resolving;assert.equal(resolved.insertText,'coordinate');assert.equal(resolved.range.startColumn,1);
+    f.setSource('changed');const count=f.sockets[0].sent.length;
+    await m.providers.completion.resolveCompletionItem(item);assert.equal(f.sockets[0].sent.length,count);
+  } finally {service.dispose();}
+});

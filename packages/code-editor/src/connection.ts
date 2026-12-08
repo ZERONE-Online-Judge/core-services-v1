@@ -208,7 +208,7 @@ export class LanguageServiceConnection {
     if (this.disposed || generation !== this.generation) return;
     const result = await this.rpc('initialize', {
       processId: null,
-      clientInfo: { name: 'ZOJ code editor', version: '1.1.0' },
+      clientInfo: { name: 'ZOJ code editor', version: '1.1.1' },
       rootUri: session.documentUri.slice(0, session.documentUri.lastIndexOf('/')),
       capabilities: {
         general: { positionEncodings: ['utf-16'] },
@@ -337,7 +337,7 @@ export class LanguageServiceConnection {
     this.flush();
     if (!this.connected()) return undefined;
     const generation = this.generation, version = this.model.getVersionId();
-    const result = await this.rpc(method, { ...params, textDocument: { uri: this.session!.documentUri } }, token);
+    const result = await this.rpc(method, method === 'completionItem/resolve' ? params : { ...params, textDocument: { uri: this.session!.documentUri } }, token);
     return !this.disposed && this.connected() && generation === this.generation && version === this.model.getVersionId() ? result : undefined;
   }
 

@@ -5,6 +5,9 @@ import type { CodeEditorInstance, LanguageServiceBinding, LanguageServiceStatusV
 type Json = Record<string, unknown>;
 type Registry = { clients: Map<SourceModel, LanguageServiceConnection>; languages: Map<string, { count: number; dispose: () => void }> };
 const registries = new WeakMap<MonacoApi, Registry>();
+const completionBindings = new WeakMap<Monaco.languages.CompletionItem, {
+  client: LanguageServiceConnection; model: SourceModel; at: Monaco.Position; version: number; raw: Json;
+}>();
 
 export function safeMarkdown(value: unknown): Monaco.IMarkdownString | undefined {
   let text = '';
@@ -49,17 +52,21 @@ export function completionInsertion(item: Json): string | undefined {
     for (const value of [item.filterText, text, item.label]) {
       if (typeof value !== 'string') continue;
       const name = value.split('(', 1)[0].trim();
-      if (/^(?:r#)?[\p{ID_Start}_$@][\p{ID_Continue}$@]*(?:(?:\.|::)(?:r#)?[\p{ID_Start}_$@][\p{ID_Continue}$@]*)*$/u.test(name)) return name;
+      if (/^(?:r#)?[\p{ID_Start}_$@][\p{ID_Continue}$@]*(?:(?:\.|::)(?:r#)?[\p{ID_Start}_$@][\p{ID_Continue}$@]*)*!?$/u.test(name)) return name;
     }
     return undefined;
   }
   // A server that ignores snippetSupport=false must still not paste placeholders
   // or multi-line example templates into a participant's source.
+  if (text === '' && record(item.data)) {
+    const fallback = typeof item.filterText === 'string' ? item.filterText : item.label;
+    return /^[\p{ID_Start}_$@][\p{ID_Continue}$@]*!?$/u.test(fallback) ? fallback : undefined;
+  }
   if (item.insertTextFormat === 2 || /[\r\n]|\$(?:\{|[0-9])/.test(text)) return undefined;
   return text;
 }
 
-function completions(api: MonacoApi, model: SourceModel, at: Monaco.Position, value: unknown): Monaco.languages.CompletionList | undefined {
+function completions(api: MonacoApi, model: SourceModel, at: Monaco.Position, value: unknown, client?: LanguageServiceConnection): Monaco.languages.CompletionList | undefined {
   const items = Array.isArray(value) ? value : record(value) && Array.isArray(value.items) ? value.items : undefined;
   if (!items) return undefined;
   const word = model.getWordUntilPosition(at);
@@ -71,7 +78,7 @@ function completions(api: MonacoApi, model: SourceModel, at: Monaco.Position, va
     const insertText = completionInsertion(item);
     if (insertText === undefined) continue;
     let range: Monaco.IRange | Monaco.languages.CompletionItemRanges = fallback;
-    if (edit) {
+    if (edit && !(edit.newText === '' && record(item.data))) {
       if (edit.range !== undefined) {
         const converted = modelRange(edit.range, model); if (!converted) continue; range = converted;
       } else {
@@ -93,6 +100,7 @@ function completions(api: MonacoApi, model: SourceModel, at: Monaco.Position, va
       suggestion.additionalTextEdits = edits;
     }
     // Intentionally omit command/data/URI and any server-provided executable action.
+    if (client) completionBindings.set(suggestion, { client, model, at, version: model.getVersionId(), raw: item });
     suggestions.push(suggestion);
   }
   return { suggestions, incomplete: record(value) && value.isIncomplete === true };
@@ -111,7 +119,15 @@ function register(api: MonacoApi, registry: Registry, language: string) {
         triggerKind: context.triggerKind === 0 ? 1 : context.triggerKind === 1 ? 2 : 3,
         ...(context.triggerCharacter ? { triggerCharacter: context.triggerCharacter } : {}),
       } }, token);
-      return completions(api, model, at, result);
+      return completions(api, model, at, result, client);
+    },
+    async resolveCompletionItem(item, token) {
+      const binding = completionBindings.get(item);
+      if (!binding || binding.model.isDisposed() || binding.model.getVersionId() !== binding.version || lookup(binding.model) !== binding.client) return item;
+      const result = await binding.client.request('completionItem/resolve', binding.raw, token);
+      if (!record(result) || binding.model.isDisposed() || binding.model.getVersionId() !== binding.version || lookup(binding.model) !== binding.client) return item;
+      const converted = completions(api, binding.model, binding.at, [{ ...binding.raw, ...result }], binding.client)?.suggestions[0];
+      return converted ? { ...item, ...converted } : item;
     },
   }));
   providers.push(api.languages.registerHoverProvider(language, {
