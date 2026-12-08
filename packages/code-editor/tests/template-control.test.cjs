@@ -5,31 +5,43 @@ const { createRoot } = require('react-dom/client');
 const { JSDOM } = require('jsdom');
 const { SubmissionTemplateControl, submissionTemplate, useEditorOverflowWidgets } = require('../dist/cjs/index.js');
 
-test('templates require explicit replacement, preserve a draft and invalidate stale confirmation', async () => {
+function Dialog({ title, children, footer, onClose }) {
+  return React.createElement('section', { role: 'dialog', 'aria-label': title },
+    React.createElement('button', { onClick: onClose }, '닫기'), children, footer);
+}
+function Button({ tone, ...props }) { return React.createElement('button', props); }
+
+test('templates confirm in a modal, preserve drafts and obey live contest policy', async () => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost/' });
   Object.assign(global, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
-  let value = 'my draft', profileId = 'cpp17', contextKey = 'problem-one';
+  let value = 'my draft', profileId = 'cpp17', contextKey = 'problem-one', allowedKinds;
   const root = createRoot(document.getElementById('app'));
   const render = () => root.render(React.createElement(SubmissionTemplateControl, {
-    profileId, contextKey, identityKey: 'account-one', value, SelectComponent: 'select', onChange(next) { value = next; render(); },
+    profileId, contextKey, allowedKinds, identityKey: 'account-one', value, SelectComponent: 'select',
+    ModalComponent: Dialog, ButtonComponent: Button, onChange(next) { value = next; render(); },
   }));
-  const click = async (label) => React.act(async () => [...document.querySelectorAll('button')].find(x => x.textContent === label).click());
+  const click = async label => React.act(async () => [...document.querySelectorAll('button')].find(x => x.textContent === label).click());
   try {
     await React.act(async () => render());
     const select = document.querySelector('select');
     await React.act(async () => { select.value = 'fast'; select.dispatchEvent(new window.Event('change', { bubbles: true })); });
     assert.equal(value, 'my draft');
-    await click('적용'); assert.ok(document.querySelector('[role="alert"]')); assert.equal(value, 'my draft');
-    await click('교체'); assert.equal(value, submissionTemplate('cpp17', 'fast'));
-    await click('적용 취소'); assert.equal(value, 'my draft');
-    await click('적용'); value = 'new typed draft'; await React.act(async () => render());
-    assert.equal(document.querySelector('[role="alert"]'), null);
-    await click('적용'); contextKey = 'problem-two'; await React.act(async () => render());
-    assert.equal(document.querySelector('[role="alert"]'), null); assert.equal(value, 'new typed draft');
-    value = ''; await React.act(async () => render()); await click('적용');
-    assert.equal(value, submissionTemplate('cpp17', 'fast'));
-    profileId = 'python313'; await React.act(async () => render());
+    await click('적용'); assert.ok(document.querySelector('[role="dialog"]')); assert.equal(document.querySelector('[role="alert"]'), null);
+    await click('유지'); assert.equal(value, 'my draft'); assert.equal(document.querySelector('[role="dialog"]'), null);
+    await click('적용'); await click('교체'); assert.equal(value, submissionTemplate('cpp17', 'fast'));
     assert.equal([...document.querySelectorAll('button')].some(x => x.textContent === '적용 취소'), false);
+    value = 'typed source'; await React.act(async () => render()); await click('적용');
+    value = 'new typed source'; await React.act(async () => render()); assert.equal(document.querySelector('[role="dialog"]'), null);
+    await click('적용'); contextKey = 'problem-two'; await React.act(async () => render()); assert.equal(document.querySelector('[role="dialog"]'), null);
+    await click('적용'); allowedKinds = ['basic']; await React.act(async () => render());
+    assert.equal(document.querySelector('[role="dialog"]'), null); assert.equal(document.querySelector('select').value, 'basic');
+    assert.deepEqual([...document.querySelectorAll('option')].map(x => x.value), ['basic']);
+    value = ''; await React.act(async () => render()); await click('적용'); assert.equal(value, submissionTemplate('cpp17', 'basic'));
+    allowedKinds = ['fast']; await React.act(async () => render());
+    assert.equal(document.querySelector('select').value, 'fast');
+    allowedKinds = []; await React.act(async () => render()); assert.equal(document.querySelector('select'), null);
+    assert.equal(document.querySelector('button'), null); assert.equal(value, submissionTemplate('cpp17', 'basic'));
+    allowedKinds = ['basic','fast']; await React.act(async () => render()); assert.equal(document.querySelector('select').value, 'fast');
   } finally {
     await React.act(async () => root.unmount()); dom.window.close();
     for (const key of ['window', 'document', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT']) delete global[key];

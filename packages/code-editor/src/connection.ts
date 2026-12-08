@@ -208,7 +208,7 @@ export class LanguageServiceConnection {
     if (this.disposed || generation !== this.generation) return;
     const result = await this.rpc('initialize', {
       processId: null,
-      clientInfo: { name: 'ZOJ code editor', version: '1.1.2' },
+      clientInfo: { name: 'ZOJ code editor', version: '1.2.0' },
       rootUri: session.documentUri.slice(0, session.documentUri.lastIndexOf('/')),
       capabilities: {
         general: { positionEncodings: ['utf-16'] },

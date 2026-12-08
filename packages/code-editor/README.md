@@ -31,8 +31,11 @@ Unsupported or unprovisioned profiles show a small status instead of a fake chec
 
 
 Starter code is an explicit control, separate from completion. Applications pass
-ZOJ's shared Select. Selecting a kind never replaces source; nonempty source
-requires confirmation and the exact applied source can be undone until edited.
+ZOJ's shared Select, ModalDialog and ModalButton as component adapters. Selecting
+a kind never replaces source; nonempty source requires modal confirmation.
+There is no separate undo button. Optional allowedKinds filters the available
+starters; an empty list hides the control and policy changes invalidate pending
+confirmation without altering the draft.
 Only the last starter choice is stored, scoped by identity and language profile.
 
 Function completion inserts the symbol only; argument information stays in
