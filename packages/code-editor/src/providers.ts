@@ -35,6 +35,30 @@ export function modelRange(value: unknown, model: SourceModel): Monaco.IRange | 
 
 const completionKinds = ['Text', 'Method', 'Function', 'Constructor', 'Field', 'Variable', 'Class', 'Interface', 'Module', 'Property', 'Unit', 'Value', 'Enum', 'Keyword', 'Snippet', 'Color', 'File', 'Reference', 'Folder', 'EnumMember', 'Constant', 'Struct', 'Event', 'Operator', 'TypeParameter'] as const;
 
+/** Completion inserts a symbol, never a sample program or argument declaration. */
+export function completionInsertion(item: Json): string | undefined {
+  if (item.kind === 15 || typeof item.label !== 'string') return undefined;
+  const edit = record(item.textEdit) ? item.textEdit : undefined;
+  const text = edit && typeof edit.newText === 'string' ? edit.newText
+    : typeof item.insertText === 'string' ? item.insertText : item.label;
+  if (text.length > 131_072) return undefined;
+  const callable = item.kind === 2 || item.kind === 3 || item.kind === 4;
+  if (callable) {
+    // Server snippets may carry C parameter types (e.g. scanf's format), Java
+    // argument names or a complete example. Keep only the selected callable.
+    for (const value of [item.filterText, text, item.label]) {
+      if (typeof value !== 'string') continue;
+      const name = value.split('(', 1)[0].trim();
+      if (/^(?:r#)?[\p{ID_Start}_$@][\p{ID_Continue}$@]*(?:(?:\.|::)(?:r#)?[\p{ID_Start}_$@][\p{ID_Continue}$@]*)*$/u.test(name)) return name;
+    }
+    return undefined;
+  }
+  // A server that ignores snippetSupport=false must still not paste placeholders
+  // or multi-line example templates into a participant's source.
+  if (item.insertTextFormat === 2 || /[\r\n]|\$(?:\{|[0-9])/.test(text)) return undefined;
+  return text;
+}
+
 function completions(api: MonacoApi, model: SourceModel, at: Monaco.Position, value: unknown): Monaco.languages.CompletionList | undefined {
   const items = Array.isArray(value) ? value : record(value) && Array.isArray(value.items) ? value.items : undefined;
   if (!items) return undefined;
@@ -44,8 +68,8 @@ function completions(api: MonacoApi, model: SourceModel, at: Monaco.Position, va
   for (const item of items.slice(0, 256)) {
     if (!record(item) || typeof item.label !== 'string' || item.label.length > 4096) continue;
     const edit = record(item.textEdit) ? item.textEdit : undefined;
-    const insertText = edit && typeof edit.newText === 'string' ? edit.newText : typeof item.insertText === 'string' ? item.insertText : item.label;
-    if (insertText.length > 131_072) continue;
+    const insertText = completionInsertion(item);
+    if (insertText === undefined) continue;
     let range: Monaco.IRange | Monaco.languages.CompletionItemRanges = fallback;
     if (edit) {
       if (edit.range !== undefined) {
@@ -60,7 +84,6 @@ function completions(api: MonacoApi, model: SourceModel, at: Monaco.Position, va
     if (typeof item.detail === 'string') suggestion.detail = item.detail.slice(0, 8192);
     if (typeof item.filterText === 'string') suggestion.filterText = item.filterText.slice(0, 4096);
     if (typeof item.sortText === 'string') suggestion.sortText = item.sortText.slice(0, 4096);
-    if (item.insertTextFormat === 2) suggestion.insertTextRules = api.languages.CompletionItemInsertTextRule.InsertAsSnippet;
     suggestion.documentation = safeMarkdown(item.documentation);
     if (Array.isArray(item.additionalTextEdits)) {
       const edits = item.additionalTextEdits.slice(0, 32).flatMap((extra) => {

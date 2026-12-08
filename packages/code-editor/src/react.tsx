@@ -31,6 +31,21 @@ export function useEditorActivation() {
   return { setElement, active };
 }
 
+/** Keep suggestions and signature help outside clipped/resizable editor panes. */
+export function useEditorOverflowWidgets() {
+  const [node, setNode] = useState<HTMLDivElement>();
+  useLayoutEffect(() => {
+    const element = document.createElement('div');
+    element.className = 'zoj-editor-overlays monaco-editor vs-dark';
+    element.dataset.zojEditorOverlays = '';
+    Object.assign(element.style, { position: 'absolute', left: '0', top: '0', width: '0', height: '0', overflow: 'visible', zIndex: '1000' });
+    document.body.appendChild(element);
+    setNode(element);
+    return () => element.remove();
+  }, []);
+  return node;
+}
+
 /** App authentication is injected. This hook never reads or stores credentials. */
 export function useLanguageService(binding?: LanguageServiceBinding) {
   const [mounted, setMounted] = useState<{ editor: CodeEditorInstance; monaco: MonacoApi }>();
@@ -40,7 +55,10 @@ export function useLanguageService(binding?: LanguageServiceBinding) {
   bindingRef.current = binding;
   const identity = languageServiceIdentity(binding);
   const controller = useRef<ReturnType<typeof attachLanguageService> | undefined>(undefined);
-  const onMount = useCallback((editor: CodeEditorInstance, monaco: MonacoApi) => setMounted({ editor, monaco }), []);
+  const onMount = useCallback((editor: CodeEditorInstance, monaco: MonacoApi) => {
+    editor.updateOptions({ snippetSuggestions: 'none', suggest: { showSnippets: false }, wordBasedSuggestions: 'currentDocument' });
+    setMounted({ editor, monaco });
+  }, []);
   const onUnavailable = useCallback(() => setMounted(undefined), []);
   useLayoutEffect(() => {
     if (!mounted || !bindingRef.current || !identity) { setStatus(undefined); return; }

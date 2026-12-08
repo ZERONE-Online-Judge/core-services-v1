@@ -72,6 +72,9 @@ export class LanguageServiceConnection {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private disposables: Monaco.IDisposable[] = [];
+  private diagnosticTimer?: ReturnType<typeof setTimeout>;
+  private pullDiagnostics = false;
+  private diagnosticRunning = false;
   private changeTimer?: ReturnType<typeof setTimeout>;
   private renewTimer?: ReturnType<typeof setTimeout>;
   private leaseTimer?: ReturnType<typeof setTimeout>;
@@ -127,7 +130,7 @@ export class LanguageServiceConnection {
     const generation = ++this.generation;
     this.abort = new AbortController();
     this.report(this.attempts ? 'reconnecting' : 'connecting');
-    this.connectTimer = setTimeout(() => this.failed('unavailable', true), this.options.connectTimeoutMs ?? 15_000);
+    this.connectTimer = setTimeout(() => this.failed('unavailable', true), this.options.connectTimeoutMs ?? 65_000);
     try {
       const ticket = await this.binding.createSession({ profileId: this.binding.profileId, signal: this.abort.signal });
       if (this.disposed || generation !== this.generation) return;
@@ -176,6 +179,8 @@ export class LanguageServiceConnection {
       if (message.id !== undefined) {
         // No browser-side executeCommand, file reads, edits, or server callbacks.
         this.send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Unsupported client request' } });
+      } else if (message.method === 'zoj/diagnosticsRefresh') {
+        this.scheduleDiagnostics();
       } else if (message.method === 'textDocument/publishDiagnostics' && this.connected() && record(message.params)) {
         const params = message.params;
         if (params.uri === this.session?.documentUri && params.version === this.documentVersion &&
@@ -203,14 +208,15 @@ export class LanguageServiceConnection {
     if (this.disposed || generation !== this.generation) return;
     const result = await this.rpc('initialize', {
       processId: null,
-      clientInfo: { name: 'ZOJ code editor', version: '1.0.0' },
+      clientInfo: { name: 'ZOJ code editor', version: '1.1.0' },
       rootUri: session.documentUri.slice(0, session.documentUri.lastIndexOf('/')),
       capabilities: {
         general: { positionEncodings: ['utf-16'] },
         textDocument: {
           synchronization: { dynamicRegistration: false, didSave: false },
           publishDiagnostics: { versionSupport: true },
-          completion: { dynamicRegistration: false, completionItem: { snippetSupport: true, documentationFormat: ['plaintext'] } },
+          diagnostic: { dynamicRegistration: false, relatedDocumentSupport: false },
+          completion: { dynamicRegistration: false, completionItem: { snippetSupport: false, documentationFormat: ['plaintext'] } },
           hover: { dynamicRegistration: false, contentFormat: ['plaintext'] },
           signatureHelp: { dynamicRegistration: false, signatureInformation: { documentationFormat: ['plaintext'], parameterInformation: { labelOffsetSupport: true } } },
         },
@@ -231,6 +237,8 @@ export class LanguageServiceConnection {
     if (!this.notify('initialized', {}) || !this.notify('textDocument/didOpen', { textDocument: { uri: session.documentUri, languageId: this.binding.languageId,
       version: this.documentVersion, text: this.previousText } })) { this.failed('oversized'); return; }
     this.ready = true; this.attempts = 0; this.report('ready');
+    this.pullDiagnostics = Boolean(result.capabilities.diagnosticProvider);
+    this.scheduleDiagnostics();
   }
 
   private scheduleRenew(control: Json) {
@@ -268,6 +276,7 @@ export class LanguageServiceConnection {
   private changed(event: Monaco.editor.IModelContentChangedEvent) {
     if (this.disposed) return;
     this.diagnostics(null);
+    clearTimeout(this.diagnosticTimer);
     const next = this.model.getValue();
     const size = utf8Bytes(next);
     if (size > (this.session?.limits.maxDocumentBytes ?? MAX_SOURCE_BYTES)) {
@@ -300,6 +309,26 @@ export class LanguageServiceConnection {
     this.documentVersion += 1; this.syncedModelVersion = this.model.getVersionId();
     if (!this.notify('textDocument/didChange', { textDocument: { uri: this.session.documentUri, version: this.documentVersion }, contentChanges: changes }))
       this.failed('unavailable');
+    this.scheduleDiagnostics();
+  }
+
+  private scheduleDiagnostics() {
+    clearTimeout(this.diagnosticTimer);
+    if (!this.pullDiagnostics || !this.connected()) return;
+    this.diagnosticTimer = setTimeout(() => void this.refreshDiagnostics(), 350);
+  }
+
+  private async refreshDiagnostics() {
+    if (!this.connected() || this.diagnosticRunning) { this.scheduleDiagnostics(); return; }
+    const generation = this.generation, version = this.documentVersion;
+    this.diagnosticRunning = true;
+    try {
+      const result = await this.request('textDocument/diagnostic', {});
+      if (generation === this.generation && version === this.documentVersion && this.changes.length === 0 && record(result) && result.kind === 'full' && Array.isArray(result.items))
+        this.diagnostics({ uri: this.session?.documentUri, version, diagnostics: result.items });
+    } finally {
+      if (generation === this.generation) { this.diagnosticRunning = false; if (version !== this.documentVersion) this.scheduleDiagnostics(); }
+    }
   }
 
   /** Capture the current model version so a late completion can never edit newer text. */
@@ -321,7 +350,7 @@ export class LanguageServiceConnection {
         const value = this.pending.get(id); if (!value) return;
         this.pending.delete(id); clearTimeout(value.timer); value.cancel?.dispose(); resolve(undefined);
       };
-      const pending: Pending = { resolve, timer: setTimeout(() => { this.notify('$/cancelRequest', { id }); finish(); }, this.options.requestTimeoutMs ?? 10_000) };
+      const pending: Pending = { resolve, timer: setTimeout(() => { this.notify('$/cancelRequest', { id }); finish(); }, this.options.requestTimeoutMs ?? (method === 'initialize' ? 60_000 : 10_000)) };
       this.pending.set(id, pending);
       if (token) pending.cancel = token.onCancellationRequested(() => { this.notify('$/cancelRequest', { id }); finish(); });
       if (!this.send({ jsonrpc: '2.0', id, method, params })) finish();
@@ -331,6 +360,7 @@ export class LanguageServiceConnection {
   private close() {
     this.generation += 1;
     this.abort?.abort(); this.abort = undefined;
+    clearTimeout(this.diagnosticTimer); this.pullDiagnostics = false; this.diagnosticRunning = false;
     clearTimeout(this.changeTimer); clearTimeout(this.renewTimer); clearTimeout(this.leaseTimer); clearTimeout(this.connectTimer);
     clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined;
     this.ready = false; this.documentVersion = 0; this.changes = []; this.renewing = false; this.initializing = false;

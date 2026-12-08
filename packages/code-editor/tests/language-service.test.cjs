@@ -31,7 +31,7 @@ function fixture(options = {}) {
       const data = JSON.parse(raw); this.sent.push(data);
       if (data.type === 'authenticate') queueMicrotask(() => this.message({ type: 'ready', ...session, ticket: undefined,
         authorizationExpiresAt: Date.now() / 1000 + 60, ...options.ready }));
-      if (data.method === 'initialize') queueMicrotask(() => this.message({ jsonrpc: '2.0', id: data.id, result: { capabilities: { textDocumentSync: 2, positionEncoding: 'utf-16' } } }));
+      if (data.method === 'initialize') queueMicrotask(() => this.message({ jsonrpc: '2.0', id: data.id, result: { capabilities: { textDocumentSync: 2, positionEncoding: 'utf-16', ...options.capabilities } } }));
       if (data.type === 'renew' && options.renewAck !== false) queueMicrotask(() => this.message({ type: 'renewed', sessionId: sid,
         authorizationLeaseSeconds: 60, renewAfterSeconds: 30, authorizationExpiresAt: Date.now() / 1000 + 60 }));
     }
@@ -225,4 +225,19 @@ test('model changes immediately close analysis and clear owned diagnostics', asy
 test('documentation is plain untrusted text including image and command markup', () => {
   const value = safeMarkdown({ kind: 'markdown', value: '<img src=x> ![image](https://example/) [run](command:run)' });
   assert.equal(value.isTrusted, false); assert.equal(value.supportHtml, false); assert.match(value.value, /\\</); assert.match(value.value, /\\!\\\[/);
+});
+
+
+test('pull diagnostics are bound to the exact current model and clear after a corrected edit', async () => {
+  const f = fixture({ capabilities: { diagnosticProvider: { interFileDependencies: false } }, transport: { requestTimeoutMs: 1200 } });
+  const client = f.connection(); await pause(390); const socket = f.sockets[0];
+  const first = socket.sent.find(m => m.method === 'textDocument/diagnostic'); assert.ok(first);
+  f.setSource('corrected source'); await pause();
+  socket.message({ jsonrpc: '2.0', id: first.id, result: { kind: 'full', items: [{ message: 'stale error' }] } });
+  assert.equal(f.diagnostics.at(-1), null);
+  await pause(390);
+  const second = socket.sent.filter(m => m.method === 'textDocument/diagnostic').at(-1); assert.notEqual(second.id, first.id);
+  socket.message({ jsonrpc: '2.0', id: second.id, result: { kind: 'full', items: [] } }); await pause();
+  assert.equal(f.diagnostics.at(-1).version, 2); assert.deepEqual(f.diagnostics.at(-1).diagnostics, []);
+  client.dispose();
 });

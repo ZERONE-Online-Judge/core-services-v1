@@ -12,7 +12,8 @@ test('principal and profile changes close prior analysis; source, editor and sub
   const source = 'int main() { return 9; }';
   const model = { getValue: () => source, getVersionId: () => 1, isDisposed: () => false,
     onDidChangeContent: () => ({ dispose() {} }), onWillDispose: () => ({ dispose() {} }) };
-  const editor = { getModel: () => model, onDidChangeModel(fn) { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; } };
+  const editorOptions = [];
+  const editor = { updateOptions: (options) => editorOptions.push(options), getModel: () => model, onDidChangeModel(fn) { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; } };
   const dispose = () => ({ dispose() {} });
   const monaco = { editor: { setModelMarkers: (_model, _owner, values) => markers.push(values) },
     languages: { registerCompletionItemProvider: dispose, registerDefinitionProvider: dispose, registerHoverProvider: dispose, registerSignatureHelpProvider: dispose } };
@@ -39,6 +40,8 @@ test('principal and profile changes close prior analysis; source, editor and sub
   try {
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('one') })); });
     assert.equal(sockets.length, 1); assert.equal(document.querySelector('button').disabled, false);
+    assert.equal(editorOptions[0].snippetSuggestions, 'none');
+    assert.equal(editorOptions[0].suggest.showSnippets, false);
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('two') })); });
     assert.equal(sockets[0].readyState, 3); assert.equal(sessions[0].signal.aborted, true); assert.equal(sockets.length, 2);
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('two', 'cpp23') })); });

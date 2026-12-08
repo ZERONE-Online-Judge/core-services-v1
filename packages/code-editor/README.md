@@ -28,3 +28,17 @@ explicit reconnect. Authorization renewal honors the gateway's actual expiry.
 The gateway advertises only qualified runtime profiles. In particular, do not
 enable Monaco's bundled TypeScript 5.9 language service for judged TypeScript 4.2.
 Unsupported or unprovisioned profiles show a small status instead of a fake check.
+
+
+Starter code is an explicit control, separate from completion. Applications pass
+ZOJ's shared Select. Selecting a kind never replaces source; nonempty source
+requires confirmation and the exact applied source can be undone until edited.
+Only the last starter choice is stored, scoped by identity and language profile.
+
+Function completion inserts the symbol only; argument information stays in
+signature help. Snippet suggestions and arbitrary snippet insertion are disabled.
+`useEditorOverflowWidgets` owns a body-level Monaco overlay; pass it as
+`overflowWidgetsDomNode` with `fixedOverflowWidgets` when constructing an editor.
+This keeps menus out of clipped statement/code panes and removes them on unmount.
+Pull diagnostics are version-bound just like pushed diagnostics and stale replies
+are discarded after an edit or identity/profile change.
