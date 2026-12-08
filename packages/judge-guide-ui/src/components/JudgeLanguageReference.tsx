@@ -119,7 +119,7 @@ export default function JudgeLanguageReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="languages"
-      data-zoj-judge-version="1.1.3"
+      data-zoj-judge-version="1.1.4"
     >
       <JudgeLanguageReferenceContent />
     </div>

@@ -179,6 +179,171 @@ def test_zero_claim_does_not_assign_and_api_validation_stays_unchanged(client, s
     assert waiting["status"] == "waiting" and waiting["attempts"] == 0
 
 
+def global_job_id(settings, service, external_id):
+    """Read the global lease ID; public service responses retain local IDs."""
+    with Store(settings).connect() as db:
+        return db.execute("SELECT core_id FROM jobs WHERE service=? AND id=?", (service, external_id)).fetchone()[0]
+
+
+@pytest.mark.parametrize("include_null", [False, True])
+def test_claim_without_allowlist_keeps_legacy_three_argument_call(client, settings, monkeypatch, include_null):
+    node = register(client, slots=1)
+    assert submit(client, "contest", "legacy-body").status_code == 202
+    original = Store.claim
+    calls = []
+
+    def legacy(store, node_id, secret, max_count):
+        calls.append((node_id, secret, max_count))
+        return original(store, node_id, secret, max_count)
+
+    monkeypatch.setattr(Store, "claim", legacy)
+    body = {"node_secret": NODE_SECRET, "max_count": 1, "wait_seconds": 0}
+    if include_null:
+        body["job_ids"] = None
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json=body)
+    assert response.status_code == 200
+    assert len(response.json()["data"]["jobs"]) == 1
+    assert calls == [(node, NODE_SECRET, 1)]
+
+
+@pytest.mark.parametrize("bad", [
+    [], ["a" * 32] * 101, "a" * 32, {}, [None], [False], [123], [""],
+    ["a" * 31], ["a" * 33], ["A" * 32], [" " + "a" * 32], ["' OR 1=1 --"],
+])
+def test_invalid_claim_allowlist_never_falls_back_to_all_jobs(client, settings, bad):
+    from zoj_judge.store import JudgeError
+
+    node = register(client, slots=1)
+    assert submit(client, "contest", "must-stay-waiting").status_code == 202
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={
+        "node_secret": NODE_SECRET, "max_count": 1, "job_ids": bad,
+    })
+    assert response.status_code == 422
+    with pytest.raises(JudgeError) as failure:
+        Store(settings).claim(node, NODE_SECRET, 1, bad)
+    assert failure.value.status == 422 and failure.value.code == "invalid_claim_filter"
+    waiting = status(client, "contest", "must-stay-waiting").json()["data"]
+    assert waiting["status"] == "waiting" and waiting["attempts"] == 0
+
+
+def test_global_allowlist_does_not_match_same_local_ids_in_another_service(client, settings):
+    node = register(client, slots=3)
+    assert submit(client, "contest", "same-local-id", assignment("selected")).status_code == 202
+    target = global_job_id(settings, "contest", "same-local-id")
+    assert submit(client, "editor", "same-local-id", assignment("same-local")).status_code == 202
+    # Even an external ID identical to a selected Core ID cannot cross-match.
+    assert submit(client, "problems", target, assignment("looks-like-core-id")).status_code == 202
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={
+        "node_secret": NODE_SECRET, "max_count": 3, "job_ids": [target] * 100,
+    })
+    [job] = response.json()["data"]["jobs"]
+    assert job["judge_job_id"] == target and job["submission"]["source_code"] == "print('selected')"
+    assert status(client, "editor", "same-local-id").json()["data"]["attempts"] == 0
+    assert status(client, "problems", target).json()["data"]["attempts"] == 0
+    saved = status(client, "contest", "same-local-id").json()["data"]
+    assert saved["agent_version"] == "agent-test" and saved["execution_revision"] == "revision1"
+    # A syntactically valid local ID is still not a global ID.
+    assert submit(client, "contest", "f" * 32).status_code == 202
+    assert global_job_id(settings, "contest", "f" * 32) != "f" * 32
+    assert client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={
+        "node_secret": NODE_SECRET, "max_count": 1, "job_ids": ["f" * 32],
+    }).json()["data"]["jobs"] == []
+    assert status(client, "contest", "f" * 32).json()["data"]["attempts"] == 0
+
+
+def test_allowlist_keeps_queue_order_and_skips_earlier_unlisted_jobs(client, settings):
+    node = register(client, slots=3)
+    for job_id, queue in (("unlisted", "normal"), ("bulk-listed", "bulk"),
+                          ("normal-first", "normal"), ("normal-second", "normal")):
+        assert submit(client, "contest", job_id, assignment(job_id), queue=queue).status_code == 202
+    ids = [global_job_id(settings, "contest", name) for name in ("bulk-listed", "normal-second", "normal-first")]
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={
+        "node_secret": NODE_SECRET, "max_count": 3, "job_ids": ids,
+    })
+    assert [job["submission"]["source_code"] for job in response.json()["data"]["jobs"]] == [
+        "print('normal-first')", "print('normal-second')", "print('bulk-listed')",
+    ]
+    assert status(client, "contest", "unlisted").json()["data"]["attempts"] == 0
+
+
+@pytest.mark.parametrize("gate", ["disabled", "service", "capability", "catalog", "profile", "paused", "secret"])
+def test_allowlist_does_not_override_existing_eligibility(client, settings, gate):
+    node = register(client, slots=1)
+    required = ["not-supported"] if gate == "capability" else []
+    assert submit(client, "contest", "selected-but-ineligible", capabilities=required).status_code == 202
+    target = global_job_id(settings, "contest", "selected-but-ineligible")
+    if gate == "disabled":
+        Store(settings).update_node(node, False, None)
+    elif gate == "service":
+        Store(settings).update_node(node, None, ["editor"])
+    elif gate == "paused":
+        Store(settings).pause("contest", True)
+    elif gate in {"catalog", "profile"}:
+        column, value = ("catalog_digest", "0" * 64) if gate == "catalog" else ("runtime_profile_ids", "[]")
+        with Store(settings).connect(write=True) as db:
+            db.execute(f"UPDATE nodes SET {column}=? WHERE id=?", (value, node))
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={
+        "node_secret": "wrong" if gate == "secret" else NODE_SECRET, "max_count": 1, "job_ids": [target],
+    })
+    if gate == "secret":
+        assert response.status_code == 403
+    else:
+        assert response.status_code == 200 and response.json()["data"]["jobs"] == []
+    assert status(client, "contest", "selected-but-ineligible").json()["data"]["attempts"] == 0
+
+
+def test_filtered_claims_keep_global_service_capacity(client, settings):
+    node = register(client, slots=3)
+    for name in ("running", "selected"):
+        assert submit(client, "contest", name).status_code == 202
+    store = Store(settings.model_copy(update={"concurrent_limits": {"contest": 1}}))
+    assert len(store.claim(node, NODE_SECRET, 1, [global_job_id(settings, "contest", "running")])) == 1
+    assert store.claim(node, NODE_SECRET, 1, [global_job_id(settings, "contest", "selected")]) == []
+    assert status(client, "contest", "selected").json()["data"]["attempts"] == 0
+
+
+def test_concurrent_allowlisted_claims_issue_only_one_lease(client, settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    node = register(client, slots=4)
+    assert submit(client, "contest", "unlisted").status_code == 202
+    assert submit(client, "contest", "one-lease").status_code == 202
+    target = global_job_id(settings, "contest", "one-lease")
+    barrier = Barrier(8)
+
+    def request(_):
+        barrier.wait(timeout=5)
+        return Store(settings).claim(node, NODE_SECRET, 1, [target])
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = [job for batch in pool.map(request, range(8)) for job in batch]
+    assert len(jobs) == 1 and jobs[0]["judge_job_id"] == target
+    assert status(client, "contest", "one-lease").json()["data"]["attempts"] == 1
+    assert status(client, "contest", "unlisted").json()["data"]["attempts"] == 0
+
+
+def test_allowlisted_claim_preserves_artifact_hmac_and_lease_protocol(client, settings):
+    raw = b"public-artifact\n";checksum = sha256(raw).hexdigest()
+    assert client.put(f"{PREFIX}/contest/artifacts/{checksum}", headers=headers("contest"), content=raw).status_code == 200
+    value = assignment();value["testcases"][0].update(input_url="artifact://" + checksum)
+    assert submit(client, "contest", "fresh-artifact", value).status_code == 202
+    node = register(client, slots=1);target = global_job_id(settings, "contest", "fresh-artifact")
+    response = client.post(f"{AGENT}/nodes/{node}/assignments:claim", json={
+        "node_secret": NODE_SECRET, "max_count": 1, "job_ids": [target],
+    })
+    [job] = response.json()["data"]["jobs"]
+    link = job["testcases"][0]["input_url"]
+    assert client.get(link).content == raw
+    assert client.get(link[:-1] + ("0" if link[-1] != "0" else "1")).status_code == 403
+    assert client.post(f"{AGENT}/jobs/{target}/progress", json={
+        "node_secret": NODE_SECRET, "lease_token": job["lease_token"], "status": "judging",
+        "progress_current": 0, "progress_total": 1,
+    }).status_code == 200
+    assert final(client, job).status_code == 200
+    assert client.get(link).status_code == 404
+
+
 @pytest.mark.parametrize("slots,max_count,batch_limit", [(1, 1, 8), (3, 100, 8), (8, 100, 2)])
 def test_concurrent_current_claims_keep_atomic_node_and_batch_capacity(
     client, settings, slots, max_count, batch_limit,

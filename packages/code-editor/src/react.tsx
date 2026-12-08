@@ -1,0 +1,92 @@
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { attachLanguageService } from './providers';
+import type { CodeEditorInstance, LanguageServiceBinding, LanguageServiceStatusValue, MonacoApi } from './types';
+
+export function languageServiceIdentity(binding?: LanguageServiceBinding) {
+  return binding ? JSON.stringify([binding.identity, binding.contextKey, binding.profileId, binding.languageId, binding.sourceName]) : '';
+}
+
+/** Initially hidden statement-only panes must not allocate Monaco or a server. */
+export function useEditorActivation() {
+  const ref = useRef<HTMLDivElement>(null);
+  const setElement = useCallback((element: HTMLDivElement | null) => { ref.current = element; }, []);
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (active || !element) return;
+    let live = true;
+    if (typeof window.IntersectionObserver === 'function') {
+      const observer = new window.IntersectionObserver((entries) => {
+        if (live && entries.some((entry) => entry.isIntersecting)) setActive(true);
+      });
+      observer.observe(element);
+      return () => { live = false; observer.disconnect(); };
+    }
+    const check = () => { if (live && !element.closest('[hidden]')) setActive(true); };
+    queueMicrotask(check);
+    const observer = typeof window.MutationObserver === 'function' ? new window.MutationObserver(check) : undefined;
+    observer?.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
+    return () => { live = false; observer?.disconnect(); };
+  }, [active]);
+  return { setElement, active };
+}
+
+/** App authentication is injected. This hook never reads or stores credentials. */
+export function useLanguageService(binding?: LanguageServiceBinding) {
+  const [mounted, setMounted] = useState<{ editor: CodeEditorInstance; monaco: MonacoApi }>();
+  const [status, setStatus] = useState<LanguageServiceStatusValue>();
+  const [modelGeneration, setModelGeneration] = useState(0);
+  const bindingRef = useRef(binding);
+  bindingRef.current = binding;
+  const identity = languageServiceIdentity(binding);
+  const controller = useRef<ReturnType<typeof attachLanguageService> | undefined>(undefined);
+  const onMount = useCallback((editor: CodeEditorInstance, monaco: MonacoApi) => setMounted({ editor, monaco }), []);
+  const onUnavailable = useCallback(() => setMounted(undefined), []);
+  useLayoutEffect(() => {
+    if (!mounted || !bindingRef.current || !identity) { setStatus(undefined); return; }
+    const current = bindingRef.current;
+    const options = { ...current, createSession: (request: Parameters<LanguageServiceBinding['createSession']>[0]) => {
+      if (languageServiceIdentity(bindingRef.current) !== identity) return Promise.reject(new DOMException('Editor scope changed', 'AbortError'));
+      return bindingRef.current!.createSession(request);
+    } };
+    const connection = attachLanguageService(mounted.monaco, mounted.editor, options, setStatus);
+    controller.current = connection;
+    const listener = mounted.editor.onDidChangeModel(() => { connection.dispose(); setModelGeneration((value) => value + 1); });
+    return () => { listener.dispose(); connection.dispose(); if (controller.current === connection) controller.current = undefined; };
+  }, [identity, modelGeneration, mounted]);
+  useEffect(() => {
+    const recover = () => { if (document.visibilityState !== 'hidden') controller.current?.retry(); };
+    // Visibility alone must not reopen idle sessions. An explicit online event
+    // recovers an interrupted network connection; editing also wakes idle sessions.
+    window.addEventListener('online', recover);
+    return () => window.removeEventListener('online', recover);
+  }, []);
+  return { onMount, onUnavailable, status, retry: () => controller.current?.retry() };
+}
+
+const labels: Record<LanguageServiceStatusValue['state'], string> = {
+  connecting: '코드 도우미 연결 중', ready: '코드 도우미 연결됨', reconnecting: '코드 도우미 다시 연결 중',
+  unavailable: '코드 도우미에 연결할 수 없습니다. 편집과 제출은 계속할 수 있습니다.',
+  unsupported: '이 실행 환경의 코드 도우미는 아직 준비되지 않았습니다.',
+  denied: '코드 도우미 이용 권한을 확인할 수 없습니다. 편집 내용은 유지됩니다.',
+  oversized: '분석 한도를 넘어 코드 도우미를 잠시 껐습니다. 원본 코드는 유지됩니다.',
+  idle: '입력하면 코드 도우미를 다시 연결합니다.',
+  offline: '오프라인입니다. 작성 중인 코드는 유지됩니다.',
+};
+
+export function LanguageServiceStatus({ status, onRetry }: { status?: LanguageServiceStatusValue; onRetry?: () => void }) {
+  if (!status) return null;
+  return <div role="status" aria-live="polite" data-language-service-state={status.state}
+    style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '8px 12px', color: '#a5b4cf', fontSize: 12, lineHeight: 1.5 }}>
+    <span>{labels[status.state]}</span>
+    {status.retryable && onRetry && <button type="button" onClick={onRetry}
+      style={{ color: '#c4b5fd', background: 'transparent', border: 0, padding: '2px 0', font: 'inherit', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 3 }}>다시 연결</button>}
+  </div>;
+}
+
+export class EditorFallbackBoundary extends Component<{ children: ReactNode; fallback: ReactNode; onUnavailable?: () => void }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { this.props.onUnavailable?.(); }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}

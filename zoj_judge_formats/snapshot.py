@@ -81,6 +81,7 @@ class Snapshot(Strict):
     collect_all_results: bool = False
     scoring_mode: Literal["icpc", "ioi"] = "icpc"
     reference_output: bool = False
+    reference_output_batch: bool = False
     language_resource_limits: dict[str, ResourceLimit] = Field(default_factory=dict, max_length=len(LANGUAGES))
 
     @field_validator("language_resource_limits")
@@ -128,8 +129,10 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
                 raise ValueError("Snapshot requires exactly one checker and unique names")
             if snapshot.scoring_mode == "ioi" and not snapshot.collect_all_results:
                 raise ValueError("IOI judge requires full case results")
-            if snapshot.reference_output and (not snapshot.collect_all_results or len(snapshot.testcases) != 1):
-                raise ValueError("Reference output requires one case with full results")
+            if snapshot.reference_output_batch and not snapshot.reference_output:
+                raise ValueError("Reference batch requires reference output")
+            if snapshot.reference_output and (not snapshot.collect_all_results or not 1 <= len(snapshot.testcases) <= (4 if snapshot.reference_output_batch else 1)):
+                raise ValueError("Reference output requires bounded cases with full results")
             tests = {value for case in snapshot.testcases for value in (case.input_sha, case.answer_sha)}
             hashes = tests | {snapshot.source.sha256, *(item.sha256 for item in snapshot.resources)}
             if names != {"manifest.json", *("blobs/" + sha for sha in hashes)}:
@@ -164,6 +167,8 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
         capabilities.append("zoj-judge-subtasks-v1")
     if snapshot.reference_output:
         capabilities.append("editor-reference-output-v1")
+    if snapshot.reference_output_batch:
+        capabilities.append("editor-reference-batch-v1")
     return {
         "catalog_id": snapshot.catalog_id, "catalog_digest": snapshot.catalog_digest,
         "runtime_profile_id": snapshot.runtime_profile_id,
@@ -171,6 +176,7 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
                        "language": snapshot.source.language, "source_code": code},
         "problem": problem, "collect_all_results": snapshot.collect_all_results,
         "scoring_mode": snapshot.scoring_mode, "reference_output": snapshot.reference_output,
+        **({"reference_output_batch": True} if snapshot.reference_output_batch else {}),
         "testcases": [{"display_order": case.index, "input_url": f"artifact://{case.input_sha}",
                        "output_url": f"artifact://{case.answer_sha}", "input_storage_key": case.input_sha,
                        "output_storage_key": case.answer_sha, **case.limits()}

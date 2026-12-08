@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -150,7 +151,15 @@ def rewrite_urls(payload, transform):
 
 
 def public(row, *, include_result=True):
+    assignment = json.loads(row["assignment"]) if "assignment" in row.keys() else {}
+    reference = assignment.get("reference_output") or (row["reference_output"] if "reference_output" in row.keys() else False)
+    commands = (assignment.get("command_count") if row["kind"] == "editor-tool-batch-v1" else
+                len(assignment["testcases"]) if reference and "testcases" in assignment else None)
+    if commands is None and "command_count" in row.keys():
+        commands = row["command_count"]
     return {
+        "kind_label": "정답 생성" if reference else "에디터 실행" if row["kind"] != "judge" else "채점",
+        "command_count": commands,
         "id": row["id"], "service": row["service"], "kind": row["kind"], "queue": row["queue"],
         "status": row["status"], "progress_current": row["current"], "progress_total": row["total"],
         "progress_phase": row["phase"], "node_name": row["node_name"], "agent_version": row["agent_version"],
@@ -178,7 +187,11 @@ ADMIN_JOB_COLUMNS = """core_id, node_id, id, service, kind, queue, status, curre
     node_name, agent_version, execution_revision, catalog_id,catalog_digest,runtime_profile_id,
     created_at, first_assigned_at, assigned_at,
     judging_started_at, updated_at, finished_at, attempts,
-    result_file IS NOT NULL AS result_file, result IS NOT NULL AS result"""
+    result_file IS NOT NULL AS result_file, result IS NOT NULL AS result,
+    json_extract(assignment,'$.reference_output') AS reference_output,
+    CASE WHEN kind='editor-tool-batch-v1' THEN json_extract(assignment,'$.command_count')
+         WHEN json_extract(assignment,'$.reference_output') THEN json_array_length(assignment,'$.testcases')
+    END AS command_count"""
 
 
 def admin_job(row):
@@ -445,7 +458,18 @@ class Store:
         """, (now, now, now)).fetchall()
         db.executemany("DELETE FROM job_artifacts WHERE core_id=?", [(row["core_id"],) for row in expired])
 
-    def claim(self, node_id, secret, max_count):
+    def claim(self, node_id, secret, max_count, job_ids=None):
+        # Service-local IDs can collide across services. Only global lease IDs
+        # restrict selection, inside the same transaction as every other gate.
+        job_filter = ""
+        job_parameters = ()
+        if job_ids is not None:
+            if (type(job_ids) is not list or not 1 <= len(job_ids) <= 100
+                    or any(type(value) is not str or re.fullmatch(r"[0-9a-f]{32}", value) is None
+                           for value in job_ids)):
+                raise JudgeError(422, "invalid_claim_filter")
+            job_filter = " AND core_id IN (SELECT value FROM json_each(?))"
+            job_parameters = (dump(sorted(set(job_ids))),)
         with self.connect() as db:
             node = self.node(db, node_id, secret)
             if not node["enabled"]:
@@ -485,15 +509,17 @@ class Store:
                         continue
                     if service != "contest" and background >= node["slots"] - reserved:
                         continue
-                    row = db.execute("""
+                    row = db.execute(f"""
                         SELECT * FROM jobs WHERE service=? AND status='waiting'
+                          AND (?=1 OR (kind!='editor-tool-batch-v1'
+                               AND COALESCE(json_extract(assignment,'$.reference_output_batch'),0)!=1))
                           AND catalog_id=? AND catalog_digest=?
                           AND runtime_profile_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
                             SELECT 1 FROM json_each(jobs.capabilities) AS required
                             WHERE required.value NOT IN (SELECT value FROM json_each(?))
-                        ) ORDER BY CASE queue WHEN 'normal' THEN 0 ELSE 1 END, created_at, core_id LIMIT 1
-                    """, (service, node["catalog_id"], node["catalog_digest"], node["runtime_profile_ids"],
-                          node["capabilities"])).fetchone()
+                        ){job_filter} ORDER BY CASE queue WHEN 'normal' THEN 0 ELSE 1 END, created_at, core_id LIMIT 1
+                    """, (service, node["slots"], node["catalog_id"], node["catalog_digest"], node["runtime_profile_ids"],
+                          node["capabilities"], *job_parameters)).fetchone()
                     if row:
                         break
                 else:
@@ -504,7 +530,7 @@ class Store:
                 claim_size += size
                 token = secrets.token_urlsafe(32)
                 lease_hash = digest(token)
-                status = "running" if row["kind"] == "editor-execute-v1" else "preparing"
+                status = "running" if row["kind"] in {"editor-execute-v1", "editor-tool-batch-v1"} else "preparing"
                 db.execute("""
                     UPDATE jobs SET status=?,node_id=?,node_name=?,agent_version=?,execution_revision=?,
                        lease_hash=?,lease_until=?,first_assigned_at=CASE WHEN attempts=0 THEN ? ELSE first_assigned_at END,
@@ -647,17 +673,25 @@ class Store:
                       and node["enabled"] and service in self.node_services(node) and self.catalog_ready(node)]
         editor_runtime = {"editor-execute-v1", "editor-zoj-runtime-v1"}
         editor_nodes = [node for node in online if editor_runtime <= set(json.loads(node["capabilities"])) and node["revision"]]
+        batch_nodes = [node for node in editor_nodes if node["slots"] == 1 and "editor-tool-batch-v1" in json.loads(node["capabilities"])]
         revision = digest(dump(sorted((node["version"], node["revision"]) for node in editor_nodes)))[:20]
         node_capabilities = [set(json.loads(node["capabilities"])) for node in online]
         full = {"editor-judge-full-v1"}
         subtask = {*full, "zoj-judge-subtasks-v1", "editor-zoj-runtime-v1"}
         return {"protocol": "editor-execute-v1", "online_nodes": len(editor_nodes if service == "editor" else online),
+                "tool_batch_protocol": "editor-tool-batch-v1", "tool_batch_online_nodes": len(batch_nodes),
+                "tool_batch_max_children": 4,
+                "tool_batch_max_wire_bytes": self.settings.max_artifact_bytes,
+                "tool_batch_max_result_bytes": self.settings.max_result_bytes,
                 "catalog_id": CATALOG_ID, "catalog_digest": CATALOG_DIGEST,
                 "runtime_profile_ids": sorted({profile for node in online for profile in json.loads(node["runtime_profile_ids"])}),
                 "runtime_revision": "editor-agent-" + revision,
                 "full_suite_online_nodes": sum(full <= values for values in node_capabilities),
                 "subtask_online_nodes": sum(subtask <= values for values in node_capabilities),
                 "reference_output_online_nodes": sum("editor-reference-output-v1" in values for values in node_capabilities),
+                "reference_batch_protocol": "editor-reference-batch-v1",
+                "reference_batch_online_nodes": sum(node["slots"] == 1 and {"editor-reference-output-v1", "editor-reference-batch-v1", "editor-judge-full-v1"} <= values for node, values in zip(online, node_capabilities)),
+                "reference_batch_max_children": 4,
                 "job_kinds": ["prepare", "verify", "validator-tests", "checker-tests", "stress", "package", "render"]}
 
     def queue_status(self, service):

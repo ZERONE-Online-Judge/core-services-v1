@@ -31,6 +31,7 @@ from zoj_judge_formats.snapshot_limits import MAX_SOURCE
 
 LOGGER = logging.getLogger(__name__)
 EDITOR_PROTOCOL = "editor-execute-v1"
+EDITOR_TOOL_BATCH_PROTOCOL = "editor-tool-batch-v1"
 FINAL_STATUS = Literal["accepted", "wrong_answer", "compile_error", "runtime_error", "time_limit_exceeded",
                        "memory_limit_exceeded", "output_limit_exceeded", "system_error"]
 NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
@@ -126,6 +127,10 @@ class HeartbeatRequest(NodeRequest):
 class ClaimRequest(NodeRequest):
     max_count: int = Field(default=1, ge=1, le=100)
     wait_seconds: float = Field(default=0, ge=0, le=60)
+    job_ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]] | None = Field(
+        default=None, min_length=1, max_length=100,
+        description="Allow only these global Core job IDs (judge_job_id), not service-local submission IDs.",
+    )
 
 
 class LeaseRequest(NodeRequest):
@@ -242,14 +247,17 @@ def assignment_artifacts(service, data, settings):
         raise JudgeError(422, "invalid_assignment")
     kind = assignment.get("task_type")
     if kind is not None:
-        if (kind != EDITOR_PROTOCOL or service not in {"editor", "contest"} or assignment.get("runtime") not in ("runtime", "renderer")
+        if (kind not in {EDITOR_PROTOCOL, EDITOR_TOOL_BATCH_PROTOCOL} or service not in {"editor", "contest"} or assignment.get("runtime") not in ("runtime", "renderer")
                 or not isinstance(assignment.get("input_url"), str) or not isinstance(assignment.get("input_sha256"), str)
                 or not re.fullmatch(DIGEST_PATTERN, assignment["input_sha256"])):
             raise JudgeError(422, "invalid_assignment")
         if assignment["runtime_profile_id"] != bundle_profile("editor-" + assignment["runtime"] + "-v2")["runtime_profile_id"]:
             raise JudgeError(422, "runtime_profile_mismatch")
+        if "command_count" in assignment and (kind != EDITOR_TOOL_BATCH_PROTOCOL
+                or type(assignment["command_count"]) is not int or not 1 <= assignment["command_count"] <= 4):
+            raise JudgeError(422, "invalid_command_count")
         # An execution task must never be sent to a judge-only old agent.
-        data.required_capabilities = sorted(set([*data.required_capabilities, EDITOR_PROTOCOL]))
+        data.required_capabilities = sorted(set([*data.required_capabilities, EDITOR_PROTOCOL, kind]))
         if assignment["input_url"].startswith("artifact://") and assignment["input_url"].removeprefix("artifact://") != assignment["input_sha256"]:
             raise JudgeError(422, "invalid_assignment")
     elif not isinstance(submission.get("language"), str) or not isinstance(submission.get("source_code"), str):
@@ -263,6 +271,25 @@ def assignment_artifacts(service, data, settings):
             raise JudgeError(422, "invalid_source_encoding") from error
         if source_bytes > MAX_SOURCE:
             raise JudgeError(413, "source_too_large")
+    if assignment.get("reference_output_batch") is False:
+        if assignment.get("reference_output") is True and (
+                not isinstance(assignment.get("testcases"), list) or len(assignment["testcases"]) != 1):
+            raise JudgeError(422, "invalid_reference_batch")
+        # Explicit disabled DTO defaults must follow the original path, whose
+        # Agent dispatch distinguishes presence of this field from absence.
+        assignment.pop("reference_output_batch")
+    if "reference_output_batch" in assignment:
+        cases = assignment.get("testcases")
+        if (assignment["reference_output_batch"] is not True or service != "editor" or kind is not None
+                or assignment.get("reference_output") is not True or assignment.get("collect_all_results") is not True
+                or submission.get("submission_kind") != "editor_verification"
+                or not isinstance(cases, list) or not 1 <= len(cases) <= 4
+                or any(not isinstance(case, dict) or type(case.get("display_order")) is not int
+                       or case["display_order"] <= 0 for case in cases)
+                or len({case["display_order"] for case in cases}) != len(cases)):
+            raise JudgeError(422, "invalid_reference_batch")
+        data.required_capabilities = sorted(set([*data.required_capabilities,
+            "editor-reference-output-v1", "editor-reference-batch-v1", "editor-judge-full-v1"]))
     checksums = set()
 
     def check_url(value):
@@ -536,8 +563,11 @@ def create_app(settings: Settings | None = None):
     async def claim(node_id: ID, data: ClaimRequest):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + min(data.wait_seconds, settings.long_poll_limit_seconds)
+        arguments = (node_id, data.node_secret, data.max_count)
+        if data.job_ids is not None:
+            arguments += (data.job_ids,)
         while True:
-            jobs = await asyncio.to_thread(store.claim, node_id, data.node_secret, data.max_count)
+            jobs = await asyncio.to_thread(store.claim, *arguments)
             left = deadline - loop.time()
             if jobs or left <= 0:
                 return envelope({"jobs": jobs})
@@ -606,9 +636,12 @@ def create_app(settings: Settings | None = None):
 
         def verify():
             with store.connect() as db:
-                store.leased(db, job_id, secret, token, finished=True)
+                row = store.leased(db, job_id, secret, token, finished=True)
+                if row["kind"] not in {EDITOR_PROTOCOL, EDITOR_TOOL_BATCH_PROTOCOL}:
+                    raise JudgeError(409, "job_kind_conflict")
+                return row["kind"]
 
-        await asyncio.to_thread(verify)
+        editor_kind = await asyncio.to_thread(verify)
 
         def save_result(path, size, checksum):
             try:
@@ -619,13 +652,13 @@ def create_app(settings: Settings | None = None):
                     message = value["error"]
                     if not isinstance(message, str) or not 1 <= len(message) <= 4000:
                         raise ValueError("Invalid task error")
-                    return store.finish(job_id, secret, token, kind=EDITOR_PROTOCOL, value=None, error=message)
+                    return store.finish(job_id, secret, token, kind=editor_kind, value=None, error=message)
                 result = value["result"]
                 if not isinstance(result, dict):
                     raise ValueError("Invalid task result")
             except (ValueError, RecursionError):
                 raise JudgeError(422, "invalid_editor_result") from None
-            return store.finish(job_id, secret, token, kind=EDITOR_PROTOCOL,
+            return store.finish(job_id, secret, token, kind=editor_kind,
                                 value=result if size <= settings.inline_result_bytes else None,
                                 raw_file=path if size > settings.inline_result_bytes else None,
                                 raw_size=size if size > settings.inline_result_bytes else 0,

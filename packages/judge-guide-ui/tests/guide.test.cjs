@@ -23,7 +23,7 @@ test("both module formats export the same public components and data", async () 
   ]) {
     assert.equal(typeof guide[name], "function");
     const markup = renderToStaticMarkup(React.createElement(guide[name]));
-    assert.match(markup, /data-zoj-judge-version="1.1.3"/);
+    assert.match(markup, /data-zoj-judge-version="1.1.4"/);
   }
 });
 
@@ -83,12 +83,18 @@ test("hardware shows only dedicated CPU and VM resources", () => {
   assert.equal(rows.length, 2);
   assert.deepEqual(rows.map((row) => row.querySelector("dt").textContent), ["채점 전용 CPU", "채점 VM"]);
   const text = document.querySelector("aside").textContent;
-  for (const value of ["AMD EPYC 7452", "전체 64코어 중 채점 전용 24코어", "2.0GHz 고정", "부스트 해제", "12대", "2개", "4vCPU", "14GiB"])
+  for (const value of ["AMD EPYC 7452", "전체 64코어 중 채점 전용 48코어", "2.0GHz 고정", "부스트 해제", "12대", "4개", "4vCPU", "14GiB"])
     assert.ok(text.includes(value), value);
   assert.doesNotMatch(text, /호스트|부모|256GiB|128스레드|8GiB/);
   assert.equal(guide.judgeInfrastructure.vm.allocated_physical_cores,
     guide.judgeInfrastructure.vm.planned_count * guide.judgeInfrastructure.vm.physical_host_cores_per_agent);
   assert.equal(guide.judgeInfrastructure.host.physical_cores, 64);
+  assert.equal(guide.judgeInfrastructure.runtime_verification.agent_version, "0.4.2");
+  assert.equal(guide.judgeInfrastructure.measurement_configuration.agent_version, "0.4.0");
+  assert.notEqual(
+    guide.judgeInfrastructure.runtime_verification.native_runtime_fingerprint,
+    guide.judgeInfrastructure.measurement_configuration.native_runtime_fingerprint,
+  );
   const markup = renderToStaticMarkup(
     React.createElement(guide.JudgeTimeReference),
   );
