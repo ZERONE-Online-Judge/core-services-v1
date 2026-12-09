@@ -49,6 +49,11 @@ class Prepared:
     def initialize(self):
         with self.store.connect(write=True) as db:
             db.executescript(SCHEMA)
+            # The Compose deployment has one coordinator. Its previous
+            # producer has exited before this lifespan accepts requests.
+            db.execute("UPDATE prepared_bundles SET state='pending' WHERE state='building'")
+        for path in (self.store.settings.artifact_dir/'incoming').glob('prepared-bundle-*'):
+            path.unlink(missing_ok=True)
 
     def internal_job(self, db, service, assignment, capabilities, *, target=None):
         core_id = uuid4().hex
@@ -92,7 +97,16 @@ class Prepared:
         checker_key = identity(spec) if spec else None
         if spec:
             existing = db.execute('SELECT * FROM prepared_checkers WHERE key=?',(checker_key,)).fetchone()
-            if not existing or retry and existing['state']=='failed':
+            relocated=False
+            if existing and existing['state']=='pending'and existing['service']!=service:
+                previous=db.execute('SELECT status FROM jobs WHERE core_id=?',(existing['job_id'],)).fetchone()
+                paused=dict(db.execute('SELECT service,paused FROM queues'))
+                relocated=bool(previous and previous['status']=='waiting'and paused[existing['service']]and not paused[service])
+                if relocated:
+                    db.execute("UPDATE jobs SET status='cancelled',finished_at=?,updated_at=?,assignment='{}' WHERE core_id=?",
+                        (now,now,existing['job_id']))
+                    db.execute('DELETE FROM job_artifacts WHERE core_id=?',(existing['job_id'],))
+            if not existing or retry and existing['state']=='failed' or relocated:
                 packages = [f for f in assignment.get('package_files',[]) if f.get('role')=='package-resource']
                 packages += [next(f for f in reversed(assignment['package_files']) if f.get('role')=='checker')]
                 if any(not str(f.get('url','')).startswith('artifact://') for f in packages):

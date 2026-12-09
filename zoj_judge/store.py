@@ -520,6 +520,14 @@ class Store:
                     row = db.execute(f"""
                         SELECT * FROM jobs WHERE service=? AND status='waiting'
                           AND NOT EXISTS(SELECT 1 FROM prepared_targets t WHERE t.core_id=jobs.core_id AND t.node_id<>?)
+                          AND (kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')
+                            OR (kind='judge-checker-build-v1' AND EXISTS(
+                              SELECT 1 FROM prepared_checkers pc JOIN prepared_dependencies pd ON pd.checker_key=pc.key
+                              JOIN jobs foreground ON foreground.core_id=pd.core_id
+                              WHERE pc.job_id=jobs.core_id AND foreground.status='waiting' AND foreground.queue='normal'))
+                            OR NOT EXISTS(SELECT 1 FROM jobs foreground JOIN queues fq ON fq.service=foreground.service
+                              WHERE foreground.status='waiting' AND foreground.queue='normal' AND fq.paused=0
+                                AND foreground.kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')))
                           AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d
                               LEFT JOIN prepared_checkers c ON c.key=d.checker_key
                               LEFT JOIN prepared_bundles b ON b.service=d.service AND b.key=d.bundle_key
@@ -713,7 +721,8 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN")
             pauses = {row["service"]: bool(row["paused"]) for row in db.execute("SELECT service,paused FROM queues")}
-            waiting = dict(db.execute("SELECT service,COUNT(*) FROM jobs WHERE status='waiting' GROUP BY service"))
+            waiting = dict(db.execute("""SELECT service,COUNT(*) FROM jobs WHERE status='waiting'
+                AND kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1') GROUP BY service"""))
             active_by_node = {}
             active_counts = {}
             for row in db.execute(f"""
@@ -755,6 +764,7 @@ class Store:
             positions = {}
             for position, job in enumerate(db.execute("""
                 SELECT id,capabilities FROM jobs WHERE service=? AND status='waiting'
+                AND kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')
                 ORDER BY CASE queue WHEN 'normal' THEN 0 ELSE 1 END,created_at,core_id LIMIT 256
             """, (service,))):
                 required = set(json.loads(job["capabilities"]))
@@ -794,7 +804,8 @@ class Store:
         slots = {}
         for row in db.execute("""
             SELECT service,capabilities,COUNT(*) AS count FROM jobs
-            WHERE status='waiting' AND service<>? GROUP BY service,capabilities
+            WHERE status='waiting' AND service<>? AND kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')
+            GROUP BY service,capabilities
         """, (service,)):
             other = row["service"]
             if pauses[other]:
@@ -837,6 +848,7 @@ class Store:
         placeholders = ",".join("?" for _ in node_ids)
         return [row[0] for row in db.execute(f"""
             SELECT finished_at-assigned_at FROM jobs WHERE service=? AND status='completed'
+            AND kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')
             AND finished_at>=? AND assigned_at IS NOT NULL AND finished_at>assigned_at
             AND node_id IN ({placeholders}) ORDER BY finished_at DESC LIMIT 100
         """, (service, now - 1800, *node_ids))]

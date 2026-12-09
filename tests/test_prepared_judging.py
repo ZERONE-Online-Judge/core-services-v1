@@ -181,3 +181,78 @@ def test_regenerated_unchanged_bundle_preserves_node_cache_identity(prepared,mon
     pump()
     with store.connect()as db:second=db.execute('SELECT hash FROM prepared_bundles').fetchone()[0]
     assert first==second
+
+
+def test_proactive_builds_and_node_warming_yield_to_real_normal_jobs(prepared):
+    from test_shared_judge import assignment
+    client,store,pump=prepared;value=payload(client,'contest')
+    store.prepared.warm('contest',value)
+    node=register(client,slots=1,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL])
+    assert submit(client,'editor','foreground',assignment()).status_code==202
+    [first]=claim(client,node,count=1)
+    assert first['submission']['submission_id']=='sample'and not first.get('task_type')
+    assert final(client,first).status_code==200
+    [build]=claim(client,node,count=1);assert build['task_type']==CHECKER_PROTOCOL
+    assert complete(client,build,result_archive(value)).status_code==200
+    pump()
+    assert submit(client,'editor','foreground2',assignment()).status_code==202
+    [second]=claim(client,node,count=1);assert not second.get('task_type')
+    assert final(client,second).status_code==200
+    [warm]=claim(client,node,count=1);assert warm['task_type']==BUNDLE_PROTOCOL
+
+
+def test_checker_build_needed_by_real_submission_can_run_while_it_waits(prepared):
+    from test_shared_judge import assignment
+    client,store,pump=prepared;value=payload(client,'contest')
+    assert submit(client,'contest','foreground',value).status_code==202
+    assert submit(client,'editor','also-foreground',assignment()).status_code==202
+    node=register(client,slots=1,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL])
+    [build]=claim(client,node,count=1)
+    assert build['task_type']==CHECKER_PROTOCOL
+    assert complete(client,build,result_archive(value)).status_code==200
+    pump();[first]=claim(client,node,count=1)
+    assert first['compiled_checker']and not first.get('task_type')
+
+
+def test_cache_maintenance_does_not_inflate_submission_backlogs_or_duration_samples(prepared):
+    import time
+    client,store,pump=prepared;value=payload(client,'contest')
+    store.prepared.warm('contest',value)
+    node=register(client,slots=1,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL])
+    queue=store.queue_status('contest')
+    assert queue['waiting_count']==0 and queue['waiting_positions']=={}
+    assert not store.queue_status('editor')['competing_work']
+    [build]=claim(client,node,count=1)
+    assert complete(client,build,result_archive(value)).status_code==200
+    with store.connect()as db:
+        assert store.recent_queue_durations(db,'contest',[node],time.time())==[]
+
+
+def test_paused_service_cannot_block_another_services_shared_checker_build(prepared):
+    client,store,pump=prepared
+    store.prepared.warm('contest',payload(client,'contest'))
+    with store.connect(write=True)as db:db.execute("UPDATE queues SET paused=1 WHERE service='contest'")
+    assert submit(client,'editor','foreground',payload(client,'editor')).status_code==202
+    node=register(client,slots=1,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL])
+    [build]=claim(client,node,count=1)
+    assert build['task_type']==CHECKER_PROTOCOL
+    with store.connect()as db:
+        assert db.execute('SELECT service FROM prepared_checkers').fetchone()[0]=='editor'
+        assert db.execute("SELECT COUNT(*) FROM jobs WHERE kind=? AND status='cancelled'",(CHECKER_PROTOCOL,)).fetchone()[0]==1
+    assert complete(client,build,result_archive(payload(client,'editor'))).status_code==200
+    pump();pump()
+    [normal]=claim(client,node,count=1)
+    assert normal['compiled_checker']and not normal.get('task_type')
+
+
+def test_coordinator_restart_recovers_only_its_interrupted_bundle_output(prepared):
+    client,store,pump=prepared;value=payload(client,'contest')
+    status=store.prepared.warm('contest',value)
+    with store.connect(write=True)as db:
+        db.execute("UPDATE prepared_bundles SET state='building' WHERE key=?",(status['key'],))
+    incoming=store.settings.artifact_dir/'incoming'
+    interrupted=incoming/'prepared-bundle-interrupted';interrupted.write_bytes(b'partial')
+    unrelated=incoming/'service-upload-preserved';unrelated.write_bytes(b'upload')
+    Store(store.settings).initialize()
+    assert store.prepared.status('contest',status['key'])['state']=='pending'
+    assert not interrupted.exists()and unrelated.read_bytes()==b'upload'
