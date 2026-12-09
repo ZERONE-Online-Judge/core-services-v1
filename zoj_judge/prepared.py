@@ -286,7 +286,10 @@ class Prepared:
             os.close(fd);path=Path(name)
             manifest={'format':BUNDLE_FORMAT,'files':hashes,'sizes':sizes,'catalog_digest':CATALOG_DIGEST}
             with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
-                archive.writestr('manifest.json',canonical(manifest))
+                # Stable bytes let nodes reuse the same cached archive after
+                # Core evicts and later regenerates an unchanged bundle.
+                manifest_entry=zipfile.ZipInfo('manifest.json',date_time=(1980,1,1,0,0,0))
+                archive.writestr(manifest_entry,canonical(manifest))
                 for h in hashes:
                     digest=hashlib.sha256();count=0
                     info=zipfile.ZipInfo('blobs/'+h);info.external_attr=(stat.S_IFREG|0o600)<<16

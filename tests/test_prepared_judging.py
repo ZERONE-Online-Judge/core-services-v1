@@ -164,3 +164,20 @@ def test_explicit_warm_retries_failed_checker_and_replaces_source_only_bundle(pr
     with zipfile.ZipFile(store.artifact_path('contest',archive))as archive:
         manifest=json.loads(archive.read('manifest.json'))
     assert normal['compiled_checker']['sha256']in manifest['files']
+
+
+def test_regenerated_unchanged_bundle_preserves_node_cache_identity(prepared,monkeypatch):
+    client,store,pump=prepared;value=payload(client,'contest')
+    status=store.prepared.warm('contest',value)
+    node=register(client,capabilities=[CHECKER_PROTOCOL]);[build]=claim(client,node)
+    assert complete(client,build,result_archive(value)).status_code==200
+    pump()
+    with store.connect()as db:row=db.execute('SELECT * FROM prepared_bundles').fetchone()
+    first=row['hash'];store.settings.prepared_cache_bytes=row['size']+1024
+    store.prepared.reserve(2048)
+    store.settings.prepared_cache_bytes=4*1024**3
+    monkeypatch.setattr(zipfile.time,'localtime',lambda *args:(2030,1,2,3,4,6,2,2,-1))
+    assert store.prepared.warm('contest',value)['state']=='pending'
+    pump()
+    with store.connect()as db:second=db.execute('SELECT hash FROM prepared_bundles').fetchone()[0]
+    assert first==second
