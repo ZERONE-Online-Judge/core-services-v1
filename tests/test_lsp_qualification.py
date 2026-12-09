@@ -42,7 +42,7 @@ def test_default_cli_only_plans_and_never_contacts_runtime_or_qualifies(tmp_path
     assert qualify.main(["--toolchain-image", SDK, "--clangd-image", IMAGES["clangd"],
                          "--pyright-image", IMAGES["pyright"], "--report", str(report)]) == 0
     value = json.loads(capsys.readouterr().out)
-    assert len(value["profiles"]) == 11 and value["maximumConcurrentSessions"] == 1
+    assert set(value["profiles"]) == set(REGISTRY) and value["maximumConcurrentSessions"] == 1
     assert set(value["qualification"].values()) == {"not_run"}
     assert value["runtimeImageQualified"] is False and value["automaticActivation"] is False
     assert not report.exists()

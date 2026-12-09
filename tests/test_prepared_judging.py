@@ -1,0 +1,143 @@
+"""Checker packages and large disk bundles cross all service boundaries."""
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+from zoj_judge.main import create_app
+from zoj_judge.prepared import Prepared
+from zoj_judge.store import Store
+from zoj_judge.settings import Settings
+from zoj_judge_formats.catalog import assignment_profile, runtime_profile_id
+from zoj_judge_formats.prepared import CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECKER_FORMAT, canonical, checker_spec, identity
+from test_shared_judge import PREFIX, AGENT, KEYS, NODE_SECRET, headers, register, claim, submit, final
+
+
+@pytest.fixture
+def prepared(tmp_path, monkeypatch):
+    settings=Settings(database_path=tmp_path/'judge.db',artifact_dir=tmp_path/'files',
+        public_origin='http://judge.test',client_secrets=KEYS,node_secrets={'runner':NODE_SECRET},
+        prepared_artifacts_enabled=True)
+    pump=Prepared.pump
+    monkeypatch.setattr(Prepared,'pump',lambda self:None)
+    with TestClient(create_app(settings))as client:
+        yield client,Store(settings),lambda:pump(Store(settings).prepared)
+
+
+def blob(client, service, content):
+    sha=hashlib.sha256(content).hexdigest()
+    response=client.put(f'{PREFIX}/{service}/artifacts/{sha}',headers=headers(service),content=content)
+    assert response.status_code==200,response.text
+    return sha
+
+
+def payload(client, service, data=b'hello\n'):
+    sha=blob(client,service,b'int main(){return 0;}')
+    test=blob(client,service,data)
+    return {**assignment_profile('cpp17'),
+        'submission':{'submission_id':'sample','language':'cpp17','source_code':'int main(){}'},
+        'testcases':[{'display_order':1,'input_url':'artifact://'+test,'output_url':'artifact://'+test}],
+        'package_files':[{'role':'checker','original_filename':'checker.cpp','sha256':sha,
+            'url':'artifact://'+sha,'source_language':'cpp17','runtime_profile_id':runtime_profile_id('cpp17')}]}
+
+
+def result_archive(value):
+    spec=checker_spec(value);content=b'compiled-binary'
+    manifest={'format':CHECKER_FORMAT,'key':identity(spec),'spec':spec,'source_name':'checker.cpp','entrypoint':'checker',
+        'files':[{'path':'checker','sha256':hashlib.sha256(content).hexdigest(),'size':len(content),'executable':True}]}
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,'w')as out:
+        out.writestr('manifest.json',canonical(manifest));out.writestr('files/checker',content)
+    return stream.getvalue()
+
+
+def complete(client,build,archive):
+    return client.post(f"{AGENT}/checker-builds/{build['judge_job_id']}/result",content=archive,headers={
+        'X-Judge-Node-Credential':base64.urlsafe_b64encode(NODE_SECRET.encode()).decode(),
+        'X-Judge-Lease':build['lease_token'],'Content-Type':'application/zip'})
+
+
+def test_three_services_build_once_and_receive_20mib_disk_bundles(prepared):
+    client,store,pump=prepared
+    values={service:payload(client,service,b'x'*(20*1024**2))for service in KEYS}
+    for service,value in values.items():assert submit(client,service,'normal',value).status_code==202
+    node=register(client,slots=8,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL])
+    [build]=claim(client,node)
+    assert build['task_type']==CHECKER_PROTOCOL
+    assert complete(client,build,result_archive(values['contest'])).status_code==200
+    # Repeating an identical report is safe; a changed lease cannot overwrite it.
+    assert complete(client,build,result_archive(values['contest'])).status_code==200
+    assert complete(client,{**build,'lease_token':'wrong'},result_archive(values['contest'])).status_code==409
+    for _ in KEYS:pump()
+    jobs=claim(client,node)
+    assert len([j for j in jobs if not j.get('task_type')])==3
+    for job in jobs:
+        assert job['disk_bundle']['size']>20*1024**2
+        if not job.get('task_type'):assert job['compiled_checker']['key']==build['checker_build_key']
+    with store.connect()as db:
+        assert db.execute('SELECT COUNT(*) FROM prepared_checkers').fetchone()[0]==1
+        assert db.execute("SELECT COUNT(*) FROM prepared_bundles WHERE state='ready'").fetchone()[0]==3
+
+
+def test_failed_build_does_not_turn_participant_result_into_system_error(prepared):
+    client,store,pump=prepared;value=payload(client,'contest')
+    assert submit(client,'contest','normal',value).status_code==202
+    node=register(client,slots=1,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL]);[build]=claim(client,node)
+    response=client.post(f"{AGENT}/checker-builds/{build['judge_job_id']}/result",json={'error':'invalid source'},headers={
+        'X-Judge-Node-Credential':base64.urlsafe_b64encode(NODE_SECRET.encode()).decode(),'X-Judge-Lease':build['lease_token']})
+    assert response.status_code==200,response.text
+    pump();[normal]=claim(client,node,count=1)
+    assert not normal.get('task_type') and 'compiled_checker'not in normal
+    assert normal['disk_bundle']
+    assert final(client,normal).status_code==200
+
+
+def test_reject_injected_compiled_binary_and_unsafe_archive(prepared):
+    client,store,pump=prepared;value=payload(client,'contest')
+    assert submit(client,'contest','injected',{**value,'compiled_checker':{'url':'artifact://'+'a'*64}}).status_code==422
+    assert submit(client,'contest','normal',value).status_code==202
+    node=register(client,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL]);[build]=claim(client,node)
+    bad=io.BytesIO()
+    with zipfile.ZipFile(bad,'w')as out:out.writestr('../checker','bad')
+    assert complete(client,build,bad.getvalue()).status_code==422
+    assert complete(client,build,result_archive(value)).status_code==200
+    changed=payload(client,'contest');changed['package_files'][0]['source_language']='cpp23'
+    changed['package_files'][0]['runtime_profile_id']=runtime_profile_id('cpp23')
+    assert identity(checker_spec(changed))!=build['checker_build_key']
+
+
+def test_reusable_archive_eviction_never_removes_active_job_files(prepared):
+    client,store,pump=prepared;value=payload(client,'contest')
+    store.prepared.warm('contest',value)
+    node=register(client,capabilities=[CHECKER_PROTOCOL]);[build]=claim(client,node)
+    assert complete(client,build,result_archive(value)).status_code==200
+    pump()
+    status=store.prepared.warm('contest',value)
+    with store.connect()as db:row=db.execute('SELECT * FROM prepared_bundles').fetchone();sha=row['hash']
+    store.settings.prepared_cache_bytes=row['size']+1024
+    assert submit(client,'contest','normal',value).status_code==202
+    with pytest.raises(ValueError,match='busy'):store.prepared.reserve(2048)
+    assert store.artifact_path('contest',sha).is_file()
+    with store.connect(write=True)as db:db.execute("UPDATE jobs SET status='cancelled' WHERE id='normal'")
+    store.prepared.reserve(2048)
+    assert not store.artifact_path('contest',sha).exists()
+    assert store.prepared.status('contest',status['key'])['state']=='evicted'
+    assert store.prepared.warm('contest',value)['state']=='pending'
+
+
+def test_problem_package_validation_prewarms_checker_without_decoding_tests(prepared):
+    from test_problem_package_workload import package
+    client,store,pump=prepared
+    response=client.post(PREFIX+'/problems/package/validate',headers=headers('problems'),content=package(20*1024**2).getvalue())
+    assert response.status_code==200,response.text
+    assert response.json()['data']['judge']['testcases'][0]['index']==1
+    node=register(client,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL]);[build]=claim(client,node)
+    assert build['task_type']==CHECKER_PROTOCOL
+    assert len(build['package_files'])==1
+    assert build['submission']['source_code']==''
+    with store.connect()as db:
+        assert db.execute("SELECT COUNT(*) FROM artifacts WHERE service='problems'").fetchone()[0]==3

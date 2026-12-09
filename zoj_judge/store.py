@@ -158,7 +158,8 @@ def public(row, *, include_result=True):
     if commands is None and "command_count" in row.keys():
         commands = row["command_count"]
     return {
-        "kind_label": "정답 생성" if reference else "에디터 실행" if row["kind"] != "judge" else "채점",
+        "kind_label": ({'judge-checker-build-v1':'검사기 컴파일','judge-disk-bundle-v1':'번들 준비'}.get(row['kind'])
+                       or ("정답 생성" if reference else "에디터 실행" if row["kind"] != "judge" else "채점")),
         "command_count": commands,
         "id": row["id"], "service": row["service"], "kind": row["kind"], "queue": row["queue"],
         "status": row["status"], "progress_current": row["current"], "progress_total": row["total"],
@@ -203,6 +204,8 @@ def admin_job(row):
 class Store:
     def __init__(self, settings: Settings):
         self.settings = settings
+        from .prepared import Prepared
+        self.prepared = Prepared(self)
 
     @contextmanager
     def connect(self, *, write=False):
@@ -251,6 +254,7 @@ class Store:
             for column in ("catalog_id", "catalog_digest", "runtime_profile_id"):
                 if column not in job_columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+        self.prepared.initialize()
 
     def node(self, db, node_id, secret):
         node = db.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
@@ -363,6 +367,7 @@ class Store:
                     raise JudgeError(409, "artifact_missing")
             now = time.time()
             core_id = uuid4().hex
+            checker_key,bundle_key = self.prepared.register(db,service,data.assignment)
             row = db.execute("""
                 INSERT INTO jobs(core_id, service, id, fingerprint, assignment, capabilities, queue, kind,
                                  catalog_id,catalog_digest,runtime_profile_id,created_at,updated_at)
@@ -371,6 +376,9 @@ class Store:
                   data.queue, data.assignment.get("task_type", "judge"), data.assignment["catalog_id"],
                   data.assignment["catalog_digest"], data.assignment["runtime_profile_id"], now, now)).fetchone()
             db.executemany("INSERT INTO job_artifacts(core_id, service, hash) VALUES(?,?,?)", [(core_id, service, h) for h in hashes])
+            if checker_key or bundle_key:
+                db.execute('INSERT INTO prepared_dependencies(core_id,service,checker_key,bundle_key) VALUES(?,?,?,?)',
+                           (core_id,service,checker_key,bundle_key))
             remember_reference(db, core_id, actor_reference)
             return public(row)
 
@@ -511,6 +519,11 @@ class Store:
                         continue
                     row = db.execute(f"""
                         SELECT * FROM jobs WHERE service=? AND status='waiting'
+                          AND NOT EXISTS(SELECT 1 FROM prepared_targets t WHERE t.core_id=jobs.core_id AND t.node_id<>?)
+                          AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d
+                              LEFT JOIN prepared_checkers c ON c.key=d.checker_key
+                              LEFT JOIN prepared_bundles b ON b.service=d.service AND b.key=d.bundle_key
+                              WHERE d.core_id=jobs.core_id AND (c.state='pending' OR b.state IN ('pending','building')))
                           AND (?=1 OR (kind!='editor-tool-batch-v1'
                                AND COALESCE(json_extract(assignment,'$.reference_output_batch'),0)!=1))
                           AND catalog_id=? AND catalog_digest=?
@@ -518,7 +531,7 @@ class Store:
                             SELECT 1 FROM json_each(jobs.capabilities) AS required
                             WHERE required.value NOT IN (SELECT value FROM json_each(?))
                         ){job_filter} ORDER BY CASE queue WHEN 'normal' THEN 0 ELSE 1 END, created_at, core_id LIMIT 1
-                    """, (service, node["slots"], node["catalog_id"], node["catalog_digest"], node["runtime_profile_ids"],
+                    """, (service, node_id, node["slots"], node["catalog_id"], node["catalog_digest"], node["runtime_profile_ids"],
                           node["capabilities"], *job_parameters)).fetchone()
                     if row:
                         break
@@ -549,7 +562,8 @@ class Store:
                     url = f"{self.settings.public_origin}/api/internal/judge/jobs/{row['core_id']}/artifacts/{checksum}"
                     return f"{url}?ticket={artifact_link(row['core_id'], checksum, lease_hash)}"
 
-                claimed.append({**rewrite_urls(json.loads(row["assignment"]), resolve), "judge_job_id": row["core_id"], "lease_token": token})
+                assignment = self.prepared.attach(db,row,json.loads(row['assignment']))
+                claimed.append({**rewrite_urls(assignment, resolve), "judge_job_id": row["core_id"], "lease_token": token})
             if claimed:
                 db.execute("UPDATE nodes SET next_background=? WHERE id=?", (next_background, node_id))
             return claimed
@@ -891,6 +905,7 @@ class Store:
         retired = []
         with self.connect(write=True) as db:
             self.recover(db, now)
+            self.prepared.expire(db,now)
             jobs = db.execute("""
                 SELECT core_id,result_file FROM jobs WHERE finished_at < ? LIMIT 500
             """, (now - self.settings.terminal_retention_seconds,)).fetchall()
@@ -899,8 +914,8 @@ class Store:
             artifacts = db.execute("""
                 SELECT service,hash FROM artifacts WHERE updated_at < ? AND NOT EXISTS (
                    SELECT 1 FROM job_artifacts WHERE service=artifacts.service AND hash=artifacts.hash
-                ) LIMIT 500
-            """, (now - self.settings.artifact_retention_seconds,)).fetchall()
+                )
+            """+self.prepared.retain_sql()+" LIMIT 500", (now - self.settings.artifact_retention_seconds,)).fetchall()
             for row in artifacts:
                 path = self.artifact_path(row["service"], row["hash"])
                 if path.is_file():

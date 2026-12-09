@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="JUDGE_", env_file=".env", extra="ignore")
 
     database_path: Path = Path("data/judge.sqlite3")
+    prepared_artifacts_enabled: bool = False
+    prepared_cache_bytes: int = Field(default=4 * 1024**3, ge=1024, le=64 * 1024**3)
     artifact_dir: Path = Path("data/judge-artifacts")
     public_origin: str = "http://127.0.0.1:8181"
     client_secrets: dict[Service, SecretStr] = Field(default_factory=dict)

@@ -1,0 +1,378 @@
+"""Shared checker builds and bounded disk bundles, outside participant timing."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import tempfile
+import time
+from uuid import uuid4
+import zipfile
+
+from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, CATALOG_CAPABILITY, runtime_profile_id
+from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECKER_FORMAT,
+    BUNDLE_FORMAT, MAX_MEMBER, MAX_CHECKER_BYTES, MAX_BUNDLE_BYTES, MAX_MANIFEST,
+    MAX_ENTRIES, HASH, artifact_hash, canonical, identity, checker_spec, bundle_spec)
+from zoj_judge_formats.zip_safety import preflight_zip
+
+CHUNK = 1024**2
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS prepared_checkers (
+ key TEXT PRIMARY KEY, spec TEXT NOT NULL, service TEXT NOT NULL,
+ job_id TEXT NOT NULL, state TEXT NOT NULL, hash TEXT, size INTEGER,
+ error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prepared_bundles (
+ service TEXT NOT NULL, key TEXT NOT NULL, assignment TEXT NOT NULL,
+ checker_key TEXT, state TEXT NOT NULL, hash TEXT, size INTEGER,
+ error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+ proactive INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(service,key)
+);
+CREATE TABLE IF NOT EXISTS prepared_dependencies (
+ core_id TEXT PRIMARY KEY REFERENCES jobs(core_id) ON DELETE CASCADE,
+ service TEXT NOT NULL, checker_key TEXT, bundle_key TEXT
+);
+CREATE INDEX IF NOT EXISTS prepared_dependencies_checker ON prepared_dependencies(checker_key);
+CREATE TABLE IF NOT EXISTS prepared_targets (
+ core_id TEXT PRIMARY KEY REFERENCES jobs(core_id) ON DELETE CASCADE,
+ node_id TEXT NOT NULL REFERENCES nodes(id)
+);
+'''
+
+
+class Prepared:
+    def __init__(self, store):
+        self.store = store
+    def initialize(self):
+        with self.store.connect(write=True) as db:
+            db.executescript(SCHEMA)
+
+    def internal_job(self, db, service, assignment, capabilities, *, target=None):
+        core_id = uuid4().hex
+        now = time.time()
+        job_id = 'zoj-internal-'+core_id
+        db.execute('''INSERT INTO jobs(core_id,service,id,fingerprint,assignment,capabilities,queue,kind,
+            catalog_id,catalog_digest,runtime_profile_id,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (core_id,service,job_id,identity(assignment),canonical(assignment),canonical(capabilities),'bulk',
+             assignment['task_type'],CATALOG_ID,CATALOG_DIGEST,assignment['runtime_profile_id'],now,now))
+        for checksum in self.hashes(assignment):
+            db.execute('INSERT INTO job_artifacts(core_id,service,hash) VALUES(?,?,?)', (core_id,service,checksum))
+        if target:
+            db.execute('INSERT INTO prepared_targets(core_id,node_id) VALUES(?,?)', (core_id,target))
+        return core_id
+
+    @staticmethod
+    def hashes(assignment):
+        values = set()
+        def walk(value):
+            if isinstance(value,dict):
+                for key,item in value.items():
+                    if key in {'url','input_url','output_url','bundle_url'} and isinstance(item,str) and item.startswith('artifact://'):
+                        checksum = artifact_hash(item)
+                        if checksum: values.add(checksum)
+                    else: walk(item)
+            elif isinstance(value,list):
+                for item in value:walk(item)
+        walk(assignment)
+        return sorted(values)
+
+    def register(self, db, service, assignment, *, retry=False):
+        if not self.store.settings.prepared_artifacts_enabled or assignment.get('task_type') or assignment.get('reference_output'):
+            return None,None
+        try:
+            spec = checker_spec(assignment)
+        except (ValueError, TypeError, KeyError):
+            # Older packages still use the existing source-checker path.
+            spec = None
+        now = time.time()
+        checker_key = identity(spec) if spec else None
+        if spec:
+            existing = db.execute('SELECT * FROM prepared_checkers WHERE key=?',(checker_key,)).fetchone()
+            if not existing or retry and existing['state']=='failed' and existing['updated_at']<now-60:
+                packages = [f for f in assignment.get('package_files',[]) if f.get('role')=='package-resource']
+                packages += [next(f for f in reversed(assignment['package_files']) if f.get('role')=='checker')]
+                if any(not str(f.get('url','')).startswith('artifact://') for f in packages):
+                    return None,None
+                build = {'catalog_id':CATALOG_ID,'catalog_digest':CATALOG_DIGEST,
+                    'runtime_profile_id':runtime_profile_id(spec['language']), 'task_type':CHECKER_PROTOCOL,
+                    'checker_build_key':checker_key,'package_files':packages,
+                    'submission':{'submission_id':checker_key,'submission_kind':'checker_build',
+                                  'language':spec['language'],'source_code':''}}
+                job = self.internal_job(db,service,build,[CATALOG_CAPABILITY,CHECKER_PROTOCOL])
+                db.execute('''INSERT INTO prepared_checkers(key,spec,service,job_id,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(key) DO UPDATE SET spec=excluded.spec,service=excluded.service,job_id=excluded.job_id,
+                    state='pending',hash=NULL,size=NULL,error=NULL,updated_at=excluded.updated_at''',
+                           (checker_key,canonical(spec),service,job,'pending',now,now))
+            else:
+                db.execute('UPDATE prepared_checkers SET updated_at=? WHERE key=?',(now,checker_key))
+        original = {k:v for k,v in assignment.items() if k not in {'compiled_checker','disk_bundle','bundle_url'}}
+        # Do not persist a participant's source in the reusable bundle catalog.
+        original['submission']={'submission_id':'prepared','submission_kind':'bundle_warm','language':'cpp17','source_code':''}
+        original['runtime_profile_id']=runtime_profile_id('cpp17')
+        key = identity(bundle_spec(original,checker_key))
+        if self.hashes(original):
+            db.execute('''INSERT INTO prepared_bundles(service,key,assignment,checker_key,state,created_at,updated_at,proactive)
+                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(service,key) DO UPDATE SET updated_at=excluded.updated_at,
+                proactive=MAX(proactive,excluded.proactive)''',
+                (service,key,canonical(original),checker_key,'pending',now,now,int(retry)))
+            db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE service=? AND key=? AND state='evicted'",(service,key))
+            if retry:
+                db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE service=? AND key=? AND state='failed'",(service,key))
+        else:
+            key = None
+        return checker_key,key
+
+    def warm(self, service, assignment):
+        for checksum in self.hashes(assignment):
+            self.store.artifact_exists(service,checksum)
+        with self.store.connect(write=True) as db:
+            checker,key = self.register(db,service,assignment,retry=True)
+        return self.status(service,key,checker)
+
+    def status(self, service, key, checker=None):
+        with self.store.connect() as db:
+            row=db.execute('SELECT * FROM prepared_bundles WHERE service=? AND key=?',(service,key)).fetchone() if key else None
+            checker=checker or (row['checker_key'] if row else None)
+            built=db.execute('SELECT state,error FROM prepared_checkers WHERE key=?',(checker,)).fetchone() if checker else None
+        return {'enabled':self.store.settings.prepared_artifacts_enabled,'key':key,'state':row['state'] if row else 'not_required',
+            'checker_key':checker,'checker_state':built['state'] if built else 'not_required',
+            'size':row['size'] if row else None,'error':row['error'] if row else None,
+            'format':BUNDLE_FORMAT}
+
+    def attach(self, db, row, assignment):
+        dependency=db.execute('SELECT * FROM prepared_dependencies WHERE core_id=?',(row['core_id'],)).fetchone()
+        if not dependency:
+            return assignment
+        checker=db.execute('SELECT * FROM prepared_checkers WHERE key=?',(dependency['checker_key'],)).fetchone()
+        if checker and checker['state']=='ready':
+            path=self.store.artifact_path(row['service'],checker['hash'])
+            if path.is_file():
+                assignment['compiled_checker']={'key':checker['key'],'sha256':checker['hash'],'size':checker['size'],
+                                               'url':'artifact://'+checker['hash']}
+        bundle=db.execute('SELECT * FROM prepared_bundles WHERE service=? AND key=?',
+                          (row['service'],dependency['bundle_key'])).fetchone()
+        if bundle and bundle['state']=='ready' and self.store.artifact_path(row['service'],bundle['hash']).is_file():
+            assignment.pop('bundle_url',None)
+            assignment['disk_bundle']={'format':BUNDLE_FORMAT,'sha256':bundle['hash'],'size':bundle['size'],
+                                       'url':'artifact://'+bundle['hash']}
+        for checksum in self.hashes(assignment):
+            db.execute('INSERT OR IGNORE INTO job_artifacts(core_id,service,hash) VALUES(?,?,?)',
+                       (row['core_id'],row['service'],checksum))
+        return assignment
+
+    def complete_checker(self, core_id, secret, lease, *, path=None, size=None, checksum=None, error=None):
+        from .store import JudgeError, digest, dump
+        with self.store.connect() as db:
+            job=self.store.leased(db,core_id,secret,lease,finished=True)
+            if job['kind']!=CHECKER_PROTOCOL:raise JudgeError(409,'job_kind_conflict')
+            build=db.execute('SELECT * FROM prepared_checkers WHERE job_id=?',(core_id,)).fetchone()
+            if not build:raise JudgeError(409,'checker_build_missing')
+            service=job['service']
+        if path is not None:
+            from zoj_judge_formats.prepared import checker_manifest
+            checker_manifest(path,json.loads(build['spec']))
+            with path.open('rb') as source:
+                preflight_zip(source,max_entries=MAX_ENTRIES+1,max_directory_bytes=(MAX_ENTRIES+1)*1024)
+            with zipfile.ZipFile(path) as archive:
+                if archive.getinfo('manifest.json').file_size>MAX_MANIFEST:raise JudgeError(422,'checker_manifest_invalid')
+                manifest=json.loads(archive.read('manifest.json'))
+                if manifest.get('key')!=build['key'] or canonical(manifest.get('spec'))!=build['spec'] or manifest.get('format')!=CHECKER_FORMAT:
+                    raise JudgeError(422,'checker_build_identity_invalid')
+                members=archive.infolist()
+                if sum(i.file_size for i in members)>MAX_CHECKER_BYTES or any(i.file_size>MAX_MEMBER for i in members):
+                    raise JudgeError(413,'checker_package_too_large')
+            self.store.store_artifact(service,checksum,path,size)
+        value={'key':build['key'],'sha256':checksum,'size':size} if path else None
+        fingerprint=digest(dump({'result':value,'error':error}))
+        with self.store.connect(write=True) as db:
+            job=self.store.leased(db,core_id,secret,lease,finished=True)
+            if job['result_fingerprint']:
+                if job['result_fingerprint']!=fingerprint:raise JudgeError(409,'lease_conflict')
+                return {'accepted':True}
+            now=time.time()
+            db.execute('''UPDATE jobs SET status=?,result=?,result_fingerprint=?,error=?,assignment='{}',
+                lease_until=NULL,finished_at=?,updated_at=? WHERE core_id=?''',
+                ('failed' if error else 'completed',dump(value) if value else None,fingerprint,error,now,now,core_id))
+            db.execute('UPDATE prepared_checkers SET state=?,hash=?,size=?,error=?,updated_at=? WHERE job_id=?',
+                       ('failed' if error else 'ready',checksum,size,error,now,core_id))
+            db.execute('DELETE FROM job_artifacts WHERE core_id=?',(core_id,))
+        return {'accepted':True}
+
+    def _copy_checker(self, service, checker):
+        if checker['service']==service:
+            return
+        try:
+            self.store.artifact_exists(service,checker['hash'])
+            return
+        except Exception:
+            pass
+        source=self.store.artifact_path(checker['service'],checker['hash'])
+        fd,name=tempfile.mkstemp(prefix='checker-copy-',dir=self.store.settings.artifact_dir/'incoming')
+        try:
+            with os.fdopen(fd,'wb') as out,source.open('rb') as incoming:
+                shutil.copyfileobj(incoming,out,CHUNK)
+            self.store.store_artifact(service,checker['hash'],Path(name),checker['size'])
+        finally:
+            Path(name).unlink(missing_ok=True)
+
+    def reserve(self, amount):
+        """Evict only idle reusable archives; never an active lease's files."""
+        limit=self.store.settings.prepared_cache_bytes
+        if amount>limit:raise ValueError('bundle exceeds reusable disk cache capacity')
+        removed=[]
+        with self.store.connect(write=True)as db:
+            used=db.execute("SELECT COALESCE(SUM(size),0) FROM prepared_bundles WHERE state='ready'").fetchone()[0]
+            candidates=db.execute('''SELECT b.* FROM prepared_bundles b WHERE b.state='ready'
+                AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
+                WHERE d.service=b.service AND d.bundle_key=b.key AND j.status IN ('waiting','preparing','judging','running'))
+                ORDER BY b.updated_at''').fetchall()
+            for row in candidates:
+                if used+amount<=limit and shutil.disk_usage(self.store.settings.artifact_dir).free>=amount+2*1024**3:break
+                referenced=db.execute('SELECT 1 FROM job_artifacts WHERE service=? AND hash=? LIMIT 1',
+                    (row['service'],row['hash'])).fetchone()
+                if referenced:continue
+                db.execute("UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL WHERE service=? AND key=?",
+                    (row['service'],row['key']))
+                shared=db.execute("SELECT 1 FROM prepared_bundles WHERE service=? AND hash=? AND state='ready' LIMIT 1",
+                    (row['service'],row['hash'])).fetchone()
+                if not shared:
+                    removed.append((row['service'],row['hash']))
+                    db.execute('DELETE FROM artifacts WHERE service=? AND hash=?',(row['service'],row['hash']))
+                used-=row['size']
+        for service,checksum in removed:
+            self.store.artifact_path(service,checksum).unlink(missing_ok=True)
+        if used+amount>limit:raise ValueError('reusable disk cache is busy')
+
+    def pump(self):
+        if not self.store.settings.prepared_artifacts_enabled:
+            return
+        now=time.time()
+        with self.store.connect(write=True) as db:
+            db.execute('''UPDATE prepared_checkers SET state='failed',error='build_not_completed'
+                WHERE state='pending' AND job_id IN (SELECT core_id FROM jobs WHERE status IN ('failed','cancelled'))''')
+            db.execute("UPDATE prepared_bundles SET state='pending' WHERE state='building' AND updated_at<?",(now-1800,))
+            row=db.execute('''SELECT b.* FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key
+                WHERE b.state='pending' AND (c.key IS NULL OR c.state IN ('ready','failed'))
+                ORDER BY EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
+                    WHERE d.service=b.service AND d.bundle_key=b.key AND j.status='waiting') DESC,
+                    b.created_at LIMIT 1''').fetchone()
+            if not row:return
+            db.execute("UPDATE prepared_bundles SET state='building',updated_at=? WHERE service=? AND key=?",
+                       (now,row['service'],row['key']))
+            checker=db.execute('SELECT * FROM prepared_checkers WHERE key=?',(row['checker_key'],)).fetchone()
+        path=None
+        try:
+            assignment=json.loads(row['assignment'])
+            if checker and checker['state']=='ready':
+                self._copy_checker(row['service'],checker)
+                assignment['compiled_checker']={'key':checker['key'],'sha256':checker['hash'],'size':checker['size'],
+                                               'url':'artifact://'+checker['hash']}
+            hashes=self.hashes(assignment)
+            sizes={h:self.store.artifact_path(row['service'],h).stat().st_size for h in hashes}
+            total=sum(sizes.values())
+            if total>MAX_BUNDLE_BYTES-32*1024**2:raise ValueError('bundle exceeds disk capacity')
+            self.reserve(total+32*1024**2)
+            if shutil.disk_usage(self.store.settings.artifact_dir).free<total+2*1024**3:
+                raise OSError('insufficient bundle disk headroom')
+            fd,name=tempfile.mkstemp(prefix='prepared-bundle-',dir=self.store.settings.artifact_dir/'incoming')
+            os.close(fd);path=Path(name)
+            manifest={'format':BUNDLE_FORMAT,'files':hashes,'sizes':sizes,'catalog_digest':CATALOG_DIGEST}
+            with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
+                archive.writestr('manifest.json',canonical(manifest))
+                for h in hashes:
+                    digest=hashlib.sha256();count=0
+                    info=zipfile.ZipInfo('blobs/'+h);info.external_attr=(stat.S_IFREG|0o600)<<16
+                    with archive.open(info,'w',force_zip64=True) as out,self.store.artifact_path(row['service'],h).open('rb') as incoming:
+                        while block:=incoming.read(CHUNK):
+                            out.write(block);digest.update(block);count+=len(block)
+                    if digest.hexdigest()!=h or count!=sizes[h]:raise ValueError('bundle source checksum differs')
+            digest=hashlib.sha256()
+            with path.open('rb') as incoming:
+                while block:=incoming.read(CHUNK):digest.update(block)
+            checksum,size=digest.hexdigest(),path.stat().st_size
+            self.store.store_artifact(row['service'],checksum,path,size)
+            with self.store.connect(write=True) as db:
+                db.execute("UPDATE prepared_bundles SET state='ready',hash=?,size=?,error=NULL,updated_at=? WHERE service=? AND key=?",
+                           (checksum,size,time.time(),row['service'],row['key']))
+                assignment['disk_bundle']={'format':BUNDLE_FORMAT,'sha256':checksum,'size':size,'url':'artifact://'+checksum}
+                assignment['task_type']=BUNDLE_PROTOCOL
+                nodes=db.execute("SELECT * FROM nodes WHERE enabled=1 AND catalog_digest=? AND last_seen_at>?",
+                                 (CATALOG_DIGEST,time.time()-self.store.settings.node_online_seconds)).fetchall()
+                for node in nodes:
+                    if row['proactive'] and BUNDLE_PROTOCOL in json.loads(node['capabilities']) and row['service'] in self.store.settings.node_pools.get(node['name'],('contest','editor','problems')):
+                        self.internal_job(db,row['service'],assignment,[CATALOG_CAPABILITY,BUNDLE_PROTOCOL],target=node['id'])
+        except Exception as error:
+            with self.store.connect(write=True) as db:
+                db.execute("UPDATE prepared_bundles SET state='failed',error=?,updated_at=? WHERE service=? AND key=?",
+                           (type(error).__name__+': '+str(error)[:256],time.time(),row['service'],row['key']))
+        finally:
+            if path:path.unlink(missing_ok=True)
+
+    def warm_package(self,path,parsed):
+        if not self.store.settings.prepared_artifacts_enabled:return None
+        from zoj_judge_formats.catalog import assignment_profile
+        judge=parsed['judge']
+        assignment={**assignment_profile('cpp17'),
+            'submission':{'submission_id':'prepared','language':'cpp17','source_code':''},
+            'testcases':[],'package_files':[]}
+        files={}
+        for case in judge['testcases']:
+            result={'display_order':case['index']}
+            for field,key in (('input','input_sha'),('output','answer_sha')):
+                checksum=case[key];files[checksum]=case[field]
+                result[field+'_url']='artifact://'+checksum
+                result[field+'_sha256']=checksum
+            assignment['testcases'].append(result)
+        for item in judge['resources']:
+            if item['role'] not in {'checker','package-resource'}:continue
+            files[item['sha256']]=item['path']
+            resource={**item,'original_filename':item['name'],'url':'artifact://'+item['sha256']}
+            if item['role']=='checker' and not item.get('source_language'):
+                languages={'.c':'c99','.cpp':'cpp17','.cc':'cpp17','.cxx':'cpp17','.py':'python311',
+                    '.java':'java8','.kt':'kotlin','.js':'javascript','.ts':'typescript','.cs':'csharp','.go':'go','.rs':'rust'}
+                language=languages.get(Path(item['name']).suffix.lower(),'cpp17')
+                resource.update(source_language=language,runtime_profile_id=runtime_profile_id(language))
+            assignment['package_files'].append(resource)
+        with zipfile.ZipFile(path)as archive:
+            for checksum,name in files.items():
+                try:
+                    self.store.artifact_exists('problems',checksum)
+                    continue
+                except Exception:pass
+                fd,temporary=tempfile.mkstemp(prefix='prepared-input-',dir=self.store.settings.artifact_dir/'incoming')
+                try:
+                    count=0;digest=hashlib.sha256()
+                    with os.fdopen(fd,'wb')as out,archive.open(name)as incoming:
+                        while block:=incoming.read(CHUNK):
+                            count+=len(block)
+                            if count>MAX_MEMBER:raise ValueError('package input exceeds file limit')
+                            digest.update(block);out.write(block)
+                    if digest.hexdigest()!=checksum:raise ValueError('package checksum differs')
+                    self.store.store_artifact('problems',checksum,Path(temporary),count)
+                finally:Path(temporary).unlink(missing_ok=True)
+        return self.warm('problems',assignment)
+
+    def retain_sql(self):
+        return ''' AND NOT EXISTS(SELECT 1 FROM prepared_checkers c WHERE c.service=artifacts.service
+            AND c.hash=artifacts.hash AND c.state='ready')
+            AND NOT EXISTS(SELECT 1 FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key
+            WHERE b.service=artifacts.service AND b.state='ready' AND (b.hash=artifacts.hash OR c.hash=artifacts.hash))'''
+
+    def expire(self, db, now):
+        db.execute('''DELETE FROM prepared_bundles WHERE updated_at<? AND NOT EXISTS(
+            SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
+            WHERE d.service=prepared_bundles.service AND d.bundle_key=prepared_bundles.key
+              AND j.status IN ('waiting','preparing','judging','running'))''',(now-7*86400,))
+        db.execute('''DELETE FROM prepared_checkers WHERE updated_at<? AND state IN ('ready','failed')
+            AND NOT EXISTS(SELECT 1 FROM prepared_bundles b WHERE b.checker_key=prepared_checkers.key)''',(now-7*86400,))
+
+    def checker(self,service,key):
+        with self.store.connect()as db:
+            row=db.execute('''SELECT c.* FROM prepared_checkers c WHERE c.key=? AND EXISTS(
+                SELECT 1 FROM prepared_bundles b WHERE b.service=? AND b.checker_key=c.key)''',(key,service)).fetchone()
+        if not row:return None
+        return {'key':key,'state':row['state'],'sha256':row['hash'],'size':row['size'],'error':row['error']}

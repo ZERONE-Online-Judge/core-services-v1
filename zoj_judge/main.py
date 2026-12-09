@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from .actor_references import reference_from_headers
 from .settings import SERVICES, Service, Settings, origin
 from .store import JudgeError, Store, authorized, rewrite_urls
+from zoj_judge_formats.prepared import CHECKER_PROTOCOL, BUNDLE_PROTOCOL, MAX_CHECKER_BYTES
 from zoj_judge_formats.catalog import (
     CATALOG_CAPABILITY, CATALOG_ID, CATALOG_DIGEST, PROFILES,
     assert_assignment_profile, bundle_profile,
@@ -235,6 +236,8 @@ async def receive_file(request, directory, limit):
 
 def assignment_artifacts(service, data, settings):
     assignment = data.assignment
+    if any(k in assignment for k in ('compiled_checker','disk_bundle','checker_build_key')) or data.id.startswith('zoj-internal-'):
+        raise JudgeError(422,'reserved_assignment')
     try:
         assert_assignment_profile(assignment)
     except (ValueError, TypeError, KeyError) as error:
@@ -339,9 +342,20 @@ def create_app(settings: Settings | None = None):
                     LOGGER.warning("Judge retention maintenance is unavailable")
 
         task = asyncio.create_task(maintain())
+        async def prepare():
+            while True:
+                await asyncio.sleep(.5)
+                try:
+                    await asyncio.to_thread(store.prepared.pump)
+                except Exception:
+                    LOGGER.exception('Prepared artifact worker is unavailable')
+        prepared_task = asyncio.create_task(prepare())
         try:
             yield
         finally:
+            prepared_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await prepared_task
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -414,6 +428,37 @@ def create_app(settings: Settings | None = None):
     def job_status(service: Service, job_id: ID, request: Request):
         client(request, service)
         return envelope(store.status(service, job_id))
+
+    @app.post('/api/judge/v1/{service}/prepared',status_code=202)
+    async def warm_prepared(service: Service,request: Request):
+        client(request,service)
+        try:
+            value=JobSubmission.model_validate(validate_json(await read_bytes(request,settings.max_assignment_bytes)))
+        except (ValueError,ValidationError):
+            raise JudgeError(422,'invalid_assignment') from None
+        assignment_artifacts(service,value,settings)
+        return envelope(await asyncio.to_thread(store.prepared.warm,service,value.assignment))
+
+    @app.get('/api/judge/v1/{service}/prepared/{key}')
+    def prepared_status(service: Service,key: Digest,request: Request):
+        client(request,service)
+        return envelope(store.prepared.status(service,key))
+
+    @app.get('/api/judge/v1/{service}/checkers/{key}')
+    def checker_status(service:Service,key:Digest,request:Request):
+        client(request,service)
+        value=store.prepared.checker(service,key)
+        if not value:raise JudgeError(404,'checker_not_available')
+        return envelope(value)
+
+    @app.get('/api/judge/v1/{service}/checkers/{key}/artifact')
+    def checker_artifact(service:Service,key:Digest,request:Request):
+        client(request,service)
+        value=store.prepared.checker(service,key)
+        if not value or value['state']!='ready':raise JudgeError(409,'checker_not_ready')
+        with store.connect()as db:
+            row=db.execute('SELECT service FROM prepared_checkers WHERE key=?',(key,)).fetchone()
+        return FileResponse(store.artifact_path(row['service'],value['sha256']),media_type='application/zip')
 
     @app.delete("/api/judge/v1/{service}/jobs/{job_id}")
     def cancel_job(service: Service, job_id: ID, request: Request):
@@ -501,7 +546,12 @@ def create_app(settings: Settings | None = None):
 
         def validate(path):
             with path.open("rb") as source:
-                return package_spec(source)
+                result=package_spec(source)
+            try:
+                store.prepared.warm_package(path,result)
+            except Exception:
+                LOGGER.exception('Problems package prewarm deferred')
+            return result
 
         async with prepare_limit["problems"], receive_file(request, incoming, MAX_UPLOAD) as (path, _, _):
             return envelope(await asyncio.to_thread(validate, path))
@@ -666,6 +716,42 @@ def create_app(settings: Settings | None = None):
 
         async with result_limit, receive_file(request, incoming, settings.max_result_bytes) as (path, size, checksum):
             return envelope(await asyncio.to_thread(save_result, path, size, checksum))
+
+    @app.post('/api/internal/judge/checker-builds/{job_id}/result')
+    async def checker_build_result(job_id: ID,request: Request):
+        token=request.headers.get('x-judge-lease','')
+        credential=request.headers.get('x-judge-node-credential','')
+        try:
+            if len(credential)>6144:raise ValueError('credential too long')
+            secret=base64.b64decode(credential,altchars=b'-_',validate=True).decode()
+            if not 1<=len(secret)<=1024 or not 1<=len(token)<=128:raise ValueError('invalid credential')
+        except (ValueError,UnicodeError):
+            raise JudgeError(403,'node_secret_invalid') from None
+        with store.connect() as db:
+            row=store.leased(db,job_id,secret,token,finished=True)
+            if row['kind']!=CHECKER_PROTOCOL:raise JudgeError(409,'job_kind_conflict')
+        if request.headers.get('content-type')=='application/json':
+            value=validate_json(await read_bytes(request,4096))
+            error=value.get('error') if isinstance(value,dict) else None
+            if not isinstance(error,str) or not 1<=len(error)<=2048:raise JudgeError(422,'invalid_checker_result')
+            return envelope(await asyncio.to_thread(store.prepared.complete_checker,job_id,secret,token,error=error))
+        async with result_limit,receive_file(request,incoming,MAX_CHECKER_BYTES) as (path,size,checksum):
+            try:
+                return envelope(await asyncio.to_thread(store.prepared.complete_checker,job_id,secret,token,
+                                                       path=path,size=size,checksum=checksum))
+            except (ValueError,KeyError,TypeError,BadZipFile,RecursionError):
+                raise JudgeError(422,'invalid_checker_package') from None
+
+    @app.post('/api/internal/judge/prepared-bundles/{job_id}/result')
+    async def bundle_ready_result(job_id: ID,request: Request):
+        value=validate_json(await read_bytes(request,4096))
+        if not isinstance(value,dict) or type(value.get('ready')) is not bool:raise JudgeError(422,'invalid_bundle_result')
+        try:
+            lease=LeaseRequest.model_validate({k:v for k,v in value.items() if k!='ready'})
+        except ValidationError:
+            raise JudgeError(422,'invalid_bundle_result') from None
+        return envelope(await asyncio.to_thread(store.finish,job_id,lease.node_secret,lease.lease_token,
+            kind=BUNDLE_PROTOCOL,value={'ready':value['ready']}))
 
     return app
 
