@@ -141,3 +141,26 @@ def test_problem_package_validation_prewarms_checker_without_decoding_tests(prep
     assert build['submission']['source_code']==''
     with store.connect()as db:
         assert db.execute("SELECT COUNT(*) FROM artifacts WHERE service='problems'").fetchone()[0]==3
+
+
+def test_explicit_warm_retries_failed_checker_and_replaces_source_only_bundle(prepared):
+    client,store,pump=prepared;value=payload(client,'contest')
+    first=store.prepared.warm('contest',value)
+    node=register(client,capabilities=[CHECKER_PROTOCOL]);[build]=claim(client,node)
+    auth={'X-Judge-Node-Credential':base64.urlsafe_b64encode(NODE_SECRET.encode()).decode(),'X-Judge-Lease':build['lease_token']}
+    assert client.post(f"{AGENT}/checker-builds/{build['judge_job_id']}/result",json={'error':'temporary compiler failure'},headers=auth).status_code==200
+    pump()
+    assert store.prepared.status('contest',first['key'])['state']=='ready'
+    retried=store.prepared.warm('contest',value)
+    assert retried['checker_state']=='pending'and retried['state']=='pending'
+    [second]=claim(client,node)
+    assert second['judge_job_id']!=build['judge_job_id']
+    assert complete(client,second,result_archive(value)).status_code==200
+    pump()
+    assert submit(client,'contest','retried',value).status_code==202
+    [normal]=claim(client,node,count=1)
+    with store.connect()as db:
+        archive=db.execute('SELECT hash FROM prepared_bundles WHERE service=? AND key=?',('contest',first['key'])).fetchone()[0]
+    with zipfile.ZipFile(store.artifact_path('contest',archive))as archive:
+        manifest=json.loads(archive.read('manifest.json'))
+    assert normal['compiled_checker']['sha256']in manifest['files']

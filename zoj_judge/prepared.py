@@ -92,7 +92,7 @@ class Prepared:
         checker_key = identity(spec) if spec else None
         if spec:
             existing = db.execute('SELECT * FROM prepared_checkers WHERE key=?',(checker_key,)).fetchone()
-            if not existing or retry and existing['state']=='failed' and existing['updated_at']<now-60:
+            if not existing or retry and existing['state']=='failed':
                 packages = [f for f in assignment.get('package_files',[]) if f.get('role')=='package-resource']
                 packages += [next(f for f in reversed(assignment['package_files']) if f.get('role')=='checker')]
                 if any(not str(f.get('url','')).startswith('artifact://') for f in packages):
@@ -107,6 +107,10 @@ class Prepared:
                     ON CONFLICT(key) DO UPDATE SET spec=excluded.spec,service=excluded.service,job_id=excluded.job_id,
                     state='pending',hash=NULL,size=NULL,error=NULL,updated_at=excluded.updated_at''',
                            (checker_key,canonical(spec),service,job,'pending',now,now))
+                if existing:
+                    # A bundle built after a failed compilation lacks the
+                    # checker package. Regenerate it after a successful retry.
+                    db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE checker_key=?",(checker_key,))
             else:
                 db.execute('UPDATE prepared_checkers SET updated_at=? WHERE key=?',(now,checker_key))
         original = {k:v for k,v in assignment.items() if k not in {'compiled_checker','disk_bundle','bundle_url'}}
@@ -331,11 +335,11 @@ class Prepared:
             if item['role'] not in {'checker','package-resource'}:continue
             files[item['sha256']]=item['path']
             resource={**item,'original_filename':item['name'],'url':'artifact://'+item['sha256']}
-            if item['role']=='checker' and not item.get('source_language'):
+            if item['role']=='checker':
                 languages={'.c':'c99','.cpp':'cpp17','.cc':'cpp17','.cxx':'cpp17','.py':'python311',
                     '.java':'java8','.kt':'kotlin','.js':'javascript','.ts':'typescript','.cs':'csharp','.go':'go','.rs':'rust'}
-                language=languages.get(Path(item['name']).suffix.lower(),'cpp17')
-                resource.update(source_language=language,runtime_profile_id=runtime_profile_id(language))
+                language=item.get('source_language')or languages.get(Path(item['name']).suffix.lower(),'cpp17')
+                resource.update(source_language=language,runtime_profile_id=item.get('runtime_profile_id')or runtime_profile_id(language))
             assignment['package_files'].append(resource)
         with zipfile.ZipFile(path)as archive:
             for checksum,name in files.items():
