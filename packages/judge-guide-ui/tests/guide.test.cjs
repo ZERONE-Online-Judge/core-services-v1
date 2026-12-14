@@ -23,7 +23,7 @@ test("both module formats export the same public components and data", async () 
   ]) {
     assert.equal(typeof guide[name], "function");
     const markup = renderToStaticMarkup(React.createElement(guide[name]));
-    assert.match(markup, /data-zoj-judge-version="1.1.5"/);
+    assert.match(markup, /data-zoj-judge-version="1.1.6"/);
   }
 });
 
