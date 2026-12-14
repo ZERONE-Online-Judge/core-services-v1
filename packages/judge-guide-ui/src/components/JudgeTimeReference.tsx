@@ -278,11 +278,10 @@ function JudgeTimeReferenceContent() {
               사용합니다. 각 실행에는 게스트 논리 CPU 하나를 배정합니다. C/C++은
               GCC 14.2.0의 -O2, CPython은 3.11.17, PyPy는 8.0.1(Python
               3.11.17)입니다. Java는 JDK 21에서 Java 8 호환 대상으로 빌드하며,
-              Kotlin 1.9.24도 같은 Temurin 21.0.12.1+1 JVM을 사용합니다.</> : <>현재 22개 언어·버전을 채점 전용 2.0GHz 고정·부스트 해제 CPU에서 측정했습니다. 테스트 하나당 논리 CPU 1개를 사용했습니다. 언어 버전과 고정 명령은 지원 언어 표와 다운로드 기록에 있습니다.</>}
+              Kotlin 1.9.24도 같은 Temurin 21.0.12.1+1 JVM을 사용합니다.</> : <>채점 전용 CPU를 2.2GHz로 고정하고 부스트를 끈 상태에서 22개 언어·버전을 VM 4대에 나눠 측정했습니다. 각 VM에서는 논리 CPU 1개로 한 번에 테스트 하나를 실행했습니다. 언어 버전과 고정 명령은 지원 언어 표와 다운로드 기록에 있습니다.</>}
             </p>
             <p>
-              각 작업·언어를 단독으로 3번 실행했습니다. 총 {measurementCount}개 제출이 모두
-              정답이고 다른 채점 작업 유입은 없었습니다. 카드는 산술평균과
+              각 언어·작업을 3번씩 실행했습니다. 총 {measurementCount}회 모두 기대 출력과 일치했습니다. 카드는 산술평균과
               최솟값·최댓값·표본 표준편차를, 계산기는 3회 중 최댓값을
               사용합니다. 언어·작업마다 반복 횟수가 다르며, 3회 동안에는 같은
               코드와 입력을 유지했습니다.
@@ -330,7 +329,7 @@ export default function JudgeTimeReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="time"
-      data-zoj-judge-version="1.1.4"
+      data-zoj-judge-version="1.1.5"
     >
       <JudgeTimeReferenceContent />
     </div>

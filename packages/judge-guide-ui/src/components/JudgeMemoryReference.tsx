@@ -88,7 +88,7 @@ function JudgeMemoryReferenceContent() {
           발생하지 않아요.
         </p>
         <p className="judge-section-footnote">
-          {historical ? "2026년 12월 4일의 이전 실행 환경(Python 3.13.16 등) 자료입니다. 현재 언어·버전의 성능을 나타내지 않습니다." : "현재 22개 언어·버전을 같은 코드·입력으로 각각 3번 측정했습니다. 프로세스 최대 RSS와 cgroup 메모리는 별도의 관측값입니다."} 지원 버전은 <a href="#judge-languages">지원 언어 표</a>에서 확인하세요.
+          {historical ? "2026년 12월 4일의 이전 실행 환경(Python 3.13.16 등) 자료입니다. 현재 언어·버전의 성능을 나타내지 않습니다." : "현재 22개 언어·버전을 VM 4대에 나눠 조건별로 같은 코드와 입력을 3번씩 실행했습니다. 프로세스 최대 RSS와 cgroup 메모리는 별도의 관측값입니다."} 지원 버전은 <a href="#judge-languages">지원 언어 표</a>에서 확인하세요.
         </p>
         <div className="judge-speed-example">
           <span className="judge-small-label">크기를 가늠하는 첫 계산</span>
@@ -137,9 +137,8 @@ function JudgeMemoryReferenceContent() {
               {historical ? "Java 2000만 개 사례는 전체 제한 128MiB 안에서 JVM 힙 상한 64MiB를 넘어 배열을 만들지 못했어요. 표시 메모리가 128MiB보다 작아도 MLE가 될 수 있어요." : "메모리 압박 66회는 AC 6회·MLE 60회로 관측됐습니다. 할당 요청 크기만으로 MLE를 가정하지 않았고, JVM 힙 한도와 실제 cgroup OOM 관측도 구분합니다."}
             </p>
             <p>
-              일반 측정은 모든 언어 {historical ? "30초" : "10초"}·512MiB 직접 설정, 한 번에 한 제출, 매번 새
-              프로세스입니다. 표시는 실제 채점기의 메모리 보고값이며 다른 작업은
-              관측되지 않았어요. 1MiB는 1,048,576바이트입니다. 실제 문제의
+              일반 측정에서는 모든 언어의 제한을 {historical ? "30초" : "10초"}·512MiB로 직접 설정했습니다.
+              각 VM에서 한 번에 테스트 하나를 새 프로세스로 실행했습니다. 1MiB는 1,048,576바이트입니다. 실제 문제의
               언어별·테스트별 제한을 먼저 확인하세요.
             </p>
             <p>
@@ -167,7 +166,7 @@ export default function JudgeMemoryReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="memory"
-      data-zoj-judge-version="1.1.4"
+      data-zoj-judge-version="1.1.5"
     >
       <JudgeMemoryReferenceContent />
     </div>

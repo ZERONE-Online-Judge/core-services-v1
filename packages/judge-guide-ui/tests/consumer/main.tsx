@@ -14,7 +14,7 @@ if (
   !estimateTimeBudget(judgeTimeBenchmark.cases[0], complexity, 10000) ||
   judgeMemoryBenchmark.measurementCount !== 264 ||
   Object.keys(judgeTimeSources).length !== 132 ||
-  judgeInfrastructure.host.physical_cores !== 64
+  judgeInfrastructure.host.physical_cores !== 40
 )
   throw new Error("Guide contract mismatch");
 createRoot(document.getElementById("root")!).render(<JudgeGuideCommon />);

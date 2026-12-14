@@ -1,43 +1,43 @@
-// Current runtime and allocation; original solo measurement provenance is retained.
+// Current judge fleet and measurement configuration.
 export const judgeInfrastructure = {
-  "version": "zoj-judge-environment-2026-12-08-v5",
-  "as_of": "2026-12-08",
-  "source": "Dedicated four-physical-core fleet layout and 14GiB inventory; solo language measurements retain their original configuration",
+  "version": "zoj-judge-environment-2026-12-15-v6",
+  "as_of": "2026-12-15",
+  "source": "Current host CPU affinity, frequency policy, installed memory, agent containers and native Isolate measurements",
   "host": {
-    "cpu_model": "AMD EPYC 7452",
+    "cpu_model": "Intel Xeon E5-2698 v4",
     "cpu_sockets": 2,
-    "memory_capacity_gb": 256,
-    "memory_module_spec": "DDR4-2933 ECC",
-    "memory_effective_rate_mt_s": 2933,
+    "memory_capacity_gb": 128,
+    "memory_module_spec": "DDR4-2133 ECC",
+    "memory_effective_rate_mt_s": 2133,
     "clock_policy": {
-      "target_mhz": 2000,
-      "source": "verified dedicated judge CPU acpi-cpufreq min=max and boost disabled",
+      "target_mhz": 2200,
+      "source": "intel_cpufreq min=max on all dedicated CPU threads and Intel Turbo Boost disabled",
       "host_policy_independently_verified": true,
       "applies_to": "judge hardware threads only",
-      "dedicated_judge_physical_cores": 48,
-      "dedicated_judge_logical_threads": 96
+      "dedicated_judge_physical_cores": 32,
+      "dedicated_judge_logical_threads": 64
     },
-    "physical_cores": 64,
-    "logical_threads": 128
+    "physical_cores": 40,
+    "logical_threads": 80
   },
   "vm": {
-    "planned_count": 12,
-    "transition": "12대 운영",
-    "vcpus_per_agent": 4,
+    "planned_count": 8,
+    "transition": "8대 운영",
+    "vcpus_per_agent": 8,
     "memory_gib_per_agent": 14,
     "submission_slots_per_agent": 1,
-    "planned_submission_slots": 12,
-    "actual_count": 12,
+    "planned_submission_slots": 8,
+    "actual_count": 8,
     "physical_cores_per_agent": 4,
-    "max_parallel_testcases": 36,
-    "allocated_physical_cores": 48,
+    "max_parallel_testcases": 24,
+    "allocated_physical_cores": 32,
     "physical_host_cores_per_agent": 4
   },
   "scope_notes": [
-    "현재 언어 22종의 단일 실측은 한 노드에서 검증했습니다. 활성 연결 상태는 채점 현황에서 별도로 확인합니다.",
-    "각 VM의 4vCPU는 서로 다른 물리 코어 4개에 배정하며 메모리는 14GiB입니다. 테스트별 논리 CPU 1개를 사용합니다. VM 전체 자원이 개별 풀이에 할당되는 것은 아닙니다.",
-    "채점 전용 CPU의 최소·최대 2.0GHz와 부스트 해제를 직접 확인했습니다.",
-    "장착 DIMM 8개 × 32GB의 표기 속도와 펌웨어 설정 속도는 2933MT/s입니다. 이것은 실측 메모리 대역폭을 뜻하지 않습니다.",
+    "채점 VM 4대에서 언어·버전 22종을 나누어 측정했습니다. VM마다 한 번에 테스트 하나를 실행했습니다.",
+    "각 VM에 물리 코어 4개와 해당 코어의 하드웨어 스레드 8개, 메모리 14GiB를 배정합니다. 채점 컨테이너는 물리 코어당 스레드 1개를 사용합니다.",
+    "채점 전용 코어는 2.2GHz 고정이며 터보 부스트를 비활성화했습니다.",
+    "32GB DDR4 ECC 메모리 4개가 장착되어 있으며 설정 속도는 2133MT/s입니다.",
     "제출 슬롯은 노드별 1개이고 제출의 테스트는 최대 3개 병렬 실행합니다.",
     "3초·1024MiB는 에이전트 fallback입니다. 테스트별 재정의·언어별 직접 설정·문제 기본값과 언어 보정이 우선합니다."
   ],
@@ -55,13 +55,13 @@ export const judgeInfrastructure = {
     "output_limit_bytes": 134217728,
     "poll_interval_seconds": 1,
     "long_poll_seconds": 20,
-    "container_cpuset": "0-3",
+    "container_cpuset": "0,2,4,6",
     "container_memory_gib": 12
   },
   "runtime_verification": {
-    "agent_version": "0.4.2",
-    "runtime_probe_nodes": 1,
-    "scope": "Current runtime identity; original solo measurements retain their recorded runtime",
+    "agent_version": "0.4.5",
+    "runtime_probe_nodes": 4,
+    "scope": "Native runtime on four measured agents. All eight active agents report version 0.4.5.",
     "active_languages": [
       "c99",
       "c11",
@@ -89,10 +89,10 @@ export const judgeInfrastructure = {
     "legacy_languages": [],
     "catalog_id": "boj-2026-12-v1",
     "catalog_digest": "f9b6de58b8caffa279232ab5c5f485f193a40a188fbd73a7c9112a072991d7af",
-    "native_runtime_fingerprint": "cc0d23c06ea611bb8c7400cca5c5780014cd0788baf1b875142c781ac42e209a",
+    "native_runtime_fingerprint": "52bd3dc0da5c28d84e2166d2873c264e619322ac0cdb84901a3b1f5c92bc53cd",
     "isolate": "2.7",
-    "registered_nodes": 12,
-    "compiler_probe_evidence": "Actual22 profile compiler/standard sources passed; exact immutable toolchain catalog and current runtime fingerprint are pinned",
+    "registered_nodes": 8,
+    "compiler_probe_evidence": "All 22 language profiles completed the standard measurements successfully",
     "versions": {
       "c99": "GCC 11.1.0",
       "c11": "GCC 11.1.0",
@@ -119,13 +119,14 @@ export const judgeInfrastructure = {
     }
   },
   "measurement_configuration": {
-    "measured_nodes": 1,
-    "parent_cpus": 2,
-    "parent_memory_gib": 8,
+    "measured_nodes": 4,
+    "parent_cpus": 4,
+    "parent_memory_gib": 12,
     "testcase_cpus": 1,
-    "requests_at_once": 1,
-    "memory_reservation_budget_mib": 6144,
-    "agent_version": "0.4.0",
-    "native_runtime_fingerprint": "52c82cde3e0096a8c724f2dbd3a61ab1b110227b10a3bf4441904527474f7aec"
+    "requests_at_once": 4,
+    "memory_reservation_budget_mib": 10816,
+    "agent_version": "0.4.5",
+    "native_runtime_fingerprint": "52bd3dc0da5c28d84e2166d2873c264e619322ac0cdb84901a3b1f5c92bc53cd",
+    "requests_per_node": 1
   }
 } as const;

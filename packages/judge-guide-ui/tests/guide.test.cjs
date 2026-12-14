@@ -23,7 +23,7 @@ test("both module formats export the same public components and data", async () 
   ]) {
     assert.equal(typeof guide[name], "function");
     const markup = renderToStaticMarkup(React.createElement(guide[name]));
-    assert.match(markup, /data-zoj-judge-version="1.1.4"/);
+    assert.match(markup, /data-zoj-judge-version="1.1.5"/);
   }
 });
 
@@ -60,11 +60,11 @@ test("single execution data preserves exact CPU statistics and sample inputs", (
   );
   assert.equal(
     guide.judgeTimeBenchmark.snapshotPath,
-    "https://contest.zoj.kr/guides/judge-catalog-solo-benchmark-2026-12-05.json",
+    "https://contest.zoj.kr/guides/judge-catalog-solo-benchmark-2026-12-15.json",
   );
   assert.equal(
     guide.judgeMemoryBenchmark.snapshotPath,
-    "https://contest.zoj.kr/guides/judge-catalog-memory-benchmark-2026-12-05.json",
+    "https://contest.zoj.kr/guides/judge-catalog-memory-benchmark-2026-12-15.json",
   );
   const serialized = JSON.stringify([
     guide.judgeTimeBenchmark,
@@ -83,15 +83,17 @@ test("hardware shows only dedicated CPU and VM resources", () => {
   assert.equal(rows.length, 2);
   assert.deepEqual(rows.map((row) => row.querySelector("dt").textContent), ["채점 전용 CPU", "채점 VM"]);
   const text = document.querySelector("aside").textContent;
-  for (const value of ["AMD EPYC 7452", "전체 64코어 중 채점 전용 48코어", "2.0GHz 고정", "부스트 해제", "12대", "4개", "4vCPU", "14GiB"])
+  for (const value of ["Intel Xeon E5-2698 v4 × 2", "전체 40코어 중 채점 전용 32코어", "2.2GHz 고정", "부스트 해제", "8대", "4개", "8vCPU", "14GiB"])
     assert.ok(text.includes(value), value);
   assert.doesNotMatch(text, /호스트|부모|256GiB|128스레드|8GiB/);
   assert.equal(guide.judgeInfrastructure.vm.allocated_physical_cores,
     guide.judgeInfrastructure.vm.planned_count * guide.judgeInfrastructure.vm.physical_host_cores_per_agent);
-  assert.equal(guide.judgeInfrastructure.host.physical_cores, 64);
-  assert.equal(guide.judgeInfrastructure.runtime_verification.agent_version, "0.4.2");
-  assert.equal(guide.judgeInfrastructure.measurement_configuration.agent_version, "0.4.0");
-  assert.notEqual(
+  assert.equal(guide.judgeInfrastructure.host.physical_cores, 40);
+  assert.equal(guide.judgeInfrastructure.runtime_verification.agent_version, "0.4.5");
+  assert.equal(guide.judgeInfrastructure.measurement_configuration.agent_version, "0.4.5");
+  assert.equal(guide.judgeInfrastructure.measurement_configuration.measured_nodes, 4);
+  assert.equal(guide.judgeInfrastructure.vm.max_parallel_testcases, 24);
+  assert.equal(
     guide.judgeInfrastructure.runtime_verification.native_runtime_fingerprint,
     guide.judgeInfrastructure.measurement_configuration.native_runtime_fingerprint,
   );

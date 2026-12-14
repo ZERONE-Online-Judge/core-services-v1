@@ -1,4 +1,4 @@
-// Generated from independently audited single-load v4 evidence.
+// Measured on Intel Xeon E5-2698 v4 with Isolate, 2026-12-15.
 export const currentJudgeMemoryBenchmark = {
   "schemaVersion": 5,
   "catalog_id": "boj-2026-12-v1",
@@ -6,56 +6,66 @@ export const currentJudgeMemoryBenchmark = {
   "measured": true,
   "publishable": true,
   "synthetic": false,
-  "measuredAt": "2026-12-05T08:16:24.098480+00:00",
-  "finishedAt": "2026-12-05T08:43:54.082380+00:00",
-  "displayDate": "2026. 12. 05.",
+  "measuredAt": "2026-12-15T01:30:33.278024+09:00",
+  "finishedAt": "2026-12-15T01:34:41.402078+09:00",
+  "displayDate": "2026. 12. 15.",
   "runtimeMetric": "isolate_cpu_time_ms",
   "samplesPerCondition": 3,
-  "nativeRuntimeFingerprint": "52c82cde3e0096a8c724f2dbd3a61ab1b110227b10a3bf4441904527474f7aec",
-  "agentVersion": "0.4.0",
-  "sourceResultsSha256": "1c51aecc959d1bdf8d9bc0f6b3a5c4122b06d4dff54ee6f72e3bbb83e2b0f59f",
-  "executorSha256": "c8ea52e2eeea307a369d7f39769c74bca848b6cae99df238dd67e5afc936f0d4",
-  "harnessSha256": "a84bdea81633da70ccf7cf2fa9a7c6ae7bd43a2680d97178de9c4055a5ed3dcd",
-  "independentAuditSha256": "d0159224dfee9877b714ed4b299e804dc21c2beabaed61f554205c9debd3ec54",
+  "nativeRuntimeFingerprint": "52bd3dc0da5c28d84e2166d2873c264e619322ac0cdb84901a3b1f5c92bc53cd",
+  "agentVersion": "0.4.5",
+  "sourceResultsSha256": "71e67cc3027a9c9a7f98015cc5b1cc4b2f06a4b0467e8e3a2b7e0a94e0d050d8",
+  "executorSha256": "28dbe5fede0c8dedfbc7ca91f4b8ee29d5f6eafc2334cbb5df98140420bd93cf",
+  "harnessSha256": "d33a054c2dee13fa6ea81e1844ab38d3350cd78a4ea8597f185a8b604ec859b2",
   "fixtureManifestSha256": "e0abcf98a2af9ad61d4f50c1fc7825d6b6e0286bc370e6728a2ee15da6813a76",
-  "hardwareProofSha256": "871bd831fd0a9a1edfb757aab0c4bbdec366871176dd319a7c770fa3c847bbf3",
+  "hardwareProofSha256": "9b103dc8cdd3194282daac0c3afbdb1c16f6c3371be5daafe772c0a25a9e6e25",
   "clockPolicy": {
-    "target_mhz": 2000,
+    "target_mhz": 2200,
     "boost_disabled": true,
-    "scope": "The measured dedicated host physical CPU, not every host CPU"
+    "scope": "Dedicated judge cores on dual Intel Xeon E5-2698 v4"
   },
   "measurementCpuAffinity": {
     "guestCpus": [
-      1,
-      2
+      0,
+      2,
+      4,
+      6
     ],
     "testcaseGuestCpus": [
       2
     ],
     "sourceHostPhysicalCores": [
       [
-        1,
-        6
+        0,
+        11
+      ],
+      [
+        0,
+        25
       ],
       [
         1,
-        5
+        11
+      ],
+      [
+        1,
+        25
       ]
     ]
   },
   "measurementContainerBudget": {
-    "cpuMax": "200000 100000",
-    "memoryMaxBytes": 8589934592
+    "cpuMax": "400000 100000",
+    "memoryMaxBytes": 12884901888
   },
   "method": {
-    "requestsAtOnce": 1,
+    "requestsAtOnce": 4,
     "testcasesPerRequest": 1,
-    "measuredNodes": 1,
+    "measuredNodes": 4,
     "compile": "Once per exact profile/source, excluded from testcase CPU",
     "processes": "Fresh process for each measured sample",
     "limits": "Explicit manual fixture limits; automatic language correction disabled",
-    "cpu": "Actual native case CPU; no wall/compile/queue substitution",
-    "memory": "Process max-rss and cgroup cg-mem are separate KiB observations"
+    "cpu": "Isolate가 기록한 테스트별 CPU 시간입니다. 대기·컴파일 시간은 제외합니다.",
+    "memory": "Process max-rss and cgroup cg-mem are separate KiB observations",
+    "requestsPerNode": 1
   },
   "measurementCount": 264,
   "cases": [
@@ -95,39 +105,39 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           1,
-          0,
-          1
+          1,
+          2
         ],
-        "min": 0,
-        "max": 1,
-        "mean": 0.6666666666666666,
+        "min": 1,
+        "max": 2,
+        "mean": 1.3333333333333333,
         "median": 1,
         "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          1544,
-          1544,
-          1544
+          1416,
+          1416,
+          1416
         ],
-        "min": 1544,
-        "max": 1544,
-        "mean": 1544,
-        "median": 1544,
+        "min": 1416,
+        "max": 1416,
+        "mean": 1416,
+        "median": 1416,
         "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          328,
-          328,
-          328
+          324,
+          324,
+          324
         ],
-        "min": 328,
-        "max": 328,
-        "mean": 328,
-        "median": 328,
+        "min": 324,
+        "max": 324,
+        "mean": 324,
+        "median": 324,
         "sampleSd": 0.0
       },
       "id": "c99-empty",
@@ -141,14 +151,14 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          1544,
-          1544,
-          1544
+          1416,
+          1416,
+          1416
         ],
-        "min": 1544,
-        "max": 1544,
-        "mean": 1544,
-        "median": 1544,
+        "min": 1416,
+        "max": 1416,
+        "mean": 1416,
+        "median": 1416,
         "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
@@ -175,54 +185,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          4,
-          4,
-          4
+          5,
+          5,
+          5
         ],
-        "min": 4,
-        "max": 4,
-        "mean": 4,
-        "median": 4,
+        "min": 5,
+        "max": 5,
+        "mean": 5,
+        "median": 5,
         "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
           5,
-          4,
-          2
+          6,
+          6
         ],
-        "min": 2,
-        "max": 5,
-        "mean": 3.6666666666666665,
-        "median": 4,
-        "sampleSd": 1.5275252316519468
+        "min": 5,
+        "max": 6,
+        "mean": 5.666666666666667,
+        "median": 6,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          4608,
+          4480,
           4480,
           4480
         ],
         "min": 4480,
-        "max": 4608,
-        "mean": 4522.666666666667,
+        "max": 4480,
+        "mean": 4480,
         "median": 4480,
-        "sampleSd": 73.9008344562721
+        "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4168,
-          4168,
-          4272
+          4164,
+          4332,
+          4164
         ],
-        "min": 4168,
-        "max": 4272,
-        "mean": 4202.666666666667,
-        "median": 4168,
-        "sampleSd": 60.04442799572108
+        "min": 4164,
+        "max": 4332,
+        "mean": 4220,
+        "median": 4164,
+        "sampleSd": 96.99484522385713
       },
       "id": "c99-1m",
       "elements": 1000000,
@@ -235,15 +245,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          4608,
+          4480,
           4480,
           4480
         ],
         "min": 4480,
-        "max": 4608,
-        "mean": 4522.666666666667,
+        "max": 4480,
+        "mean": 4480,
         "median": 4480,
-        "sampleSd": 73.9008344562721
+        "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -269,28 +279,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          37,
-          36,
-          36
+          44,
+          45,
+          46
         ],
-        "min": 36,
-        "max": 37,
-        "mean": 36.333333333333336,
-        "median": 36,
-        "sampleSd": 0.5773502691896257
+        "min": 44,
+        "max": 46,
+        "mean": 45,
+        "median": 45,
+        "sampleSd": 1.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          38,
-          37,
-          34
+          44,
+          45,
+          46
         ],
-        "min": 34,
-        "max": 38,
-        "mean": 36.333333333333336,
-        "median": 37,
-        "sampleSd": 2.0816659994661326
+        "min": 44,
+        "max": 46,
+        "mean": 45,
+        "median": 45,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -308,15 +318,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          39320,
-          39464,
-          39448
+          39400,
+          39484,
+          39500
         ],
-        "min": 39320,
-        "max": 39464,
-        "mean": 39410.666666666664,
-        "median": 39448,
-        "sampleSd": 78.92612579705995
+        "min": 39400,
+        "max": 39500,
+        "mean": 39461.333333333336,
+        "median": 39484,
+        "sampleSd": 53.7152988759565
       },
       "id": "c99-10m",
       "elements": 10000000,
@@ -363,28 +373,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          27,
-          24,
-          26
+          31,
+          31,
+          31
         ],
-        "min": 24,
-        "max": 27,
-        "mean": 25.666666666666668,
-        "median": 26,
-        "sampleSd": 1.5275252316519468
+        "min": 31,
+        "max": 31,
+        "mean": 31,
+        "median": 31,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          36,
-          33,
-          159
+          32,
+          31,
+          32
         ],
-        "min": 33,
-        "max": 159,
-        "mean": 76,
-        "median": 36,
-        "sampleSd": 71.89575787207477
+        "min": 31,
+        "max": 32,
+        "mean": 31.666666666666668,
+        "median": 32,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -483,28 +493,28 @@ export const currentJudgeMemoryBenchmark = {
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          1416,
           1544,
-          1544
+          1544,
+          1548
         ],
-        "min": 1416,
-        "max": 1544,
-        "mean": 1501.3333333333333,
+        "min": 1544,
+        "max": 1548,
+        "mean": 1545.3333333333333,
         "median": 1544,
-        "sampleSd": 73.9008344562721
+        "sampleSd": 2.309401076758503
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          372,
-          328,
-          328
+          324,
+          324,
+          324
         ],
-        "min": 328,
-        "max": 372,
-        "mean": 342.6666666666667,
-        "median": 328,
-        "sampleSd": 25.403411844343534
+        "min": 324,
+        "max": 324,
+        "mean": 324,
+        "median": 324,
+        "sampleSd": 0.0
       },
       "id": "c11-empty",
       "elements": 0,
@@ -517,15 +527,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          1416,
           1544,
-          1544
+          1544,
+          1548
         ],
-        "min": 1416,
-        "max": 1544,
-        "mean": 1501.3333333333333,
+        "min": 1544,
+        "max": 1548,
+        "mean": 1545.3333333333333,
         "median": 1544,
-        "sampleSd": 73.9008344562721
+        "sampleSd": 2.309401076758503
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -551,54 +561,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
+          6,
           5,
-          4,
-          4
+          5
         ],
-        "min": 4,
-        "max": 5,
-        "mean": 4.333333333333333,
-        "median": 4,
+        "min": 5,
+        "max": 6,
+        "mean": 5.333333333333333,
+        "median": 5,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
           6,
-          4,
+          6,
           5
         ],
-        "min": 4,
+        "min": 5,
         "max": 6,
-        "mean": 5,
-        "median": 5,
-        "sampleSd": 1.0
+        "mean": 5.666666666666667,
+        "median": 6,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           4480,
           4480,
-          4480
+          4608
         ],
         "min": 4480,
-        "max": 4480,
-        "mean": 4480,
+        "max": 4608,
+        "mean": 4522.666666666667,
         "median": 4480,
-        "sampleSd": 0.0
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4136,
           4168,
-          4232
+          4332,
+          4164
         ],
-        "min": 4136,
-        "max": 4232,
-        "mean": 4178.666666666667,
+        "min": 4164,
+        "max": 4332,
+        "mean": 4221.333333333333,
         "median": 4168,
-        "sampleSd": 48.880807412862296
+        "sampleSd": 95.86101049609968
       },
       "id": "c11-1m",
       "elements": 1000000,
@@ -613,13 +623,13 @@ export const currentJudgeMemoryBenchmark = {
         "samples": [
           4480,
           4480,
-          4480
+          4608
         ],
         "min": 4480,
-        "max": 4480,
-        "mean": 4480,
+        "max": 4608,
+        "mean": 4522.666666666667,
         "median": 4480,
-        "sampleSd": 0.0
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -645,28 +655,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          37,
-          37,
-          36
+          45,
+          46,
+          45
         ],
-        "min": 36,
-        "max": 37,
-        "mean": 36.666666666666664,
-        "median": 37,
+        "min": 45,
+        "max": 46,
+        "mean": 45.333333333333336,
+        "median": 45,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          37,
-          37,
-          36
+          45,
+          47,
+          46
         ],
-        "min": 36,
-        "max": 37,
-        "mean": 36.666666666666664,
-        "median": 37,
-        "sampleSd": 0.5773502691896257
+        "min": 45,
+        "max": 47,
+        "mean": 46,
+        "median": 46,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -684,15 +694,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          39456,
-          39344,
-          39512
+          39356,
+          39484,
+          39320
         ],
-        "min": 39344,
-        "max": 39512,
-        "mean": 39437.333333333336,
-        "median": 39456,
-        "sampleSd": 85.54141297250901
+        "min": 39320,
+        "max": 39484,
+        "mean": 39386.666666666664,
+        "median": 39356,
+        "sampleSd": 86.19358058076793
       },
       "id": "c11-10m",
       "elements": 10000000,
@@ -739,28 +749,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          24,
-          24,
-          26
+          31,
+          31,
+          31
         ],
-        "min": 24,
-        "max": 26,
-        "mean": 24.666666666666668,
-        "median": 24,
-        "sampleSd": 1.1547005383792515
+        "min": 31,
+        "max": 31,
+        "mean": 31,
+        "median": 31,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
           32,
           32,
-          156
+          32
         ],
         "min": 32,
-        "max": 156,
-        "mean": 73.33333333333333,
+        "max": 32,
+        "mean": 32,
         "median": 32,
-        "sampleSd": 71.59143337951359
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -859,27 +869,27 @@ export const currentJudgeMemoryBenchmark = {
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          1548,
-          1416,
-          1416
+          1544,
+          1544,
+          1544
         ],
-        "min": 1416,
-        "max": 1548,
-        "mean": 1460,
-        "median": 1416,
-        "sampleSd": 76.2102355330306
+        "min": 1544,
+        "max": 1544,
+        "mean": 1544,
+        "median": 1544,
+        "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          328,
-          328,
-          328
+          324,
+          324,
+          324
         ],
-        "min": 328,
-        "max": 328,
-        "mean": 328,
-        "median": 328,
+        "min": 324,
+        "max": 324,
+        "mean": 324,
+        "median": 324,
         "sampleSd": 0.0
       },
       "id": "c17-empty",
@@ -893,15 +903,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          1548,
-          1416,
-          1416
+          1544,
+          1544,
+          1544
         ],
-        "min": 1416,
-        "max": 1548,
-        "mean": 1460,
-        "median": 1416,
-        "sampleSd": 76.2102355330306
+        "min": 1544,
+        "max": 1544,
+        "mean": 1544,
+        "median": 1544,
+        "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -927,28 +937,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          4,
-          4,
+          5,
+          5,
           5
         ],
-        "min": 4,
+        "min": 5,
         "max": 5,
-        "mean": 4.333333333333333,
-        "median": 4,
-        "sampleSd": 0.5773502691896257
+        "mean": 5,
+        "median": 5,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          3,
           5,
-          5
+          6,
+          6
         ],
-        "min": 3,
-        "max": 5,
-        "mean": 4.333333333333333,
-        "median": 5,
-        "sampleSd": 1.1547005383792515
+        "min": 5,
+        "max": 6,
+        "mean": 5.666666666666667,
+        "median": 6,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -966,15 +976,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4088,
-          4108,
-          4168
+          4164,
+          4164,
+          4164
         ],
-        "min": 4088,
-        "max": 4168,
-        "mean": 4121.333333333333,
-        "median": 4108,
-        "sampleSd": 41.63331998932266
+        "min": 4164,
+        "max": 4164,
+        "mean": 4164,
+        "median": 4164,
+        "sampleSd": 0.0
       },
       "id": "c17-1m",
       "elements": 1000000,
@@ -1021,28 +1031,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          37,
-          37,
-          36
+          43,
+          44,
+          45
         ],
-        "min": 36,
-        "max": 37,
-        "mean": 36.666666666666664,
-        "median": 37,
-        "sampleSd": 0.5773502691896257
+        "min": 43,
+        "max": 45,
+        "mean": 44,
+        "median": 44,
+        "sampleSd": 1.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          37,
-          37,
-          37
+          44,
+          44,
+          46
         ],
-        "min": 37,
-        "max": 37,
-        "mean": 37,
-        "median": 37,
-        "sampleSd": 0.0
+        "min": 44,
+        "max": 46,
+        "mean": 44.666666666666664,
+        "median": 44,
+        "sampleSd": 1.1547005383792515
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -1060,15 +1070,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          39396,
-          39448,
-          39520
+          39360,
+          39404,
+          39436
         ],
-        "min": 39396,
-        "max": 39520,
-        "mean": 39454.666666666664,
-        "median": 39448,
-        "sampleSd": 62.26823695378996
+        "min": 39360,
+        "max": 39436,
+        "mean": 39400,
+        "median": 39404,
+        "sampleSd": 38.157568056677825
       },
       "id": "c17-10m",
       "elements": 10000000,
@@ -1115,28 +1125,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          24,
-          28,
-          27
+          32,
+          31,
+          31
         ],
-        "min": 24,
-        "max": 28,
-        "mean": 26.333333333333332,
-        "median": 27,
-        "sampleSd": 2.0816659994661326
+        "min": 31,
+        "max": 32,
+        "mean": 31.333333333333332,
+        "median": 31,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
           32,
-          37,
-          156
+          32,
+          32
         ],
         "min": 32,
-        "max": 156,
-        "mean": 75,
-        "median": 37,
-        "sampleSd": 70.19259220174163
+        "max": 32,
+        "mean": 32,
+        "median": 32,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -1237,25 +1247,25 @@ export const currentJudgeMemoryBenchmark = {
         "samples": [
           1544,
           1416,
-          1412
+          1544
         ],
-        "min": 1412,
+        "min": 1416,
         "max": 1544,
-        "mean": 1457.3333333333333,
-        "median": 1416,
-        "sampleSd": 75.0821772016058
+        "mean": 1501.3333333333333,
+        "median": 1544,
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          328,
-          328,
-          328
+          324,
+          324,
+          324
         ],
-        "min": 328,
-        "max": 328,
-        "mean": 328,
-        "median": 328,
+        "min": 324,
+        "max": 324,
+        "mean": 324,
+        "median": 324,
         "sampleSd": 0.0
       },
       "id": "cpp14-empty",
@@ -1271,13 +1281,13 @@ export const currentJudgeMemoryBenchmark = {
         "samples": [
           1544,
           1416,
-          1412
+          1544
         ],
-        "min": 1412,
+        "min": 1416,
         "max": 1544,
-        "mean": 1457.3333333333333,
-        "median": 1416,
-        "sampleSd": 75.0821772016058
+        "mean": 1501.3333333333333,
+        "median": 1544,
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -1303,28 +1313,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          4,
-          4,
-          4
+          6,
+          6,
+          6
         ],
-        "min": 4,
-        "max": 4,
-        "mean": 4,
-        "median": 4,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "median": 6,
         "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          5,
-          5,
-          2
+          6,
+          7,
+          7
         ],
-        "min": 2,
-        "max": 5,
-        "mean": 4,
-        "median": 5,
-        "sampleSd": 1.7320508075688772
+        "min": 6,
+        "max": 7,
+        "mean": 6.666666666666667,
+        "median": 7,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -1342,15 +1352,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4168,
-          4192,
-          4192
+          4300,
+          4164,
+          4164
         ],
-        "min": 4168,
-        "max": 4192,
-        "mean": 4184,
-        "median": 4192,
-        "sampleSd": 13.856406460551018
+        "min": 4164,
+        "max": 4300,
+        "mean": 4209.333333333333,
+        "median": 4164,
+        "sampleSd": 78.5196366097891
       },
       "id": "cpp14-1m",
       "elements": 1000000,
@@ -1397,28 +1407,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          42,
-          42,
-          42
+          52,
+          52,
+          52
         ],
-        "min": 42,
-        "max": 42,
-        "mean": 42,
-        "median": 42,
+        "min": 52,
+        "max": 52,
+        "mean": 52,
+        "median": 52,
         "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          40,
-          42,
-          40
+          53,
+          53,
+          53
         ],
-        "min": 40,
-        "max": 42,
-        "mean": 40.666666666666664,
-        "median": 40,
-        "sampleSd": 1.1547005383792515
+        "min": 53,
+        "max": 53,
+        "mean": 53,
+        "median": 53,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -1436,15 +1446,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          39520,
-          39332,
-          39368
+          39372,
+          39484,
+          39372
         ],
-        "min": 39332,
-        "max": 39520,
-        "mean": 39406.666666666664,
-        "median": 39368,
-        "sampleSd": 99.78643862436084
+        "min": 39372,
+        "max": 39484,
+        "mean": 39409.333333333336,
+        "median": 39372,
+        "sampleSd": 64.66323014923809
       },
       "id": "cpp14-10m",
       "elements": 10000000,
@@ -1491,28 +1501,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          23,
-          22,
-          26
+          33,
+          33,
+          33
         ],
-        "min": 22,
-        "max": 26,
-        "mean": 23.666666666666668,
-        "median": 23,
-        "sampleSd": 2.0816659994661326
+        "min": 33,
+        "max": 33,
+        "mean": 33,
+        "median": 33,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          23,
-          29,
-          158
+          34,
+          34,
+          34
         ],
-        "min": 23,
-        "max": 158,
-        "mean": 70,
-        "median": 29,
-        "sampleSd": 76.26925986267338
+        "min": 34,
+        "max": 34,
+        "mean": 34,
+        "median": 34,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -1585,53 +1595,53 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          1,
+          2,
           1,
           1
         ],
         "min": 1,
-        "max": 1,
-        "mean": 1,
+        "max": 2,
+        "mean": 1.3333333333333333,
         "median": 1,
-        "sampleSd": 0.0
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          1,
-          1,
-          0
+          2,
+          2,
+          2
         ],
-        "min": 0,
-        "max": 1,
-        "mean": 0.6666666666666666,
-        "median": 1,
-        "sampleSd": 0.5773502691896257
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "median": 2,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           1416,
-          1416,
-          1416
+          1544,
+          1544
         ],
         "min": 1416,
-        "max": 1416,
-        "mean": 1416,
-        "median": 1416,
-        "sampleSd": 0.0
+        "max": 1544,
+        "mean": 1501.3333333333333,
+        "median": 1544,
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          328,
-          328,
-          328
+          324,
+          324,
+          324
         ],
-        "min": 328,
-        "max": 328,
-        "mean": 328,
-        "median": 328,
+        "min": 324,
+        "max": 324,
+        "mean": 324,
+        "median": 324,
         "sampleSd": 0.0
       },
       "id": "cpp17-empty",
@@ -1646,14 +1656,14 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           1416,
-          1416,
-          1416
+          1544,
+          1544
         ],
         "min": 1416,
-        "max": 1416,
-        "mean": 1416,
-        "median": 1416,
-        "sampleSd": 0.0
+        "max": 1544,
+        "mean": 1501.3333333333333,
+        "median": 1544,
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -1679,27 +1689,27 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          5,
-          4,
-          4
+          6,
+          6,
+          6
         ],
-        "min": 4,
-        "max": 5,
-        "mean": 4.333333333333333,
-        "median": 4,
-        "sampleSd": 0.5773502691896257
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "median": 6,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          5,
-          5,
-          5
+          6,
+          6,
+          6
         ],
-        "min": 5,
-        "max": 5,
-        "mean": 5,
-        "median": 5,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "median": 6,
         "sampleSd": 0.0
       },
       "processMaxRssKiB": {
@@ -1718,15 +1728,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4168,
-          4168,
-          4304
+          4164,
+          4164,
+          4348
         ],
-        "min": 4168,
-        "max": 4304,
-        "mean": 4213.333333333333,
-        "median": 4168,
-        "sampleSd": 78.5196366097891
+        "min": 4164,
+        "max": 4348,
+        "mean": 4225.333333333333,
+        "median": 4164,
+        "sampleSd": 106.23244953089115
       },
       "id": "cpp17-1m",
       "elements": 1000000,
@@ -1773,28 +1783,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          42,
-          42,
-          45
+          52,
+          52,
+          54
         ],
-        "min": 42,
-        "max": 45,
-        "mean": 43,
-        "median": 42,
-        "sampleSd": 1.7320508075688772
+        "min": 52,
+        "max": 54,
+        "mean": 52.666666666666664,
+        "median": 52,
+        "sampleSd": 1.1547005383792515
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          42,
-          42,
-          46
+          53,
+          52,
+          54
         ],
-        "min": 42,
-        "max": 46,
-        "mean": 43.333333333333336,
-        "median": 42,
-        "sampleSd": 2.309401076758503
+        "min": 52,
+        "max": 54,
+        "mean": 53,
+        "median": 53,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -1812,15 +1822,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          39356,
-          39536,
-          39392
+          39488,
+          39408,
+          39504
         ],
-        "min": 39356,
-        "max": 39536,
-        "mean": 39428,
-        "median": 39392,
-        "sampleSd": 95.24704719832526
+        "min": 39408,
+        "max": 39504,
+        "mean": 39466.666666666664,
+        "median": 39488,
+        "sampleSd": 51.432804058629095
       },
       "id": "cpp17-10m",
       "elements": 10000000,
@@ -1867,28 +1877,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          23,
-          23,
-          26
+          33,
+          33,
+          32
         ],
-        "min": 23,
-        "max": 26,
-        "mean": 24,
-        "median": 23,
-        "sampleSd": 1.7320508075688772
+        "min": 32,
+        "max": 33,
+        "mean": 32.666666666666664,
+        "median": 33,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          31,
-          31,
-          155
+          33,
+          33,
+          33
         ],
-        "min": 31,
-        "max": 155,
-        "mean": 72.33333333333333,
-        "median": 31,
-        "sampleSd": 71.59143337951359
+        "min": 33,
+        "max": 33,
+        "mean": 33,
+        "median": 33,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -1975,20 +1985,20 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           1,
-          1,
+          2,
           1
         ],
         "min": 1,
-        "max": 1,
-        "mean": 1,
+        "max": 2,
+        "mean": 1.3333333333333333,
         "median": 1,
-        "sampleSd": 0.0
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          1544,
           1548,
+          1544,
           1420
         ],
         "min": 1420,
@@ -2000,14 +2010,14 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          328,
-          328,
-          328
+          324,
+          324,
+          324
         ],
-        "min": 328,
-        "max": 328,
-        "mean": 328,
-        "median": 328,
+        "min": 324,
+        "max": 324,
+        "mean": 324,
+        "median": 324,
         "sampleSd": 0.0
       },
       "id": "cpp20-empty",
@@ -2021,8 +2031,8 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          1544,
           1548,
+          1544,
           1420
         ],
         "min": 1420,
@@ -2055,28 +2065,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          4,
-          4,
-          5
+          6,
+          13,
+          6
         ],
-        "min": 4,
-        "max": 5,
-        "mean": 4.333333333333333,
-        "median": 4,
-        "sampleSd": 0.5773502691896257
+        "min": 6,
+        "max": 13,
+        "mean": 8.333333333333334,
+        "median": 6,
+        "sampleSd": 4.041451884327381
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          5,
-          5,
-          5
+          6,
+          13,
+          6
         ],
-        "min": 5,
-        "max": 5,
-        "mean": 5,
-        "median": 5,
-        "sampleSd": 0.0
+        "min": 6,
+        "max": 13,
+        "mean": 8.333333333333334,
+        "median": 6,
+        "sampleSd": 4.041451884327381
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -2094,15 +2104,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4168,
-          4168,
-          4168
+          4108,
+          4100,
+          4164
         ],
-        "min": 4168,
-        "max": 4168,
-        "mean": 4168,
-        "median": 4168,
-        "sampleSd": 0.0
+        "min": 4100,
+        "max": 4164,
+        "mean": 4124,
+        "median": 4108,
+        "sampleSd": 34.87119154832539
       },
       "id": "cpp20-1m",
       "elements": 1000000,
@@ -2149,28 +2159,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          41,
-          42,
-          41
+          54,
+          55,
+          52
         ],
-        "min": 41,
-        "max": 42,
-        "mean": 41.333333333333336,
-        "median": 41,
-        "sampleSd": 0.5773502691896257
+        "min": 52,
+        "max": 55,
+        "mean": 53.666666666666664,
+        "median": 54,
+        "sampleSd": 1.5275252316519468
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          42,
-          42,
-          42
+          55,
+          55,
+          53
         ],
-        "min": 42,
-        "max": 42,
-        "mean": 42,
-        "median": 42,
-        "sampleSd": 0.0
+        "min": 53,
+        "max": 55,
+        "mean": 54.333333333333336,
+        "median": 55,
+        "sampleSd": 1.1547005383792515
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -2188,15 +2198,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          39444,
-          39376,
-          39444
+          39484,
+          39308,
+          39364
         ],
-        "min": 39376,
-        "max": 39444,
-        "mean": 39421.333333333336,
-        "median": 39444,
-        "sampleSd": 39.25981830489455
+        "min": 39308,
+        "max": 39484,
+        "mean": 39385.333333333336,
+        "median": 39364,
+        "sampleSd": 89.91848160046595
       },
       "id": "cpp20-10m",
       "elements": 10000000,
@@ -2243,28 +2253,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          22,
-          23,
-          25
+          35,
+          34,
+          34
         ],
-        "min": 22,
-        "max": 25,
-        "mean": 23.333333333333332,
-        "median": 23,
-        "sampleSd": 1.5275252316519468
+        "min": 34,
+        "max": 35,
+        "mean": 34.333333333333336,
+        "median": 34,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          29,
-          31,
-          156
+          36,
+          34,
+          35
         ],
-        "min": 29,
-        "max": 156,
-        "mean": 72,
-        "median": 31,
-        "sampleSd": 72.75300681071539
+        "min": 34,
+        "max": 36,
+        "mean": 35,
+        "median": 35,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -2350,40 +2360,40 @@ export const currentJudgeMemoryBenchmark = {
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          1,
-          1,
-          1
+          2,
+          2,
+          2
         ],
-        "min": 1,
-        "max": 1,
-        "mean": 1,
-        "median": 1,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "median": 2,
         "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           1536,
-          1536,
+          1544,
           1544
         ],
         "min": 1536,
         "max": 1544,
-        "mean": 1538.6666666666667,
-        "median": 1536,
+        "mean": 1541.3333333333333,
+        "median": 1544,
         "sampleSd": 4.618802153517006
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          328,
-          328,
-          328
+          324,
+          324,
+          324
         ],
-        "min": 328,
-        "max": 328,
-        "mean": 328,
-        "median": 328,
+        "min": 324,
+        "max": 324,
+        "mean": 324,
+        "median": 324,
         "sampleSd": 0.0
       },
       "id": "cpp23-empty",
@@ -2398,13 +2408,13 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           1536,
-          1536,
+          1544,
           1544
         ],
         "min": 1536,
         "max": 1544,
-        "mean": 1538.6666666666667,
-        "median": 1536,
+        "mean": 1541.3333333333333,
+        "median": 1544,
         "sampleSd": 4.618802153517006
       },
       "memoryMetric": "process_max_rss_kib"
@@ -2431,27 +2441,27 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          4,
-          4,
-          5
+          6,
+          6,
+          6
         ],
-        "min": 4,
-        "max": 5,
-        "mean": 4.333333333333333,
-        "median": 4,
-        "sampleSd": 0.5773502691896257
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "median": 6,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          5,
-          5,
-          5
+          6,
+          6,
+          6
         ],
-        "min": 5,
-        "max": 5,
-        "mean": 5,
-        "median": 5,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "median": 6,
         "sampleSd": 0.0
       },
       "processMaxRssKiB": {
@@ -2470,15 +2480,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4344,
-          4168,
-          4344
+          4108,
+          4348,
+          4172
         ],
-        "min": 4168,
-        "max": 4344,
-        "mean": 4285.333333333333,
-        "median": 4344,
-        "sampleSd": 101.61364737737414
+        "min": 4108,
+        "max": 4348,
+        "mean": 4209.333333333333,
+        "median": 4172,
+        "sampleSd": 124.27925544246446
       },
       "id": "cpp23-1m",
       "elements": 1000000,
@@ -2525,27 +2535,27 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          42,
-          42,
-          44
+          53,
+          53,
+          54
         ],
-        "min": 42,
-        "max": 44,
-        "mean": 42.666666666666664,
-        "median": 42,
-        "sampleSd": 1.1547005383792515
+        "min": 53,
+        "max": 54,
+        "mean": 53.333333333333336,
+        "median": 53,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          43,
-          42,
-          42
+          54,
+          53,
+          54
         ],
-        "min": 42,
-        "max": 43,
-        "mean": 42.333333333333336,
-        "median": 42,
+        "min": 53,
+        "max": 54,
+        "mean": 53.666666666666664,
+        "median": 54,
         "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
@@ -2564,15 +2574,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
+          39408,
           39532,
-          39396,
-          39348
+          39356
         ],
-        "min": 39348,
+        "min": 39356,
         "max": 39532,
-        "mean": 39425.333333333336,
-        "median": 39396,
-        "sampleSd": 95.44282756359082
+        "mean": 39432,
+        "median": 39408,
+        "sampleSd": 90.42123644365851
       },
       "id": "cpp23-10m",
       "elements": 10000000,
@@ -2619,28 +2629,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          24,
-          23,
-          25
+          33,
+          32,
+          33
         ],
-        "min": 23,
-        "max": 25,
-        "mean": 24,
-        "median": 24,
-        "sampleSd": 1.0
+        "min": 32,
+        "max": 33,
+        "mean": 32.666666666666664,
+        "median": 33,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          32,
-          31,
-          155
+          34,
+          33,
+          33
         ],
-        "min": 31,
-        "max": 155,
-        "mean": 72.66666666666667,
-        "median": 32,
-        "sampleSd": 71.30451131123004
+        "min": 33,
+        "max": 34,
+        "mean": 33.333333333333336,
+        "median": 33,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -2713,54 +2723,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          25,
-          25,
-          24
+          27,
+          27,
+          27
         ],
-        "min": 24,
-        "max": 25,
-        "mean": 24.666666666666668,
-        "median": 25,
-        "sampleSd": 0.5773502691896257
+        "min": 27,
+        "max": 27,
+        "mean": 27,
+        "median": 27,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          24,
-          26,
-          22
+          27,
+          27,
+          27
         ],
-        "min": 22,
-        "max": 26,
-        "mean": 24,
-        "median": 24,
-        "sampleSd": 2.0
+        "min": 27,
+        "max": 27,
+        "mean": 27,
+        "median": 27,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          9344,
-          9344,
-          9216
+          9472,
+          9472,
+          9472
         ],
-        "min": 9216,
-        "max": 9344,
-        "mean": 9301.333333333334,
-        "median": 9344,
-        "sampleSd": 73.9008344562721
+        "min": 9472,
+        "max": 9472,
+        "mean": 9472,
+        "median": 9472,
+        "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4584,
-          4432,
-          4456
+          4452,
+          4424,
+          4472
         ],
-        "min": 4432,
-        "max": 4584,
-        "mean": 4490.666666666667,
-        "median": 4456,
-        "sampleSd": 81.71495171223766
+        "min": 4424,
+        "max": 4472,
+        "mean": 4449.333333333333,
+        "median": 4452,
+        "sampleSd": 24.110855093366833
       },
       "id": "python311-empty",
       "elements": 0,
@@ -2773,15 +2783,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          9344,
-          9344,
-          9216
+          9472,
+          9472,
+          9472
         ],
-        "min": 9216,
-        "max": 9344,
-        "mean": 9301.333333333334,
-        "median": 9344,
-        "sampleSd": 73.9008344562721
+        "min": 9472,
+        "max": 9472,
+        "mean": 9472,
+        "median": 9472,
+        "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -2807,54 +2817,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          87,
-          89,
-          93
+          93,
+          96,
+          98
         ],
-        "min": 87,
-        "max": 93,
-        "mean": 89.66666666666667,
-        "median": 89,
-        "sampleSd": 3.0550504633038935
+        "min": 93,
+        "max": 98,
+        "mean": 95.66666666666667,
+        "median": 96,
+        "sampleSd": 2.516611478423583
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          87,
-          89,
-          93
+          94,
+          96,
+          99
         ],
-        "min": 87,
-        "max": 93,
-        "mean": 89.66666666666667,
-        "median": 89,
-        "sampleSd": 3.0550504633038935
+        "min": 94,
+        "max": 99,
+        "mean": 96.33333333333333,
+        "median": 96,
+        "sampleSd": 2.516611478423583
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
+          48512,
           48384,
-          48384,
-          48384
+          48512
         ],
         "min": 48384,
-        "max": 48384,
-        "mean": 48384,
-        "median": 48384,
-        "sampleSd": 0.0
+        "max": 48512,
+        "mean": 48469.333333333336,
+        "median": 48512,
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          43796,
-          43776,
-          43616
+          43568,
+          43612,
+          43580
         ],
-        "min": 43616,
-        "max": 43796,
-        "mean": 43729.333333333336,
-        "median": 43776,
-        "sampleSd": 98.65765724632494
+        "min": 43568,
+        "max": 43612,
+        "mean": 43586.666666666664,
+        "median": 43580,
+        "sampleSd": 22.744962812309307
       },
       "id": "python311-1m",
       "elements": 1000000,
@@ -2867,15 +2877,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
+          48512,
           48384,
-          48384,
-          48384
+          48512
         ],
         "min": 48384,
-        "max": 48384,
-        "mean": 48384,
-        "median": 48384,
-        "sampleSd": 0.0
+        "max": 48512,
+        "mean": 48469.333333333336,
+        "median": 48512,
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -2901,54 +2911,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          645,
-          654,
-          647
+          732,
+          767,
+          737
         ],
-        "min": 645,
-        "max": 654,
-        "mean": 648.6666666666666,
-        "median": 647,
-        "sampleSd": 4.725815626252609
+        "min": 732,
+        "max": 767,
+        "mean": 745.3333333333334,
+        "median": 737,
+        "sampleSd": 18.929694486000912
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          646,
-          655,
-          648
+          733,
+          767,
+          737
         ],
-        "min": 646,
-        "max": 655,
-        "mean": 649.6666666666666,
-        "median": 648,
-        "sampleSd": 4.725815626252609
+        "min": 733,
+        "max": 767,
+        "mean": 745.6666666666666,
+        "median": 737,
+        "sampleSd": 18.58314648635514
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          401024,
           401152,
-          401024
+          401152,
+          401280
         ],
-        "min": 401024,
-        "max": 401152,
-        "mean": 401066.6666666667,
-        "median": 401024,
+        "min": 401152,
+        "max": 401280,
+        "mean": 401194.6666666667,
+        "median": 401152,
         "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          397024,
-          397092,
-          396920
+          397020,
+          397140,
+          397088
         ],
-        "min": 396920,
-        "max": 397092,
-        "mean": 397012,
-        "median": 397024,
-        "sampleSd": 86.62563131083085
+        "min": 397020,
+        "max": 397140,
+        "mean": 397082.6666666667,
+        "median": 397088,
+        "sampleSd": 60.177515180782706
       },
       "id": "python311-10m",
       "elements": 10000000,
@@ -2961,14 +2971,14 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          401024,
           401152,
-          401024
+          401152,
+          401280
         ],
-        "min": 401024,
-        "max": 401152,
-        "mean": 401066.6666666667,
-        "median": 401024,
+        "min": 401152,
+        "max": 401280,
+        "mean": 401194.6666666667,
+        "median": 401152,
         "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
@@ -2995,41 +3005,41 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          138,
-          137,
-          140
+          170,
+          169,
+          169
         ],
-        "min": 137,
-        "max": 140,
-        "mean": 138.33333333333334,
-        "median": 138,
-        "sampleSd": 1.5275252316519468
+        "min": 169,
+        "max": 170,
+        "mean": 169.33333333333334,
+        "median": 169,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          147,
-          146,
-          270
+          170,
+          170,
+          170
         ],
-        "min": 146,
-        "max": 270,
-        "mean": 187.66666666666666,
-        "median": 147,
-        "sampleSd": 71.30451131123004
+        "min": 170,
+        "max": 170,
+        "mean": 170,
+        "median": 170,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           135808,
-          135936,
-          135680
+          135680,
+          135808
         ],
         "min": 135680,
-        "max": 135936,
-        "mean": 135808,
+        "max": 135808,
+        "mean": 135765.33333333334,
         "median": 135808,
-        "sampleSd": 128.0
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
@@ -3056,14 +3066,14 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           135808,
-          135936,
-          135680
+          135680,
+          135808
         ],
         "min": 135680,
-        "max": 135936,
-        "mean": 135808,
+        "max": 135808,
+        "mean": 135765.33333333334,
         "median": 135808,
-        "sampleSd": 128.0
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -3089,54 +3099,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          20,
-          19,
-          19
+          22,
+          21,
+          21
         ],
-        "min": 19,
-        "max": 20,
-        "mean": 19.333333333333332,
-        "median": 19,
+        "min": 21,
+        "max": 22,
+        "mean": 21.333333333333332,
+        "median": 21,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          20,
-          20,
-          20
+          22,
+          22,
+          21
         ],
-        "min": 20,
-        "max": 20,
-        "mean": 20,
-        "median": 20,
-        "sampleSd": 0.0
+        "min": 21,
+        "max": 22,
+        "mean": 21.666666666666668,
+        "median": 22,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
+          8832,
           8704,
-          8576,
           8576
         ],
         "min": 8576,
-        "max": 8704,
-        "mean": 8618.666666666666,
-        "median": 8576,
-        "sampleSd": 73.9008344562721
+        "max": 8832,
+        "mean": 8704,
+        "median": 8704,
+        "sampleSd": 128.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          3144,
-          3192,
-          3156
+          3356,
+          3268,
+          3276
         ],
-        "min": 3144,
-        "max": 3192,
-        "mean": 3164,
-        "median": 3156,
-        "sampleSd": 24.979991993593593
+        "min": 3268,
+        "max": 3356,
+        "mean": 3300,
+        "median": 3276,
+        "sampleSd": 48.662100242385755
       },
       "id": "python313-empty",
       "elements": 0,
@@ -3149,15 +3159,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
+          8832,
           8704,
-          8576,
           8576
         ],
         "min": 8576,
-        "max": 8704,
-        "mean": 8618.666666666666,
-        "median": 8576,
-        "sampleSd": 73.9008344562721
+        "max": 8832,
+        "mean": 8704,
+        "median": 8704,
+        "sampleSd": 128.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -3183,54 +3193,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          92,
-          90,
-          89
+          102,
+          102,
+          98
         ],
-        "min": 89,
-        "max": 92,
-        "mean": 90.33333333333333,
-        "median": 90,
-        "sampleSd": 1.5275252316519468
+        "min": 98,
+        "max": 102,
+        "mean": 100.66666666666667,
+        "median": 102,
+        "sampleSd": 2.309401076758503
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          92,
-          91,
-          89
+          103,
+          103,
+          98
         ],
-        "min": 89,
-        "max": 92,
-        "mean": 90.66666666666667,
-        "median": 91,
-        "sampleSd": 1.5275252316519468
+        "min": 98,
+        "max": 103,
+        "mean": 101.33333333333333,
+        "median": 103,
+        "sampleSd": 2.8867513459481287
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           47744,
           47872,
-          47872
+          47744
         ],
         "min": 47744,
         "max": 47872,
-        "mean": 47829.333333333336,
-        "median": 47872,
+        "mean": 47786.666666666664,
+        "median": 47744,
         "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          42448,
-          42476,
-          42424
+          42384,
+          42560,
+          42564
         ],
-        "min": 42424,
-        "max": 42476,
-        "mean": 42449.333333333336,
-        "median": 42448,
-        "sampleSd": 26.025628394590846
+        "min": 42384,
+        "max": 42564,
+        "mean": 42502.666666666664,
+        "median": 42560,
+        "sampleSd": 102.78780731844284
       },
       "id": "python313-1m",
       "elements": 1000000,
@@ -3245,12 +3255,12 @@ export const currentJudgeMemoryBenchmark = {
         "samples": [
           47744,
           47872,
-          47872
+          47744
         ],
         "min": 47744,
         "max": 47872,
-        "mean": 47829.333333333336,
-        "median": 47872,
+        "mean": 47786.666666666664,
+        "median": 47744,
         "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
@@ -3277,54 +3287,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          710,
-          727,
-          702
+          818,
+          831,
+          821
         ],
-        "min": 702,
-        "max": 727,
-        "mean": 713,
-        "median": 710,
-        "sampleSd": 12.767145334803704
+        "min": 818,
+        "max": 831,
+        "mean": 823.3333333333334,
+        "median": 821,
+        "sampleSd": 6.8068592855540455
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          711,
-          726,
-          703
+          818,
+          832,
+          822
         ],
-        "min": 703,
-        "max": 726,
-        "mean": 713.3333333333334,
-        "median": 711,
-        "sampleSd": 11.67618659209133
+        "min": 818,
+        "max": 832,
+        "mean": 824,
+        "median": 822,
+        "sampleSd": 7.211102550927978
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           400384,
           400512,
-          400256
+          400384
         ],
-        "min": 400256,
+        "min": 400384,
         "max": 400512,
-        "mean": 400384,
+        "mean": 400426.6666666667,
         "median": 400384,
-        "sampleSd": 128.0
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          395904,
-          395792,
-          395896
+          395804,
+          395900,
+          395888
         ],
-        "min": 395792,
-        "max": 395904,
+        "min": 395804,
+        "max": 395900,
         "mean": 395864,
-        "median": 395896,
-        "sampleSd": 62.48199740725323
+        "median": 395888,
+        "sampleSd": 52.306787322488084
       },
       "id": "python313-10m",
       "elements": 10000000,
@@ -3339,13 +3349,13 @@ export const currentJudgeMemoryBenchmark = {
         "samples": [
           400384,
           400512,
-          400256
+          400384
         ],
-        "min": 400256,
+        "min": 400384,
         "max": 400512,
-        "mean": 400384,
+        "mean": 400426.6666666667,
         "median": 400384,
-        "sampleSd": 128.0
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -3371,41 +3381,41 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          142,
-          150,
-          155
+          177,
+          176,
+          177
         ],
-        "min": 142,
-        "max": 155,
-        "mean": 149,
-        "median": 150,
-        "sampleSd": 6.557438524302
+        "min": 176,
+        "max": 177,
+        "mean": 176.66666666666666,
+        "median": 177,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          151,
-          281,
-          285
+          177,
+          177,
+          178
         ],
-        "min": 151,
-        "max": 285,
-        "mean": 239,
-        "median": 281,
-        "sampleSd": 76.23647421018367
+        "min": 177,
+        "max": 178,
+        "mean": 177.33333333333334,
+        "median": 177,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          136064,
-          136192,
-          136320
+          136320,
+          136320,
+          136448
         ],
-        "min": 136064,
-        "max": 136320,
-        "mean": 136192,
-        "median": 136192,
-        "sampleSd": 128.0
+        "min": 136320,
+        "max": 136448,
+        "mean": 136362.66666666666,
+        "median": 136320,
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
@@ -3431,15 +3441,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          136064,
-          136192,
-          136320
+          136320,
+          136320,
+          136448
         ],
-        "min": 136064,
-        "max": 136320,
-        "mean": 136192,
-        "median": 136192,
-        "sampleSd": 128.0
+        "min": 136320,
+        "max": 136448,
+        "mean": 136362.66666666666,
+        "median": 136320,
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -3465,35 +3475,35 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          20,
-          20,
-          20
+          23,
+          22,
+          22
         ],
-        "min": 20,
-        "max": 20,
-        "mean": 20,
-        "median": 20,
-        "sampleSd": 0.0
+        "min": 22,
+        "max": 23,
+        "mean": 22.333333333333332,
+        "median": 22,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          21,
-          20,
-          20
+          23,
+          23,
+          23
         ],
-        "min": 20,
-        "max": 21,
-        "mean": 20.333333333333332,
-        "median": 20,
-        "sampleSd": 0.5773502691896257
+        "min": 23,
+        "max": 23,
+        "mean": 23,
+        "median": 23,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           8704,
-          8704,
-          8832
+          8832,
+          8704
         ],
         "min": 8704,
         "max": 8832,
@@ -3504,15 +3514,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          3548,
-          3408,
-          3324
+          3520,
+          3340,
+          3388
         ],
-        "min": 3324,
-        "max": 3548,
-        "mean": 3426.6666666666665,
-        "median": 3408,
-        "sampleSd": 113.16065276116665
+        "min": 3340,
+        "max": 3520,
+        "mean": 3416,
+        "median": 3388,
+        "sampleSd": 93.20944158184835
       },
       "id": "python314-empty",
       "elements": 0,
@@ -3526,8 +3536,8 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           8704,
-          8704,
-          8832
+          8832,
+          8704
         ],
         "min": 8704,
         "max": 8832,
@@ -3559,54 +3569,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          104,
-          118,
-          105
+          111,
+          112,
+          117
         ],
-        "min": 104,
-        "max": 118,
-        "mean": 109,
-        "median": 105,
-        "sampleSd": 7.810249675906654
+        "min": 111,
+        "max": 117,
+        "mean": 113.33333333333333,
+        "median": 112,
+        "sampleSd": 3.2145502536643185
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          105,
-          119,
-          106
+          112,
+          112,
+          118
         ],
-        "min": 105,
-        "max": 119,
-        "mean": 110,
-        "median": 106,
-        "sampleSd": 7.810249675906654
+        "min": 112,
+        "max": 118,
+        "mean": 114,
+        "median": 112,
+        "sampleSd": 3.4641016151377544
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
+          48000,
           47872,
-          47872,
-          47744
+          48000
         ],
-        "min": 47744,
-        "max": 47872,
-        "mean": 47829.333333333336,
-        "median": 47872,
+        "min": 47872,
+        "max": 48000,
+        "mean": 47957.333333333336,
+        "median": 48000,
         "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          42716,
-          42736,
+          42568,
+          42664,
           42668
         ],
-        "min": 42668,
-        "max": 42736,
-        "mean": 42706.666666666664,
-        "median": 42716,
-        "sampleSd": 34.947579792216416
+        "min": 42568,
+        "max": 42668,
+        "mean": 42633.333333333336,
+        "median": 42664,
+        "sampleSd": 56.615663321499056
       },
       "id": "python314-1m",
       "elements": 1000000,
@@ -3619,14 +3629,14 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
+          48000,
           47872,
-          47872,
-          47744
+          48000
         ],
-        "min": 47744,
-        "max": 47872,
-        "mean": 47829.333333333336,
-        "median": 47872,
+        "min": 47872,
+        "max": 48000,
+        "mean": 47957.333333333336,
+        "median": 48000,
         "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
@@ -3653,54 +3663,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          835,
-          849,
-          857
+          924,
+          929,
+          929
         ],
-        "min": 835,
-        "max": 857,
-        "mean": 847,
-        "median": 849,
-        "sampleSd": 11.135528725660043
+        "min": 924,
+        "max": 929,
+        "mean": 927.3333333333334,
+        "median": 929,
+        "sampleSd": 2.8867513459481287
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          835,
-          850,
-          857
+          925,
+          929,
+          929
         ],
-        "min": 835,
-        "max": 857,
-        "mean": 847.3333333333334,
-        "median": 850,
-        "sampleSd": 11.239810200058244
+        "min": 925,
+        "max": 929,
+        "mean": 927.6666666666666,
+        "median": 929,
+        "sampleSd": 2.309401076758503
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          400896,
-          400640,
-          400768
+          400768,
+          400768,
+          400640
         ],
         "min": 400640,
-        "max": 400896,
-        "mean": 400768,
+        "max": 400768,
+        "mean": 400725.3333333333,
         "median": 400768,
-        "sampleSd": 128.0
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          396096,
-          396100,
-          395932
+          395948,
+          396152,
+          395992
         ],
-        "min": 395932,
-        "max": 396100,
-        "mean": 396042.6666666667,
-        "median": 396096,
-        "sampleSd": 95.86101049609968
+        "min": 395948,
+        "max": 396152,
+        "mean": 396030.6666666667,
+        "median": 395992,
+        "sampleSd": 107.35610524480353
       },
       "id": "python314-10m",
       "elements": 10000000,
@@ -3713,15 +3723,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          400896,
-          400640,
-          400768
+          400768,
+          400768,
+          400640
         ],
         "min": 400640,
-        "max": 400896,
-        "mean": 400768,
+        "max": 400768,
+        "mean": 400725.3333333333,
         "median": 400768,
-        "sampleSd": 128.0
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -3747,41 +3757,41 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          167,
-          168,
-          168
+          201,
+          197,
+          200
         ],
-        "min": 167,
-        "max": 168,
-        "mean": 167.66666666666666,
-        "median": 168,
-        "sampleSd": 0.5773502691896257
+        "min": 197,
+        "max": 201,
+        "mean": 199.33333333333334,
+        "median": 200,
+        "sampleSd": 2.0816659994661326
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          176,
-          299,
-          298
+          202,
+          199,
+          201
         ],
-        "min": 176,
-        "max": 299,
-        "mean": 257.6666666666667,
-        "median": 298,
-        "sampleSd": 70.72717535242965
+        "min": 199,
+        "max": 202,
+        "mean": 200.66666666666666,
+        "median": 201,
+        "sampleSd": 1.5275252316519468
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          136192,
-          136192,
+          136320,
+          136448,
           136192
         ],
         "min": 136192,
-        "max": 136192,
-        "mean": 136192,
-        "median": 136192,
-        "sampleSd": 0.0
+        "max": 136448,
+        "mean": 136320,
+        "median": 136320,
+        "sampleSd": 128.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
@@ -3807,15 +3817,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          136192,
-          136192,
+          136320,
+          136448,
           136192
         ],
         "min": 136192,
-        "max": 136192,
-        "mean": 136192,
-        "median": 136192,
-        "sampleSd": 0.0
+        "max": 136448,
+        "mean": 136320,
+        "median": 136320,
+        "sampleSd": 128.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -3841,54 +3851,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          43,
-          43,
-          49
+          55,
+          53,
+          54
         ],
-        "min": 43,
-        "max": 49,
-        "mean": 45,
-        "median": 43,
-        "sampleSd": 3.4641016151377544
+        "min": 53,
+        "max": 55,
+        "mean": 54,
+        "median": 54,
+        "sampleSd": 1.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          44,
-          44,
-          49
+          55,
+          53,
+          54
         ],
-        "min": 44,
-        "max": 49,
-        "mean": 45.666666666666664,
-        "median": 44,
-        "sampleSd": 2.8867513459481287
+        "min": 53,
+        "max": 55,
+        "mean": 54,
+        "median": 54,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          52480,
-          52224,
-          52224
+          54912,
+          54912,
+          54784
         ],
-        "min": 52224,
-        "max": 52480,
-        "mean": 52309.333333333336,
-        "median": 52224,
-        "sampleSd": 147.8016689125442
+        "min": 54784,
+        "max": 54912,
+        "mean": 54869.333333333336,
+        "median": 54912,
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          19272,
-          19260,
-          19340
+          22048,
+          21996,
+          22044
         ],
-        "min": 19260,
-        "max": 19340,
-        "mean": 19290.666666666668,
-        "median": 19272,
-        "sampleSd": 43.14317249963583
+        "min": 21996,
+        "max": 22048,
+        "mean": 22029.333333333332,
+        "median": 22044,
+        "sampleSd": 28.93671255228094
       },
       "id": "pypy3-empty",
       "elements": 0,
@@ -3901,15 +3911,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          52480,
-          52224,
-          52224
+          54912,
+          54912,
+          54784
         ],
-        "min": 52224,
-        "max": 52480,
-        "mean": 52309.333333333336,
-        "median": 52224,
-        "sampleSd": 147.8016689125442
+        "min": 54784,
+        "max": 54912,
+        "mean": 54869.333333333336,
+        "median": 54912,
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -3935,54 +3945,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          55,
-          56,
-          56
+          70,
+          69,
+          69
         ],
-        "min": 55,
-        "max": 56,
-        "mean": 55.666666666666664,
-        "median": 56,
+        "min": 69,
+        "max": 70,
+        "mean": 69.33333333333333,
+        "median": 69,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          55,
-          56,
-          57
+          71,
+          69,
+          69
         ],
-        "min": 55,
-        "max": 57,
-        "mean": 56,
-        "median": 56,
-        "sampleSd": 1.0
+        "min": 69,
+        "max": 71,
+        "mean": 69.66666666666667,
+        "median": 69,
+        "sampleSd": 1.1547005383792515
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          64640,
-          64256,
-          64256
+          68736,
+          68352,
+          68352
         ],
-        "min": 64256,
-        "max": 64640,
-        "mean": 64384,
-        "median": 64256,
+        "min": 68352,
+        "max": 68736,
+        "mean": 68480,
+        "median": 68352,
         "sampleSd": 221.70250336881628
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          27616,
-          27548,
-          27736
+          31584,
+          31572,
+          31648
         ],
-        "min": 27548,
-        "max": 27736,
-        "mean": 27633.333333333332,
-        "median": 27616,
-        "sampleSd": 95.19103599254152
+        "min": 31572,
+        "max": 31648,
+        "mean": 31601.333333333332,
+        "median": 31584,
+        "sampleSd": 40.85747585611883
       },
       "id": "pypy3-1m",
       "elements": 1000000,
@@ -3995,14 +4005,14 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          64640,
-          64256,
-          64256
+          68736,
+          68352,
+          68352
         ],
-        "min": 64256,
-        "max": 64640,
-        "mean": 64384,
-        "median": 64256,
+        "min": 68352,
+        "max": 68736,
+        "mean": 68480,
+        "median": 68352,
         "sampleSd": 221.70250336881628
       },
       "memoryMetric": "process_max_rss_kib"
@@ -4029,54 +4039,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          126,
-          126,
-          127
+          164,
+          158,
+          164
         ],
-        "min": 126,
-        "max": 127,
-        "mean": 126.33333333333333,
-        "median": 126,
-        "sampleSd": 0.5773502691896257
+        "min": 158,
+        "max": 164,
+        "mean": 162,
+        "median": 164,
+        "sampleSd": 3.4641016151377544
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          124,
-          126,
-          127
+          164,
+          158,
+          164
         ],
-        "min": 124,
-        "max": 127,
-        "mean": 125.66666666666667,
-        "median": 126,
-        "sampleSd": 1.5275252316519468
+        "min": 158,
+        "max": 164,
+        "mean": 162,
+        "median": 164,
+        "sampleSd": 3.4641016151377544
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          135040,
-          134528,
-          135168
+          138368,
+          138752,
+          138496
         ],
-        "min": 134528,
-        "max": 135168,
-        "mean": 134912,
-        "median": 135040,
-        "sampleSd": 338.6561678162676
+        "min": 138368,
+        "max": 138752,
+        "mean": 138538.66666666666,
+        "median": 138496,
+        "sampleSd": 195.52322965144918
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          97912,
-          97960,
-          98112
+          101796,
+          101976,
+          101904
         ],
-        "min": 97912,
-        "max": 98112,
-        "mean": 97994.66666666667,
-        "median": 97960,
-        "sampleSd": 104.40945040241009
+        "min": 101796,
+        "max": 101976,
+        "mean": 101892,
+        "median": 101904,
+        "sampleSd": 90.598013223249
       },
       "id": "pypy3-10m",
       "elements": 10000000,
@@ -4089,15 +4099,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          135040,
-          134528,
-          135168
+          138368,
+          138752,
+          138496
         ],
-        "min": 134528,
-        "max": 135168,
-        "mean": 134912,
-        "median": 135040,
-        "sampleSd": 338.6561678162676
+        "min": 138368,
+        "max": 138752,
+        "mean": 138538.66666666666,
+        "median": 138496,
+        "sampleSd": 195.52322965144918
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4123,54 +4133,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          126,
-          127,
-          140
+          158,
+          158,
+          159
         ],
-        "min": 126,
-        "max": 140,
-        "mean": 131,
-        "median": 127,
-        "sampleSd": 7.810249675906654
+        "min": 158,
+        "max": 159,
+        "mean": 158.33333333333334,
+        "median": 158,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          124,
-          125,
-          141
+          159,
+          158,
+          160
         ],
-        "min": 124,
-        "max": 141,
-        "mean": 130,
-        "median": 125,
-        "sampleSd": 9.539392014169456
+        "min": 158,
+        "max": 160,
+        "mean": 159,
+        "median": 159,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          134656,
-          134400,
-          134784
+          138752,
+          138624,
+          138496
         ],
-        "min": 134400,
-        "max": 134784,
-        "mean": 134613.33333333334,
-        "median": 134656,
-        "sampleSd": 195.52322965144918
+        "min": 138496,
+        "max": 138752,
+        "mean": 138624,
+        "median": 138624,
+        "sampleSd": 128.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          98108,
-          98124,
-          98008
+          101948,
+          101916,
+          101864
         ],
-        "min": 98008,
-        "max": 98124,
-        "mean": 98080,
-        "median": 98108,
-        "sampleSd": 62.864934582006846
+        "min": 101864,
+        "max": 101948,
+        "mean": 101909.33333333333,
+        "median": 101916,
+        "sampleSd": 42.39496825489239
       },
       "id": "pypy3-pressure",
       "elements": 10000000,
@@ -4183,15 +4193,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          134656,
-          134400,
-          134784
+          138752,
+          138624,
+          138496
         ],
-        "min": 134400,
-        "max": 134784,
-        "mean": 134613.33333333334,
-        "median": 134656,
-        "sampleSd": 195.52322965144918
+        "min": 138496,
+        "max": 138752,
+        "mean": 138624,
+        "median": 138624,
+        "sampleSd": 128.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4217,54 +4227,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          68,
-          67,
-          65
+          70,
+          69,
+          72
         ],
-        "min": 65,
-        "max": 68,
-        "mean": 66.66666666666667,
-        "median": 67,
+        "min": 69,
+        "max": 72,
+        "mean": 70.33333333333333,
+        "median": 70,
         "sampleSd": 1.5275252316519468
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          69,
-          71,
-          69
+          75,
+          74,
+          76
         ],
-        "min": 69,
-        "max": 71,
-        "mean": 69.66666666666667,
-        "median": 69,
-        "sampleSd": 1.1547005383792515
+        "min": 74,
+        "max": 76,
+        "mean": 75,
+        "median": 75,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          32512,
+          32640,
           32896,
-          32640
+          33024
         ],
-        "min": 32512,
-        "max": 32896,
-        "mean": 32682.666666666668,
-        "median": 32640,
+        "min": 32640,
+        "max": 33024,
+        "mean": 32853.333333333336,
+        "median": 32896,
         "sampleSd": 195.52322965144918
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          8480,
-          8524,
-          8480
+          8512,
+          8492,
+          8504
         ],
-        "min": 8480,
-        "max": 8524,
-        "mean": 8494.666666666666,
-        "median": 8480,
-        "sampleSd": 25.403411844343534
+        "min": 8492,
+        "max": 8512,
+        "mean": 8502.666666666666,
+        "median": 8504,
+        "sampleSd": 10.066445913694333
       },
       "id": "java8-empty",
       "elements": 0,
@@ -4277,14 +4287,14 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          32512,
+          32640,
           32896,
-          32640
+          33024
         ],
-        "min": 32512,
-        "max": 32896,
-        "mean": 32682.666666666668,
-        "median": 32640,
+        "min": 32640,
+        "max": 33024,
+        "mean": 32853.333333333336,
+        "median": 32896,
         "sampleSd": 195.52322965144918
       },
       "memoryMetric": "process_max_rss_kib"
@@ -4311,54 +4321,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          88,
-          87,
-          80
+          89,
+          90,
+          89
         ],
-        "min": 80,
-        "max": 88,
-        "mean": 85,
-        "median": 87,
-        "sampleSd": 4.358898943540674
+        "min": 89,
+        "max": 90,
+        "mean": 89.33333333333333,
+        "median": 89,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          92,
-          92,
-          85
+          94,
+          94,
+          104
         ],
-        "min": 85,
-        "max": 92,
-        "mean": 89.66666666666667,
-        "median": 92,
-        "sampleSd": 4.041451884327381
+        "min": 94,
+        "max": 104,
+        "mean": 97.33333333333333,
+        "median": 94,
+        "sampleSd": 5.773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          36608,
-          36864,
-          36736
+          37120,
+          36992,
+          36608
         ],
         "min": 36608,
-        "max": 36864,
-        "mean": 36736,
-        "median": 36736,
-        "sampleSd": 128.0
+        "max": 37120,
+        "mean": 36906.666666666664,
+        "median": 36992,
+        "sampleSd": 266.453247931665
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          12432,
-          12432,
-          12564
+          12596,
+          12396,
+          12456
         ],
-        "min": 12432,
-        "max": 12564,
-        "mean": 12476,
-        "median": 12432,
-        "sampleSd": 76.2102355330306
+        "min": 12396,
+        "max": 12596,
+        "mean": 12482.666666666666,
+        "median": 12456,
+        "sampleSd": 102.63202878893769
       },
       "id": "java8-1m",
       "elements": 1000000,
@@ -4371,15 +4381,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          36608,
-          36864,
-          36736
+          37120,
+          36992,
+          36608
         ],
         "min": 36608,
-        "max": 36864,
-        "mean": 36736,
-        "median": 36736,
-        "sampleSd": 128.0
+        "max": 37120,
+        "mean": 36906.666666666664,
+        "median": 36992,
+        "sampleSd": 266.453247931665
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4405,54 +4415,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          134,
-          121,
+          139,
+          141,
           137
         ],
-        "min": 121,
-        "max": 137,
-        "mean": 130.66666666666666,
-        "median": 134,
-        "sampleSd": 8.504900548115382
+        "min": 137,
+        "max": 141,
+        "mean": 139,
+        "median": 139,
+        "sampleSd": 2.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          139,
-          126,
+          144,
+          146,
           142
         ],
-        "min": 126,
-        "max": 142,
-        "mean": 135.66666666666666,
-        "median": 139,
-        "sampleSd": 8.504900548115382
+        "min": 142,
+        "max": 146,
+        "mean": 144,
+        "median": 144,
+        "sampleSd": 2.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          73216,
-          72960,
+          73472,
+          73344,
           73472
         ],
-        "min": 72960,
+        "min": 73344,
         "max": 73472,
-        "mean": 73216,
-        "median": 73216,
-        "sampleSd": 256.0
+        "mean": 73429.33333333333,
+        "median": 73472,
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          48948,
-          48744,
-          48756
+          48700,
+          48900,
+          48696
         ],
-        "min": 48744,
-        "max": 48948,
-        "mean": 48816,
-        "median": 48756,
-        "sampleSd": 114.47270417003348
+        "min": 48696,
+        "max": 48900,
+        "mean": 48765.333333333336,
+        "median": 48700,
+        "sampleSd": 116.6419021335529
       },
       "id": "java8-10m",
       "elements": 10000000,
@@ -4465,15 +4475,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          73216,
-          72960,
+          73472,
+          73344,
           73472
         ],
-        "min": 72960,
+        "min": 73344,
         "max": 73472,
-        "mean": 73216,
-        "median": 73216,
-        "sampleSd": 256.0
+        "mean": 73429.33333333333,
+        "median": 73472,
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4499,54 +4509,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          70,
-          67,
-          70
+          75,
+          75,
+          76
         ],
-        "min": 67,
-        "max": 70,
-        "mean": 69,
-        "median": 70,
-        "sampleSd": 1.7320508075688772
+        "min": 75,
+        "max": 76,
+        "mean": 75.33333333333333,
+        "median": 75,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          75,
-          72,
-          74
+          82,
+          80,
+          80
         ],
-        "min": 72,
-        "max": 75,
-        "mean": 73.66666666666667,
-        "median": 74,
-        "sampleSd": 1.5275252316519468
+        "min": 80,
+        "max": 82,
+        "mean": 80.66666666666667,
+        "median": 80,
+        "sampleSd": 1.1547005383792515
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          34048,
-          33536,
-          33664
+          33920,
+          33920,
+          34176
         ],
-        "min": 33536,
-        "max": 34048,
-        "mean": 33749.333333333336,
-        "median": 33664,
-        "sampleSd": 266.453247931665
+        "min": 33920,
+        "max": 34176,
+        "mean": 34005.333333333336,
+        "median": 33920,
+        "sampleSd": 147.8016689125442
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          9520,
-          9508,
-          9544
+          9400,
+          9380,
+          9536
         ],
-        "min": 9508,
-        "max": 9544,
-        "mean": 9524,
-        "median": 9520,
-        "sampleSd": 18.33030277982336
+        "min": 9380,
+        "max": 9536,
+        "mean": 9438.666666666666,
+        "median": 9400,
+        "sampleSd": 84.88423489278402
       },
       "id": "java8-pressure",
       "elements": 20000000,
@@ -4559,15 +4569,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          34048,
-          33536,
-          33664
+          33920,
+          33920,
+          34176
         ],
-        "min": 33536,
-        "max": 34048,
-        "mean": 33749.333333333336,
-        "median": 33664,
-        "sampleSd": 266.453247931665
+        "min": 33920,
+        "max": 34176,
+        "mean": 34005.333333333336,
+        "median": 33920,
+        "sampleSd": 147.8016689125442
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4593,54 +4603,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          70,
-          74,
-          72
+          78,
+          78,
+          76
         ],
-        "min": 70,
-        "max": 74,
-        "mean": 72,
-        "median": 72,
-        "sampleSd": 2.0
+        "min": 76,
+        "max": 78,
+        "mean": 77.33333333333333,
+        "median": 78,
+        "sampleSd": 1.1547005383792515
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          75,
-          78,
-          77
+          83,
+          83,
+          80
         ],
-        "min": 75,
-        "max": 78,
-        "mean": 76.66666666666667,
-        "median": 77,
-        "sampleSd": 1.5275252316519468
+        "min": 80,
+        "max": 83,
+        "mean": 82,
+        "median": 83,
+        "sampleSd": 1.7320508075688772
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          34816,
-          35168,
-          34936
+          35200,
+          35072,
+          34944
         ],
-        "min": 34816,
-        "max": 35168,
-        "mean": 34973.333333333336,
-        "median": 34936,
-        "sampleSd": 178.9450567446146
+        "min": 34944,
+        "max": 35200,
+        "mean": 35072,
+        "median": 35072,
+        "sampleSd": 128.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          16668,
-          16656,
-          16464
+          16508,
+          16516,
+          16704
         ],
-        "min": 16464,
-        "max": 16668,
-        "mean": 16596,
-        "median": 16656,
-        "sampleSd": 114.47270417003348
+        "min": 16508,
+        "max": 16704,
+        "mean": 16576,
+        "median": 16516,
+        "sampleSd": 110.92339699089638
       },
       "id": "java17-empty",
       "elements": 0,
@@ -4653,15 +4663,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          34816,
-          35168,
-          34936
+          35200,
+          35072,
+          34944
         ],
-        "min": 34816,
-        "max": 35168,
-        "mean": 34973.333333333336,
-        "median": 34936,
-        "sampleSd": 178.9450567446146
+        "min": 34944,
+        "max": 35200,
+        "mean": 35072,
+        "median": 35072,
+        "sampleSd": 128.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4687,54 +4697,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          93,
-          93,
-          94
+          98,
+          99,
+          99
         ],
-        "min": 93,
-        "max": 94,
-        "mean": 93.33333333333333,
-        "median": 93,
+        "min": 98,
+        "max": 99,
+        "mean": 98.66666666666667,
+        "median": 99,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          97,
-          96,
-          99
+          103,
+          103,
+          103
         ],
-        "min": 96,
-        "max": 99,
-        "mean": 97.33333333333333,
-        "median": 97,
-        "sampleSd": 1.5275252316519468
+        "min": 103,
+        "max": 103,
+        "mean": 103,
+        "median": 103,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          39040,
-          39040,
-          39040
+          39036,
+          39232,
+          39216
         ],
-        "min": 39040,
-        "max": 39040,
-        "mean": 39040,
-        "median": 39040,
-        "sampleSd": 0.0
+        "min": 39036,
+        "max": 39232,
+        "mean": 39161.333333333336,
+        "median": 39216,
+        "sampleSd": 108.8362684647601
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          20528,
+          20736,
           20576,
-          20520
+          20544
         ],
-        "min": 20520,
-        "max": 20576,
-        "mean": 20541.333333333332,
-        "median": 20528,
-        "sampleSd": 30.28751117760146
+        "min": 20544,
+        "max": 20736,
+        "mean": 20618.666666666668,
+        "median": 20576,
+        "sampleSd": 102.86560811725819
       },
       "id": "java17-1m",
       "elements": 1000000,
@@ -4747,15 +4757,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          39040,
-          39040,
-          39040
+          39036,
+          39232,
+          39216
         ],
-        "min": 39040,
-        "max": 39040,
-        "mean": 39040,
-        "median": 39040,
-        "sampleSd": 0.0
+        "min": 39036,
+        "max": 39232,
+        "mean": 39161.333333333336,
+        "median": 39216,
+        "sampleSd": 108.8362684647601
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4781,54 +4791,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          130,
-          132,
-          132
+          149,
+          151,
+          144
         ],
-        "min": 130,
-        "max": 132,
-        "mean": 131.33333333333334,
-        "median": 132,
-        "sampleSd": 1.1547005383792515
+        "min": 144,
+        "max": 151,
+        "mean": 148,
+        "median": 149,
+        "sampleSd": 3.605551275463989
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          135,
-          137,
-          136
+          153,
+          156,
+          149
         ],
-        "min": 135,
-        "max": 137,
-        "mean": 136,
-        "median": 136,
-        "sampleSd": 1.0
+        "min": 149,
+        "max": 156,
+        "mean": 152.66666666666666,
+        "median": 153,
+        "sampleSd": 3.511884584284246
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          75516,
-          75264,
-          75380
+          75436,
+          75436,
+          75488
         ],
-        "min": 75264,
-        "max": 75516,
-        "mean": 75386.66666666667,
-        "median": 75380,
-        "sampleSd": 126.13220577367754
+        "min": 75436,
+        "max": 75488,
+        "mean": 75453.33333333333,
+        "median": 75436,
+        "sampleSd": 30.02221399786054
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          56984,
-          56988,
-          56848
+          56840,
+          56916,
+          56992
         ],
-        "min": 56848,
-        "max": 56988,
-        "mean": 56940,
-        "median": 56984,
-        "sampleSd": 79.6994353806851
+        "min": 56840,
+        "max": 56992,
+        "mean": 56916,
+        "median": 56916,
+        "sampleSd": 76.0
       },
       "id": "java17-10m",
       "elements": 10000000,
@@ -4841,15 +4851,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          75516,
-          75264,
-          75380
+          75436,
+          75436,
+          75488
         ],
-        "min": 75264,
-        "max": 75516,
-        "mean": 75386.66666666667,
-        "median": 75380,
-        "sampleSd": 126.13220577367754
+        "min": 75436,
+        "max": 75488,
+        "mean": 75453.33333333333,
+        "median": 75436,
+        "sampleSd": 30.02221399786054
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4875,54 +4885,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          75,
-          73,
-          76
+          83,
+          82,
+          83
         ],
-        "min": 73,
-        "max": 76,
-        "mean": 74.66666666666667,
-        "median": 75,
-        "sampleSd": 1.5275252316519468
+        "min": 82,
+        "max": 83,
+        "mean": 82.66666666666667,
+        "median": 83,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          80,
-          77,
-          80
+          88,
+          87,
+          88
         ],
-        "min": 77,
-        "max": 80,
-        "mean": 79,
-        "median": 80,
-        "sampleSd": 1.7320508075688772
+        "min": 87,
+        "max": 88,
+        "mean": 87.66666666666667,
+        "median": 88,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          36008,
-          35712,
-          35908
+          36096,
+          36088,
+          36088
         ],
-        "min": 35712,
-        "max": 36008,
-        "mean": 35876,
-        "median": 35908,
-        "sampleSd": 150.57224179774968
+        "min": 36088,
+        "max": 36096,
+        "mean": 36090.666666666664,
+        "median": 36088,
+        "sampleSd": 4.618802153517006
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          17708,
-          17536,
-          17556
+          17732,
+          17504,
+          17728
         ],
-        "min": 17536,
-        "max": 17708,
-        "mean": 17600,
-        "median": 17556,
-        "sampleSd": 94.06380813043877
+        "min": 17504,
+        "max": 17732,
+        "mean": 17654.666666666668,
+        "median": 17728,
+        "sampleSd": 130.49648781991542
       },
       "id": "java17-pressure",
       "elements": 20000000,
@@ -4935,15 +4945,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          36008,
-          35712,
-          35908
+          36096,
+          36088,
+          36088
         ],
-        "min": 35712,
-        "max": 36008,
-        "mean": 35876,
-        "median": 35908,
-        "sampleSd": 150.57224179774968
+        "min": 36088,
+        "max": 36096,
+        "mean": 36090.666666666664,
+        "median": 36088,
+        "sampleSd": 4.618802153517006
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -4969,54 +4979,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          43,
-          44,
-          42
+          50,
+          50,
+          50
         ],
-        "min": 42,
-        "max": 44,
-        "mean": 43,
-        "median": 43,
-        "sampleSd": 1.0
+        "min": 50,
+        "max": 50,
+        "mean": 50,
+        "median": 50,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          47,
-          45,
-          46
+          53,
+          53,
+          54
         ],
-        "min": 45,
-        "max": 47,
-        "mean": 46,
-        "median": 46,
-        "sampleSd": 1.0
+        "min": 53,
+        "max": 54,
+        "mean": 53.333333333333336,
+        "median": 53,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          36680,
-          36656,
-          36712
+          36644,
+          36628,
+          36524
         ],
-        "min": 36656,
-        "max": 36712,
-        "mean": 36682.666666666664,
-        "median": 36680,
-        "sampleSd": 28.09507667427397
+        "min": 36524,
+        "max": 36644,
+        "mean": 36598.666666666664,
+        "median": 36628,
+        "sampleSd": 65.15622252197662
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          17324,
-          17472,
-          17240
+          17256,
+          17176,
+          17380
         ],
-        "min": 17240,
-        "max": 17472,
-        "mean": 17345.333333333332,
-        "median": 17324,
-        "sampleSd": 117.46205060926415
+        "min": 17176,
+        "max": 17380,
+        "mean": 17270.666666666668,
+        "median": 17256,
+        "sampleSd": 102.78780731844284
       },
       "id": "java21-empty",
       "elements": 0,
@@ -5029,15 +5039,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          36680,
-          36656,
-          36712
+          36644,
+          36628,
+          36524
         ],
-        "min": 36656,
-        "max": 36712,
-        "mean": 36682.666666666664,
-        "median": 36680,
-        "sampleSd": 28.09507667427397
+        "min": 36524,
+        "max": 36644,
+        "mean": 36598.666666666664,
+        "median": 36628,
+        "sampleSd": 65.15622252197662
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5063,54 +5073,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          66,
-          68,
-          65
+          69,
+          70,
+          69
         ],
-        "min": 65,
-        "max": 68,
-        "mean": 66.33333333333333,
-        "median": 66,
-        "sampleSd": 1.5275252316519468
+        "min": 69,
+        "max": 70,
+        "mean": 69.33333333333333,
+        "median": 69,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          70,
-          83,
-          78
+          72,
+          73,
+          73
         ],
-        "min": 70,
-        "max": 83,
-        "mean": 77,
-        "median": 78,
-        "sampleSd": 6.557438524302
+        "min": 72,
+        "max": 73,
+        "mean": 72.66666666666667,
+        "median": 73,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          42060,
-          41852,
-          41784
+          41676,
+          41984,
+          41780
         ],
-        "min": 41784,
-        "max": 42060,
-        "mean": 41898.666666666664,
-        "median": 41852,
-        "sampleSd": 143.79615201156577
+        "min": 41676,
+        "max": 41984,
+        "mean": 41813.333333333336,
+        "median": 41780,
+        "sampleSd": 156.6822687266601
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          21872,
-          22052,
-          21936
+          21768,
+          21792,
+          21824
         ],
-        "min": 21872,
-        "max": 22052,
-        "mean": 21953.333333333332,
-        "median": 21936,
-        "sampleSd": 91.24326459160332
+        "min": 21768,
+        "max": 21824,
+        "mean": 21794.666666666668,
+        "median": 21792,
+        "sampleSd": 28.09507667427397
       },
       "id": "java21-1m",
       "elements": 1000000,
@@ -5123,15 +5133,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          42060,
-          41852,
-          41784
+          41676,
+          41984,
+          41780
         ],
-        "min": 41784,
-        "max": 42060,
-        "mean": 41898.666666666664,
-        "median": 41852,
-        "sampleSd": 143.79615201156577
+        "min": 41676,
+        "max": 41984,
+        "mean": 41813.333333333336,
+        "median": 41780,
+        "sampleSd": 156.6822687266601
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5157,54 +5167,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          101,
-          101,
-          105
+          124,
+          123,
+          123
         ],
-        "min": 101,
-        "max": 105,
-        "mean": 102.33333333333333,
-        "median": 101,
-        "sampleSd": 2.309401076758503
+        "min": 123,
+        "max": 124,
+        "mean": 123.33333333333333,
+        "median": 123,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          105,
-          105,
-          108
+          128,
+          126,
+          127
         ],
-        "min": 105,
-        "max": 108,
-        "mean": 106,
-        "median": 105,
-        "sampleSd": 1.7320508075688772
+        "min": 126,
+        "max": 128,
+        "mean": 127,
+        "median": 127,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          77900,
-          77900,
-          77676
+          77880,
+          77788,
+          77572
         ],
-        "min": 77676,
-        "max": 77900,
-        "mean": 77825.33333333333,
-        "median": 77900,
-        "sampleSd": 129.32646029847618
+        "min": 77572,
+        "max": 77880,
+        "mean": 77746.66666666667,
+        "median": 77788,
+        "sampleSd": 158.10545004310677
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          57636,
-          57512,
-          57672
+          57664,
+          57652,
+          57472
         ],
-        "min": 57512,
-        "max": 57672,
-        "mean": 57606.666666666664,
-        "median": 57636,
-        "sampleSd": 83.93648392286475
+        "min": 57472,
+        "max": 57664,
+        "mean": 57596,
+        "median": 57652,
+        "sampleSd": 107.55463727799001
       },
       "id": "java21-10m",
       "elements": 10000000,
@@ -5217,15 +5227,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          77900,
-          77900,
-          77676
+          77880,
+          77788,
+          77572
         ],
-        "min": 77676,
-        "max": 77900,
-        "mean": 77825.33333333333,
-        "median": 77900,
-        "sampleSd": 129.32646029847618
+        "min": 77572,
+        "max": 77880,
+        "mean": 77746.66666666667,
+        "median": 77788,
+        "sampleSd": 158.10545004310677
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5251,54 +5261,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          52,
-          48,
-          49
+          56,
+          56,
+          56
         ],
-        "min": 48,
-        "max": 52,
-        "mean": 49.666666666666664,
-        "median": 49,
-        "sampleSd": 2.0816659994661326
+        "min": 56,
+        "max": 56,
+        "mean": 56,
+        "median": 56,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          55,
-          52,
-          52
+          59,
+          60,
+          60
         ],
-        "min": 52,
-        "max": 55,
-        "mean": 53,
-        "median": 52,
-        "sampleSd": 1.7320508075688772
+        "min": 59,
+        "max": 60,
+        "mean": 59.666666666666664,
+        "median": 60,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          37040,
-          36988,
-          37320
+          37096,
+          36996,
+          37012
         ],
-        "min": 36988,
-        "max": 37320,
-        "mean": 37116,
-        "median": 37040,
-        "sampleSd": 178.5721142843977
+        "min": 36996,
+        "max": 37096,
+        "mean": 37034.666666666664,
+        "median": 37012,
+        "sampleSd": 53.7152988759565
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          17692,
-          17640,
-          17628
+          17728,
+          17764,
+          17688
         ],
-        "min": 17628,
-        "max": 17692,
-        "mean": 17653.333333333332,
-        "median": 17640,
-        "sampleSd": 34.01960219246153
+        "min": 17688,
+        "max": 17764,
+        "mean": 17726.666666666668,
+        "median": 17728,
+        "sampleSd": 38.01753981168867
       },
       "id": "java21-pressure",
       "elements": 20000000,
@@ -5311,15 +5321,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          37040,
-          36988,
-          37320
+          37096,
+          36996,
+          37012
         ],
-        "min": 36988,
-        "max": 37320,
-        "mean": 37116,
-        "median": 37040,
-        "sampleSd": 178.5721142843977
+        "min": 36996,
+        "max": 37096,
+        "mean": 37034.666666666664,
+        "median": 37012,
+        "sampleSd": 53.7152988759565
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5345,54 +5355,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          42,
-          42,
-          41
+          51,
+          52,
+          51
         ],
-        "min": 41,
-        "max": 42,
-        "mean": 41.666666666666664,
-        "median": 42,
+        "min": 51,
+        "max": 52,
+        "mean": 51.333333333333336,
+        "median": 51,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          46,
-          46,
-          45
+          55,
+          55,
+          55
         ],
-        "min": 45,
-        "max": 46,
-        "mean": 45.666666666666664,
-        "median": 46,
-        "sampleSd": 0.5773502691896257
+        "min": 55,
+        "max": 55,
+        "mean": 55,
+        "median": 55,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          38964,
-          38772,
-          38868
+          39040,
+          39040,
+          39040
         ],
-        "min": 38772,
-        "max": 38964,
-        "mean": 38868,
-        "median": 38868,
-        "sampleSd": 96.0
+        "min": 39040,
+        "max": 39040,
+        "mean": 39040,
+        "median": 39040,
+        "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          17444,
-          17436,
-          17312
+          17472,
+          17312,
+          17140
         ],
-        "min": 17312,
-        "max": 17444,
-        "mean": 17397.333333333332,
-        "median": 17436,
-        "sampleSd": 74.00900846068222
+        "min": 17140,
+        "max": 17472,
+        "mean": 17308,
+        "median": 17312,
+        "sampleSd": 166.03614064413807
       },
       "id": "java25-empty",
       "elements": 0,
@@ -5405,15 +5415,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          38964,
-          38772,
-          38868
+          39040,
+          39040,
+          39040
         ],
-        "min": 38772,
-        "max": 38964,
-        "mean": 38868,
-        "median": 38868,
-        "sampleSd": 96.0
+        "min": 39040,
+        "max": 39040,
+        "mean": 39040,
+        "median": 39040,
+        "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5439,54 +5449,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          72,
-          67,
-          63
+          76,
+          75,
+          74
         ],
-        "min": 63,
-        "max": 72,
-        "mean": 67.33333333333333,
-        "median": 67,
-        "sampleSd": 4.509249752822894
+        "min": 74,
+        "max": 76,
+        "mean": 75,
+        "median": 75,
+        "sampleSd": 1.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          78,
-          71,
-          64
+          80,
+          79,
+          77
         ],
-        "min": 64,
-        "max": 78,
-        "mean": 71,
-        "median": 71,
-        "sampleSd": 7.0
+        "min": 77,
+        "max": 80,
+        "mean": 78.66666666666667,
+        "median": 79,
+        "sampleSd": 1.5275252316519468
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          44268,
-          44360,
-          44216
+          44544,
+          44516,
+          44288
         ],
-        "min": 44216,
-        "max": 44360,
-        "mean": 44281.333333333336,
-        "median": 44268,
-        "sampleSd": 72.92004754066836
+        "min": 44288,
+        "max": 44544,
+        "mean": 44449.333333333336,
+        "median": 44516,
+        "sampleSd": 140.41842234312895
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          21792,
-          21844,
+          21772,
+          21824,
           21772
         ],
         "min": 21772,
-        "max": 21844,
-        "mean": 21802.666666666668,
-        "median": 21792,
-        "sampleSd": 37.16629297271028
+        "max": 21824,
+        "mean": 21789.333333333332,
+        "median": 21772,
+        "sampleSd": 30.02221399786054
       },
       "id": "java25-1m",
       "elements": 1000000,
@@ -5499,15 +5509,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          44268,
-          44360,
-          44216
+          44544,
+          44516,
+          44288
         ],
-        "min": 44216,
-        "max": 44360,
-        "mean": 44281.333333333336,
-        "median": 44268,
-        "sampleSd": 72.92004754066836
+        "min": 44288,
+        "max": 44544,
+        "mean": 44449.333333333336,
+        "median": 44516,
+        "sampleSd": 140.41842234312895
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5533,54 +5543,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          102,
-          105,
-          102
+          123,
+          127,
+          125
         ],
-        "min": 102,
-        "max": 105,
-        "mean": 103,
-        "median": 102,
-        "sampleSd": 1.7320508075688772
+        "min": 123,
+        "max": 127,
+        "mean": 125,
+        "median": 125,
+        "sampleSd": 2.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          106,
-          106,
-          106
+          126,
+          130,
+          129
         ],
-        "min": 106,
-        "max": 106,
-        "mean": 106,
-        "median": 106,
-        "sampleSd": 0.0
+        "min": 126,
+        "max": 130,
+        "mean": 128.33333333333334,
+        "median": 129,
+        "sampleSd": 2.0816659994661326
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          80256,
-          80240,
-          80256
+          80208,
+          80304,
+          80228
         ],
-        "min": 80240,
-        "max": 80256,
-        "mean": 80250.66666666667,
-        "median": 80256,
-        "sampleSd": 9.237604307034012
+        "min": 80208,
+        "max": 80304,
+        "mean": 80246.66666666667,
+        "median": 80228,
+        "sampleSd": 50.64911976859354
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          57380,
-          57408,
-          57376
+          57368,
+          57396,
+          57496
         ],
-        "min": 57376,
-        "max": 57408,
-        "mean": 57388,
-        "median": 57380,
-        "sampleSd": 17.435595774162696
+        "min": 57368,
+        "max": 57496,
+        "mean": 57420,
+        "median": 57396,
+        "sampleSd": 67.29041536504289
       },
       "id": "java25-10m",
       "elements": 10000000,
@@ -5593,15 +5603,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          80256,
-          80240,
-          80256
+          80208,
+          80304,
+          80228
         ],
-        "min": 80240,
-        "max": 80256,
-        "mean": 80250.66666666667,
-        "median": 80256,
-        "sampleSd": 9.237604307034012
+        "min": 80208,
+        "max": 80304,
+        "mean": 80246.66666666667,
+        "median": 80228,
+        "sampleSd": 50.64911976859354
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5627,54 +5637,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          47,
-          45,
-          46
+          55,
+          56,
+          55
         ],
-        "min": 45,
-        "max": 47,
-        "mean": 46,
-        "median": 46,
-        "sampleSd": 1.0
+        "min": 55,
+        "max": 56,
+        "mean": 55.333333333333336,
+        "median": 55,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          50,
-          48,
-          47
+          59,
+          59,
+          59
         ],
-        "min": 47,
-        "max": 50,
-        "mean": 48.333333333333336,
-        "median": 48,
-        "sampleSd": 1.5275252316519468
+        "min": 59,
+        "max": 59,
+        "mean": 59,
+        "median": 59,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          39680,
-          39764,
-          39480
+          39552,
+          39284,
+          39540
         ],
-        "min": 39480,
-        "max": 39764,
-        "mean": 39641.333333333336,
-        "median": 39680,
-        "sampleSd": 145.89493936848302
+        "min": 39284,
+        "max": 39552,
+        "mean": 39458.666666666664,
+        "median": 39540,
+        "sampleSd": 151.38471961639104
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          17704,
-          17800,
-          17580
+          17740,
+          17600,
+          17636
         ],
-        "min": 17580,
-        "max": 17800,
-        "mean": 17694.666666666668,
-        "median": 17704,
-        "sampleSd": 110.29656990737895
+        "min": 17600,
+        "max": 17740,
+        "mean": 17658.666666666668,
+        "median": 17636,
+        "sampleSd": 72.70029802781646
       },
       "id": "java25-pressure",
       "elements": 20000000,
@@ -5687,15 +5697,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          39680,
-          39764,
-          39480
+          39552,
+          39284,
+          39540
         ],
-        "min": 39480,
-        "max": 39764,
-        "mean": 39641.333333333336,
-        "median": 39680,
-        "sampleSd": 145.89493936848302
+        "min": 39284,
+        "max": 39552,
+        "mean": 39458.666666666664,
+        "median": 39540,
+        "sampleSd": 151.38471961639104
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5721,54 +5731,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          112,
-          109,
-          106
+          116,
+          117,
+          117
         ],
-        "min": 106,
-        "max": 112,
-        "mean": 109,
-        "median": 109,
-        "sampleSd": 3.0
+        "min": 116,
+        "max": 117,
+        "mean": 116.66666666666667,
+        "median": 117,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          113,
-          113,
-          109
+          127,
+          128,
+          129
         ],
-        "min": 109,
-        "max": 113,
-        "mean": 111.66666666666667,
-        "median": 113,
-        "sampleSd": 2.309401076758503
+        "min": 127,
+        "max": 129,
+        "mean": 128,
+        "median": 128,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          28068,
-          26276,
-          26276
+          27676,
+          27672,
+          27676
         ],
-        "min": 26276,
-        "max": 28068,
-        "mean": 26873.333333333332,
-        "median": 26276,
-        "sampleSd": 1034.6116823878094
+        "min": 27672,
+        "max": 27676,
+        "mean": 27674.666666666668,
+        "median": 27676,
+        "sampleSd": 2.309401076758503
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          12448,
-          10684,
-          10816
+          12256,
+          12232,
+          12180
         ],
-        "min": 10684,
-        "max": 12448,
-        "mean": 11316,
-        "median": 10816,
-        "sampleSd": 982.5599218368313
+        "min": 12180,
+        "max": 12256,
+        "mean": 12222.666666666666,
+        "median": 12232,
+        "sampleSd": 38.85013942488924
       },
       "id": "kotlin-empty",
       "elements": 0,
@@ -5781,15 +5791,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          28068,
-          26276,
-          26276
+          27676,
+          27672,
+          27676
         ],
-        "min": 26276,
-        "max": 28068,
-        "mean": 26873.333333333332,
-        "median": 26276,
-        "sampleSd": 1034.6116823878094
+        "min": 27672,
+        "max": 27676,
+        "mean": 27674.666666666668,
+        "median": 27676,
+        "sampleSd": 2.309401076758503
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5815,54 +5825,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          125,
-          127,
-          129
+          136,
+          128,
+          130
         ],
-        "min": 125,
-        "max": 129,
-        "mean": 127,
-        "median": 127,
-        "sampleSd": 2.0
+        "min": 128,
+        "max": 136,
+        "mean": 131.33333333333334,
+        "median": 130,
+        "sampleSd": 4.163331998932265
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          128,
-          131,
-          132
+          140,
+          132,
+          134
         ],
-        "min": 128,
-        "max": 132,
-        "mean": 130.33333333333334,
-        "median": 131,
-        "sampleSd": 2.0816659994661326
+        "min": 132,
+        "max": 140,
+        "mean": 135.33333333333334,
+        "median": 134,
+        "sampleSd": 4.163331998932265
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          30756,
-          32164,
-          32288
+          32152,
+          30748,
+          30740
         ],
-        "min": 30756,
-        "max": 32288,
-        "mean": 31736,
-        "median": 32164,
-        "sampleSd": 850.966509329245
+        "min": 30740,
+        "max": 32152,
+        "mean": 31213.333333333332,
+        "median": 30748,
+        "sampleSd": 812.9190201571946
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          14992,
-          16492,
-          16420
+          16376,
+          14912,
+          14908
         ],
-        "min": 14992,
-        "max": 16492,
-        "mean": 15968,
-        "median": 16420,
-        "sampleSd": 846.0070921688541
+        "min": 14908,
+        "max": 16376,
+        "mean": 15398.666666666666,
+        "median": 14912,
+        "sampleSd": 846.3978575902312
       },
       "id": "kotlin-1m",
       "elements": 1000000,
@@ -5875,15 +5885,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          30756,
-          32164,
-          32288
+          32152,
+          30748,
+          30740
         ],
-        "min": 30756,
-        "max": 32288,
-        "mean": 31736,
-        "median": 32164,
-        "sampleSd": 850.966509329245
+        "min": 30740,
+        "max": 32152,
+        "mean": 31213.333333333332,
+        "median": 30748,
+        "sampleSd": 812.9190201571946
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -5909,54 +5919,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          165,
-          167,
-          164
+          185,
+          186,
+          185
         ],
-        "min": 164,
-        "max": 167,
-        "mean": 165.33333333333334,
-        "median": 165,
-        "sampleSd": 1.5275252316519468
+        "min": 185,
+        "max": 186,
+        "mean": 185.33333333333334,
+        "median": 185,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          168,
-          171,
-          167
+          188,
+          189,
+          189
         ],
-        "min": 167,
-        "max": 171,
-        "mean": 168.66666666666666,
-        "median": 168,
-        "sampleSd": 2.0816659994661326
+        "min": 188,
+        "max": 189,
+        "mean": 188.66666666666666,
+        "median": 189,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          68388,
-          68644,
-          68512
+          68372,
+          68508,
+          68380
         ],
-        "min": 68388,
-        "max": 68644,
-        "mean": 68514.66666666667,
-        "median": 68512,
-        "sampleSd": 128.0208316381882
+        "min": 68372,
+        "max": 68508,
+        "mean": 68420,
+        "median": 68380,
+        "sampleSd": 76.31513611335565
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          52736,
-          52880,
-          52648
+          52796,
+          52756,
+          52812
         ],
-        "min": 52648,
-        "max": 52880,
-        "mean": 52754.666666666664,
-        "median": 52736,
-        "sampleSd": 117.121020031988
+        "min": 52756,
+        "max": 52812,
+        "mean": 52788,
+        "median": 52796,
+        "sampleSd": 28.844410203711913
       },
       "id": "kotlin-10m",
       "elements": 10000000,
@@ -5969,15 +5979,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          68388,
-          68644,
-          68512
+          68372,
+          68508,
+          68380
         ],
-        "min": 68388,
-        "max": 68644,
-        "mean": 68514.66666666667,
-        "median": 68512,
-        "sampleSd": 128.0208316381882
+        "min": 68372,
+        "max": 68508,
+        "mean": 68420,
+        "median": 68380,
+        "sampleSd": 76.31513611335565
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6003,54 +6013,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          118,
-          113,
-          111
+          117,
+          124,
+          124
         ],
-        "min": 111,
-        "max": 118,
-        "mean": 114,
-        "median": 113,
-        "sampleSd": 3.605551275463989
+        "min": 117,
+        "max": 124,
+        "mean": 121.66666666666667,
+        "median": 124,
+        "sampleSd": 4.041451884327381
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          122,
-          117,
-          114
+          121,
+          128,
+          127
         ],
-        "min": 114,
-        "max": 122,
-        "mean": 117.66666666666667,
-        "median": 117,
-        "sampleSd": 4.041451884327381
+        "min": 121,
+        "max": 128,
+        "mean": 125.33333333333333,
+        "median": 127,
+        "sampleSd": 3.7859388972001824
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          29088,
-          27424,
-          27300
+          27224,
+          28956,
+          28952
         ],
-        "min": 27300,
-        "max": 29088,
-        "mean": 27937.333333333332,
-        "median": 27424,
-        "sampleSd": 998.4334396109404
+        "min": 27224,
+        "max": 28956,
+        "mean": 28377.333333333332,
+        "median": 28952,
+        "sampleSd": 998.8179680669213
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          13736,
-          11800,
-          11932
+          11928,
+          13424,
+          13448
         ],
-        "min": 11800,
-        "max": 13736,
-        "mean": 12489.333333333334,
-        "median": 11932,
-        "sampleSd": 1081.6604519595478
+        "min": 11928,
+        "max": 13448,
+        "mean": 12933.333333333334,
+        "median": 13424,
+        "sampleSd": 870.7268993968967
       },
       "id": "kotlin-pressure",
       "elements": 20000000,
@@ -6063,15 +6073,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          29088,
-          27424,
-          27300
+          27224,
+          28956,
+          28952
         ],
-        "min": 27300,
-        "max": 29088,
-        "mean": 27937.333333333332,
-        "median": 27424,
-        "sampleSd": 998.4334396109404
+        "min": 27224,
+        "max": 28956,
+        "mean": 28377.333333333332,
+        "median": 28952,
+        "sampleSd": 998.8179680669213
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6097,54 +6107,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          95,
-          96,
-          97
+          101,
+          105,
+          105
         ],
-        "min": 95,
-        "max": 97,
-        "mean": 96,
-        "median": 96,
-        "sampleSd": 1.0
+        "min": 101,
+        "max": 105,
+        "mean": 103.66666666666667,
+        "median": 105,
+        "sampleSd": 2.309401076758503
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          99,
-          99,
-          101
+          104,
+          108,
+          108
         ],
-        "min": 99,
-        "max": 101,
-        "mean": 99.66666666666667,
-        "median": 99,
-        "sampleSd": 1.1547005383792515
+        "min": 104,
+        "max": 108,
+        "mean": 106.66666666666667,
+        "median": 108,
+        "sampleSd": 2.309401076758503
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          40560,
-          40748,
-          40784
+          40628,
+          41184,
+          41196
         ],
-        "min": 40560,
-        "max": 40784,
-        "mean": 40697.333333333336,
-        "median": 40748,
-        "sampleSd": 120.28854198689638
+        "min": 40628,
+        "max": 41196,
+        "mean": 41002.666666666664,
+        "median": 41184,
+        "sampleSd": 324.52632147998924
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          20668,
-          20756,
-          20684
+          20520,
+          21020,
+          21064
         ],
-        "min": 20668,
-        "max": 20756,
-        "mean": 20702.666666666668,
-        "median": 20684,
-        "sampleSd": 46.875722216658524
+        "min": 20520,
+        "max": 21064,
+        "mean": 20868,
+        "median": 21020,
+        "sampleSd": 302.17875504409636
       },
       "id": "kotlin24-empty",
       "elements": 0,
@@ -6157,15 +6167,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          40560,
-          40748,
-          40784
+          40628,
+          41184,
+          41196
         ],
-        "min": 40560,
-        "max": 40784,
-        "mean": 40697.333333333336,
-        "median": 40748,
-        "sampleSd": 120.28854198689638
+        "min": 40628,
+        "max": 41196,
+        "mean": 41002.666666666664,
+        "median": 41184,
+        "sampleSd": 324.52632147998924
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6191,54 +6201,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          119,
-          123,
-          117
+          127,
+          129,
+          127
         ],
-        "min": 117,
-        "max": 123,
-        "mean": 119.66666666666667,
-        "median": 119,
-        "sampleSd": 3.0550504633038935
+        "min": 127,
+        "max": 129,
+        "mean": 127.66666666666667,
+        "median": 127,
+        "sampleSd": 1.1547005383792515
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          123,
-          127,
-          121
+          131,
+          133,
+          130
         ],
-        "min": 121,
-        "max": 127,
-        "mean": 123.66666666666667,
-        "median": 123,
-        "sampleSd": 3.0550504633038935
+        "min": 130,
+        "max": 133,
+        "mean": 131.33333333333334,
+        "median": 131,
+        "sampleSd": 1.5275252316519468
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          45200,
-          45300,
-          45072
+          45368,
+          45364,
+          45160
         ],
-        "min": 45072,
-        "max": 45300,
-        "mean": 45190.666666666664,
-        "median": 45200,
-        "sampleSd": 114.28619047519841
+        "min": 45160,
+        "max": 45368,
+        "mean": 45297.333333333336,
+        "median": 45364,
+        "sampleSd": 118.95097029168502
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          24864,
-          24728,
-          24652
+          24888,
+          25156,
+          24888
         ],
-        "min": 24652,
-        "max": 24864,
-        "mean": 24748,
-        "median": 24728,
-        "sampleSd": 107.40577265678041
+        "min": 24888,
+        "max": 25156,
+        "mean": 24977.333333333332,
+        "median": 24888,
+        "sampleSd": 154.72987214281972
       },
       "id": "kotlin24-1m",
       "elements": 1000000,
@@ -6251,15 +6261,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          45200,
-          45300,
-          45072
+          45368,
+          45364,
+          45160
         ],
-        "min": 45072,
-        "max": 45300,
-        "mean": 45190.666666666664,
-        "median": 45200,
-        "sampleSd": 114.28619047519841
+        "min": 45160,
+        "max": 45368,
+        "mean": 45297.333333333336,
+        "median": 45364,
+        "sampleSd": 118.95097029168502
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6285,54 +6295,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          157,
-          158,
-          168
+          173,
+          177,
+          175
         ],
-        "min": 157,
-        "max": 168,
-        "mean": 161,
-        "median": 158,
-        "sampleSd": 6.082762530298219
+        "min": 173,
+        "max": 177,
+        "mean": 175,
+        "median": 175,
+        "sampleSd": 2.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          161,
-          162,
-          172
+          176,
+          181,
+          178
         ],
-        "min": 161,
-        "max": 172,
-        "mean": 165,
-        "median": 162,
-        "sampleSd": 6.082762530298219
+        "min": 176,
+        "max": 181,
+        "mean": 178.33333333333334,
+        "median": 178,
+        "sampleSd": 2.516611478423583
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          81880,
-          81660,
-          81884
+          82196,
+          81928,
+          81768
         ],
-        "min": 81660,
-        "max": 81884,
-        "mean": 81808,
-        "median": 81880,
-        "sampleSd": 128.18736287169654
+        "min": 81768,
+        "max": 82196,
+        "mean": 81964,
+        "median": 81928,
+        "sampleSd": 216.25910385461233
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          61352,
-          61232,
-          61432
+          61576,
+          61284,
+          61372
         ],
-        "min": 61232,
-        "max": 61432,
-        "mean": 61338.666666666664,
-        "median": 61352,
-        "sampleSd": 100.66445913694334
+        "min": 61284,
+        "max": 61576,
+        "mean": 61410.666666666664,
+        "median": 61372,
+        "sampleSd": 149.79096545964757
       },
       "id": "kotlin24-10m",
       "elements": 10000000,
@@ -6345,15 +6355,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          81880,
-          81660,
-          81884
+          82196,
+          81928,
+          81768
         ],
-        "min": 81660,
-        "max": 81884,
-        "mean": 81808,
-        "median": 81880,
-        "sampleSd": 128.18736287169654
+        "min": 81768,
+        "max": 82196,
+        "mean": 81964,
+        "median": 81928,
+        "sampleSd": 216.25910385461233
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6379,54 +6389,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          102,
-          105,
-          109
+          120,
+          111,
+          113
         ],
-        "min": 102,
-        "max": 109,
-        "mean": 105.33333333333333,
-        "median": 105,
-        "sampleSd": 3.511884584284246
+        "min": 111,
+        "max": 120,
+        "mean": 114.66666666666667,
+        "median": 113,
+        "sampleSd": 4.725815626252609
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          103,
-          108,
-          112
+          124,
+          114,
+          116
         ],
-        "min": 103,
-        "max": 112,
-        "mean": 107.66666666666667,
-        "median": 108,
-        "sampleSd": 4.509249752822894
+        "min": 114,
+        "max": 124,
+        "mean": 118,
+        "median": 116,
+        "sampleSd": 5.291502622129181
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          42092,
-          42188,
-          42708
+          43164,
+          42660,
+          42364
         ],
-        "min": 42092,
-        "max": 42708,
-        "mean": 42329.333333333336,
-        "median": 42188,
-        "sampleSd": 331.4292282423705
+        "min": 42364,
+        "max": 43164,
+        "mean": 42729.333333333336,
+        "median": 42660,
+        "sampleSd": 404.48156117842177
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          21800,
-          21836,
-          22344
+          22584,
+          22256,
+          22308
         ],
-        "min": 21800,
-        "max": 22344,
-        "mean": 21993.333333333332,
-        "median": 21836,
-        "sampleSd": 304.21921920439763
+        "min": 22256,
+        "max": 22584,
+        "mean": 22382.666666666668,
+        "median": 22308,
+        "sampleSd": 176.2876437341351
       },
       "id": "kotlin24-pressure",
       "elements": 20000000,
@@ -6439,15 +6449,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          42092,
-          42188,
-          42708
+          43164,
+          42660,
+          42364
         ],
-        "min": 42092,
-        "max": 42708,
-        "mean": 42329.333333333336,
-        "median": 42188,
-        "sampleSd": 331.4292282423705
+        "min": 42364,
+        "max": 43164,
+        "mean": 42729.333333333336,
+        "median": 42660,
+        "sampleSd": 404.48156117842177
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6473,27 +6483,27 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          56,
-          56,
-          55
+          57,
+          57,
+          57
         ],
-        "min": 55,
-        "max": 56,
-        "mean": 55.666666666666664,
-        "median": 56,
-        "sampleSd": 0.5773502691896257
+        "min": 57,
+        "max": 57,
+        "mean": 57,
+        "median": 57,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          56,
-          56,
-          56
+          57,
+          57,
+          57
         ],
-        "min": 56,
-        "max": 56,
-        "mean": 56,
-        "median": 56,
+        "min": 57,
+        "max": 57,
+        "mean": 57,
+        "median": 57,
         "sampleSd": 0.0
       },
       "processMaxRssKiB": {
@@ -6512,15 +6522,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          6568,
-          6644,
-          6600
+          6540,
+          6604,
+          6540
         ],
-        "min": 6568,
-        "max": 6644,
-        "mean": 6604,
-        "median": 6600,
-        "sampleSd": 38.157568056677825
+        "min": 6540,
+        "max": 6604,
+        "mean": 6561.333333333333,
+        "median": 6540,
+        "sampleSd": 36.95041722813605
       },
       "id": "javascript-empty",
       "elements": 0,
@@ -6567,54 +6577,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          67,
-          67,
-          67
+          69,
+          71,
+          69
         ],
-        "min": 67,
-        "max": 67,
-        "mean": 67,
-        "median": 67,
-        "sampleSd": 0.0
+        "min": 69,
+        "max": 71,
+        "mean": 69.66666666666667,
+        "median": 69,
+        "sampleSd": 1.1547005383792515
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          67,
-          68,
-          68
+          69,
+          71,
+          70
         ],
-        "min": 67,
-        "max": 68,
-        "mean": 67.66666666666667,
-        "median": 68,
-        "sampleSd": 0.5773502691896257
+        "min": 69,
+        "max": 71,
+        "mean": 70,
+        "median": 70,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          39108,
-          39108,
+          39236,
+          38980,
           39108
         ],
-        "min": 39108,
-        "max": 39108,
+        "min": 38980,
+        "max": 39236,
         "mean": 39108,
         "median": 39108,
-        "sampleSd": 0.0
+        "sampleSd": 128.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          11000,
-          11040,
-          11000
+          10932,
+          10936,
+          10844
         ],
-        "min": 11000,
-        "max": 11040,
-        "mean": 11013.333333333334,
-        "median": 11000,
-        "sampleSd": 23.09401076758503
+        "min": 10844,
+        "max": 10936,
+        "mean": 10904,
+        "median": 10932,
+        "sampleSd": 52.0
       },
       "id": "javascript-1m",
       "elements": 1000000,
@@ -6627,15 +6637,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          39108,
-          39108,
+          39236,
+          38980,
           39108
         ],
-        "min": 39108,
-        "max": 39108,
+        "min": 38980,
+        "max": 39236,
         "mean": 39108,
         "median": 39108,
-        "sampleSd": 0.0
+        "sampleSd": 128.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6661,54 +6671,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          111,
-          112,
-          113
+          124,
+          126,
+          127
         ],
-        "min": 111,
-        "max": 113,
-        "mean": 112,
-        "median": 112,
-        "sampleSd": 1.0
+        "min": 124,
+        "max": 127,
+        "mean": 125.66666666666667,
+        "median": 126,
+        "sampleSd": 1.5275252316519468
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          111,
-          111,
-          113
+          124,
+          127,
+          127
         ],
-        "min": 111,
-        "max": 113,
-        "mean": 111.66666666666667,
-        "median": 111,
-        "sampleSd": 1.1547005383792515
+        "min": 124,
+        "max": 127,
+        "mean": 126,
+        "median": 127,
+        "sampleSd": 1.7320508075688772
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           74304,
-          74308,
-          74308
+          74304,
+          74304
         ],
         "min": 74304,
-        "max": 74308,
-        "mean": 74306.66666666667,
-        "median": 74308,
-        "sampleSd": 2.309401076758503
+        "max": 74304,
+        "mean": 74304,
+        "median": 74304,
+        "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          46136,
-          46264,
-          46036
+          46160,
+          46072,
+          46220
         ],
-        "min": 46036,
-        "max": 46264,
-        "mean": 46145.333333333336,
-        "median": 46136,
-        "sampleSd": 114.28619047519841
+        "min": 46072,
+        "max": 46220,
+        "mean": 46150.666666666664,
+        "median": 46160,
+        "sampleSd": 74.44013254510858
       },
       "id": "javascript-10m",
       "elements": 10000000,
@@ -6722,14 +6732,14 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           74304,
-          74308,
-          74308
+          74304,
+          74304
         ],
         "min": 74304,
-        "max": 74308,
-        "mean": 74306.66666666667,
-        "median": 74308,
-        "sampleSd": 2.309401076758503
+        "max": 74304,
+        "mean": 74304,
+        "median": 74304,
+        "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6755,41 +6765,41 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          159,
-          161,
-          157
+          199,
+          195,
+          195
         ],
-        "min": 157,
-        "max": 161,
-        "mean": 159,
-        "median": 159,
-        "sampleSd": 2.0
+        "min": 195,
+        "max": 199,
+        "mean": 196.33333333333334,
+        "median": 195,
+        "sampleSd": 2.309401076758503
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          167,
-          291,
-          284
+          200,
+          196,
+          196
         ],
-        "min": 167,
-        "max": 291,
-        "mean": 247.33333333333334,
-        "median": 284,
-        "sampleSd": 69.65869172855125
+        "min": 196,
+        "max": 200,
+        "mean": 197.33333333333334,
+        "median": 196,
+        "sampleSd": 2.309401076758503
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          159040,
-          159172,
-          159044
+          159044,
+          159168,
+          159172
         ],
-        "min": 159040,
+        "min": 159044,
         "max": 159172,
-        "mean": 159085.33333333334,
-        "median": 159044,
-        "sampleSd": 75.0821772016058
+        "mean": 159128,
+        "median": 159168,
+        "sampleSd": 72.77362159464101
       },
       "cgroupMemoryKiB": {
         "count": 3,
@@ -6815,15 +6825,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          159040,
-          159172,
-          159044
+          159044,
+          159168,
+          159172
         ],
-        "min": 159040,
+        "min": 159044,
         "max": 159172,
-        "mean": 159085.33333333334,
-        "median": 159044,
-        "sampleSd": 75.0821772016058
+        "mean": 159128,
+        "median": 159168,
+        "sampleSd": 72.77362159464101
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6850,53 +6860,53 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           60,
-          55,
-          54
+          57,
+          57
         ],
-        "min": 54,
+        "min": 57,
         "max": 60,
-        "mean": 56.333333333333336,
-        "median": 55,
-        "sampleSd": 3.2145502536643185
+        "mean": 58,
+        "median": 57,
+        "sampleSd": 1.7320508075688772
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          61,
-          56,
-          55
+          60,
+          57,
+          57
         ],
-        "min": 55,
-        "max": 61,
-        "mean": 57.333333333333336,
-        "median": 56,
-        "sampleSd": 3.2145502536643185
+        "min": 57,
+        "max": 60,
+        "mean": 58,
+        "median": 57,
+        "sampleSd": 1.7320508075688772
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          31808,
-          31812,
-          31936
+          31936,
+          31940,
+          31940
         ],
-        "min": 31808,
-        "max": 31936,
-        "mean": 31852,
-        "median": 31812,
-        "sampleSd": 72.77362159464101
+        "min": 31936,
+        "max": 31940,
+        "mean": 31938.666666666668,
+        "median": 31940,
+        "sampleSd": 2.309401076758503
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          6536,
-          6596,
-          6620
+          6660,
+          6588,
+          6728
         ],
-        "min": 6536,
-        "max": 6620,
-        "mean": 6584,
-        "median": 6596,
-        "sampleSd": 43.266615305567875
+        "min": 6588,
+        "max": 6728,
+        "mean": 6658.666666666667,
+        "median": 6660,
+        "sampleSd": 70.00952316173374
       },
       "id": "typescript-empty",
       "elements": 0,
@@ -6909,15 +6919,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          31808,
-          31812,
-          31936
+          31936,
+          31940,
+          31940
         ],
-        "min": 31808,
-        "max": 31936,
-        "mean": 31852,
-        "median": 31812,
-        "sampleSd": 72.77362159464101
+        "min": 31936,
+        "max": 31940,
+        "mean": 31938.666666666668,
+        "median": 31940,
+        "sampleSd": 2.309401076758503
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -6943,54 +6953,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          66,
-          67,
-          67
+          70,
+          70,
+          69
         ],
-        "min": 66,
-        "max": 67,
-        "mean": 66.66666666666667,
-        "median": 67,
+        "min": 69,
+        "max": 70,
+        "mean": 69.66666666666667,
+        "median": 70,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          65,
-          65,
-          67
+          70,
+          70,
+          70
         ],
-        "min": 65,
-        "max": 67,
-        "mean": 65.66666666666667,
-        "median": 65,
-        "sampleSd": 1.1547005383792515
+        "min": 70,
+        "max": 70,
+        "mean": 70,
+        "median": 70,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          39108,
-          38976,
-          39104
+          39232,
+          39104,
+          39108
         ],
-        "min": 38976,
-        "max": 39108,
-        "mean": 39062.666666666664,
-        "median": 39104,
-        "sampleSd": 75.0821772016058
+        "min": 39104,
+        "max": 39232,
+        "mean": 39148,
+        "median": 39108,
+        "sampleSd": 72.77362159464101
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          10956,
-          10816,
-          10916
+          10868,
+          10936,
+          10880
         ],
-        "min": 10816,
-        "max": 10956,
-        "mean": 10896,
-        "median": 10916,
-        "sampleSd": 72.11102550927978
+        "min": 10868,
+        "max": 10936,
+        "mean": 10894.666666666666,
+        "median": 10880,
+        "sampleSd": 36.29508690350986
       },
       "id": "typescript-1m",
       "elements": 1000000,
@@ -7003,15 +7013,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          39108,
-          38976,
-          39104
+          39232,
+          39104,
+          39108
         ],
-        "min": 38976,
-        "max": 39108,
-        "mean": 39062.666666666664,
-        "median": 39104,
-        "sampleSd": 75.0821772016058
+        "min": 39104,
+        "max": 39232,
+        "mean": 39148,
+        "median": 39108,
+        "sampleSd": 72.77362159464101
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -7037,54 +7047,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          110,
-          116,
-          110
+          127,
+          126,
+          124
         ],
-        "min": 110,
-        "max": 116,
-        "mean": 112,
-        "median": 110,
-        "sampleSd": 3.4641016151377544
+        "min": 124,
+        "max": 127,
+        "mean": 125.66666666666667,
+        "median": 126,
+        "sampleSd": 1.5275252316519468
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          110,
-          117,
-          111
+          127,
+          127,
+          125
         ],
-        "min": 110,
-        "max": 117,
-        "mean": 112.66666666666667,
-        "median": 111,
-        "sampleSd": 3.7859388972001824
+        "min": 125,
+        "max": 127,
+        "mean": 126.33333333333333,
+        "median": 127,
+        "sampleSd": 1.1547005383792515
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           74308,
-          74308,
-          74308
+          74432,
+          74436
         ],
         "min": 74308,
-        "max": 74308,
-        "mean": 74308,
-        "median": 74308,
-        "sampleSd": 0.0
+        "max": 74436,
+        "mean": 74392,
+        "median": 74432,
+        "sampleSd": 72.77362159464101
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          46200,
-          46116,
-          46136
+          46216,
+          46032,
+          46196
         ],
-        "min": 46116,
-        "max": 46200,
-        "mean": 46150.666666666664,
-        "median": 46136,
-        "sampleSd": 43.87862045841156
+        "min": 46032,
+        "max": 46216,
+        "mean": 46148,
+        "median": 46196,
+        "sampleSd": 100.9554357129917
       },
       "id": "typescript-10m",
       "elements": 10000000,
@@ -7098,14 +7108,14 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           74308,
-          74308,
-          74308
+          74432,
+          74436
         ],
         "min": 74308,
-        "max": 74308,
-        "mean": 74308,
-        "median": 74308,
-        "sampleSd": 0.0
+        "max": 74436,
+        "mean": 74392,
+        "median": 74432,
+        "sampleSd": 72.77362159464101
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -7131,28 +7141,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          156,
-          158,
-          158
+          193,
+          193,
+          193
         ],
-        "min": 156,
-        "max": 158,
-        "mean": 157.33333333333334,
-        "median": 158,
-        "sampleSd": 1.1547005383792515
+        "min": 193,
+        "max": 193,
+        "mean": 193,
+        "median": 193,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          162,
-          288,
-          290
+          194,
+          194,
+          193
         ],
-        "min": 162,
-        "max": 290,
-        "mean": 246.66666666666666,
-        "median": 288,
-        "sampleSd": 73.33030296769087
+        "min": 193,
+        "max": 194,
+        "mean": 193.66666666666666,
+        "median": 194,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -7225,54 +7235,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          46,
-          47,
-          47
+          52,
+          51,
+          51
         ],
-        "min": 46,
-        "max": 47,
-        "mean": 46.666666666666664,
-        "median": 47,
+        "min": 51,
+        "max": 52,
+        "mean": 51.333333333333336,
+        "median": 51,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          55,
-          59,
-          58
+          61,
+          61,
+          61
         ],
-        "min": 55,
-        "max": 59,
-        "mean": 57.333333333333336,
-        "median": 58,
-        "sampleSd": 2.0816659994661326
+        "min": 61,
+        "max": 61,
+        "mean": 61,
+        "median": 61,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          25472,
+          25356,
           25472,
           25472
         ],
-        "min": 25472,
+        "min": 25356,
         "max": 25472,
-        "mean": 25472,
+        "mean": 25433.333333333332,
         "median": 25472,
-        "sampleSd": 0.0
+        "sampleSd": 66.9726312259966
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4504,
-          4252,
-          4504
+          4396,
+          4256,
+          4464
         ],
-        "min": 4252,
-        "max": 4504,
-        "mean": 4420,
-        "median": 4504,
-        "sampleSd": 145.4922678357857
+        "min": 4256,
+        "max": 4464,
+        "mean": 4372,
+        "median": 4396,
+        "sampleSd": 106.05658866850281
       },
       "id": "csharp-empty",
       "elements": 0,
@@ -7285,15 +7295,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          25472,
+          25356,
           25472,
           25472
         ],
-        "min": 25472,
+        "min": 25356,
         "max": 25472,
-        "mean": 25472,
+        "mean": 25433.333333333332,
         "median": 25472,
-        "sampleSd": 0.0
+        "sampleSd": 66.9726312259966
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -7319,54 +7329,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          51,
-          50,
-          51
+          57,
+          56,
+          56
         ],
-        "min": 50,
-        "max": 51,
-        "mean": 50.666666666666664,
-        "median": 51,
+        "min": 56,
+        "max": 57,
+        "mean": 56.333333333333336,
+        "median": 56,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          59,
-          61,
-          62
+          67,
+          70,
+          65
         ],
-        "min": 59,
-        "max": 62,
-        "mean": 60.666666666666664,
-        "median": 61,
-        "sampleSd": 1.5275252316519468
+        "min": 65,
+        "max": 70,
+        "mean": 67.33333333333333,
+        "median": 67,
+        "sampleSd": 2.516611478423583
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          29440,
-          29440,
-          29440
+          29808,
+          29460,
+          29568
         ],
-        "min": 29440,
-        "max": 29440,
-        "mean": 29440,
-        "median": 29440,
-        "sampleSd": 0.0
+        "min": 29460,
+        "max": 29808,
+        "mean": 29612,
+        "median": 29568,
+        "sampleSd": 178.12355262569855
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          8344,
-          8344,
-          8348
+          8372,
+          8320,
+          8328
         ],
-        "min": 8344,
-        "max": 8348,
-        "mean": 8345.333333333334,
-        "median": 8344,
-        "sampleSd": 2.309401076758503
+        "min": 8320,
+        "max": 8372,
+        "mean": 8340,
+        "median": 8328,
+        "sampleSd": 28.0
       },
       "id": "csharp-1m",
       "elements": 1000000,
@@ -7379,15 +7389,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          29440,
-          29440,
-          29440
+          29808,
+          29460,
+          29568
         ],
-        "min": 29440,
-        "max": 29440,
-        "mean": 29440,
-        "median": 29440,
-        "sampleSd": 0.0
+        "min": 29460,
+        "max": 29808,
+        "mean": 29612,
+        "median": 29568,
+        "sampleSd": 178.12355262569855
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -7413,54 +7423,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          85,
-          86,
-          86
+          99,
+          98,
+          99
         ],
-        "min": 85,
-        "max": 86,
-        "mean": 85.66666666666667,
-        "median": 86,
+        "min": 98,
+        "max": 99,
+        "mean": 98.66666666666667,
+        "median": 99,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          96,
-          92,
-          98
+          109,
+          108,
+          107
         ],
-        "min": 92,
-        "max": 98,
-        "mean": 95.33333333333333,
-        "median": 96,
-        "sampleSd": 3.0550504633038935
+        "min": 107,
+        "max": 109,
+        "mean": 108,
+        "median": 108,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          64532,
-          64404,
-          64512
+          64640,
+          64788,
+          64528
         ],
-        "min": 64404,
-        "max": 64532,
-        "mean": 64482.666666666664,
-        "median": 64512,
-        "sampleSd": 68.85734044626857
+        "min": 64528,
+        "max": 64788,
+        "mean": 64652,
+        "median": 64640,
+        "sampleSd": 130.41472309520884
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          43420,
-          43420,
-          43424
+          43560,
+          43392,
+          43564
         ],
-        "min": 43420,
-        "max": 43424,
-        "mean": 43421.333333333336,
-        "median": 43420,
-        "sampleSd": 2.309401076758503
+        "min": 43392,
+        "max": 43564,
+        "mean": 43505.333333333336,
+        "median": 43560,
+        "sampleSd": 98.16992071573316
       },
       "id": "csharp-10m",
       "elements": 10000000,
@@ -7473,15 +7483,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          64532,
-          64404,
-          64512
+          64640,
+          64788,
+          64528
         ],
-        "min": 64404,
-        "max": 64532,
-        "mean": 64482.666666666664,
-        "median": 64512,
-        "sampleSd": 68.85734044626857
+        "min": 64528,
+        "max": 64788,
+        "mean": 64652,
+        "median": 64640,
+        "sampleSd": 130.41472309520884
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -7507,54 +7517,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          124,
-          121,
-          123
+          145,
+          145,
+          146
         ],
-        "min": 121,
-        "max": 124,
-        "mean": 122.66666666666667,
-        "median": 123,
-        "sampleSd": 1.5275252316519468
+        "min": 145,
+        "max": 146,
+        "mean": 145.33333333333334,
+        "median": 145,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          133,
-          132,
-          135
+          155,
+          157,
+          156
         ],
-        "min": 132,
-        "max": 135,
-        "mean": 133.33333333333334,
-        "median": 133,
-        "sampleSd": 1.5275252316519468
+        "min": 155,
+        "max": 157,
+        "mean": 156,
+        "median": 156,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          103680,
-          103696,
+          103472,
+          103600,
           103552
         ],
-        "min": 103552,
-        "max": 103696,
-        "mean": 103642.66666666667,
-        "median": 103680,
-        "sampleSd": 78.92612579705995
+        "min": 103472,
+        "max": 103600,
+        "mean": 103541.33333333333,
+        "median": 103552,
+        "sampleSd": 64.66323014923809
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          82584,
-          82584,
-          82540
+          82704,
+          82732,
+          82608
         ],
-        "min": 82540,
-        "max": 82584,
-        "mean": 82569.33333333333,
-        "median": 82584,
-        "sampleSd": 25.403411844343534
+        "min": 82608,
+        "max": 82732,
+        "mean": 82681.33333333333,
+        "median": 82704,
+        "sampleSd": 65.03332479070507
       },
       "id": "csharp-pressure",
       "elements": 20000000,
@@ -7567,15 +7577,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          103680,
-          103696,
+          103472,
+          103600,
           103552
         ],
-        "min": 103552,
-        "max": 103696,
-        "mean": 103642.66666666667,
-        "median": 103680,
-        "sampleSd": 78.92612579705995
+        "min": 103472,
+        "max": 103600,
+        "mean": 103541.33333333333,
+        "median": 103552,
+        "sampleSd": 64.66323014923809
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -7602,27 +7612,27 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           2,
-          2,
+          3,
           2
         ],
         "min": 2,
-        "max": 2,
-        "mean": 2,
+        "max": 3,
+        "mean": 2.3333333333333335,
         "median": 2,
-        "sampleSd": 0.0
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          2,
-          2,
-          0
+          3,
+          3,
+          3
         ],
-        "min": 0,
-        "max": 2,
-        "mean": 1.3333333333333333,
-        "median": 2,
-        "sampleSd": 1.1547005383792515
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "median": 3,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -7640,15 +7650,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          840,
-          840,
-          824
+          836,
+          836,
+          836
         ],
-        "min": 824,
-        "max": 840,
-        "mean": 834.6666666666666,
-        "median": 840,
-        "sampleSd": 9.237604307034012
+        "min": 836,
+        "max": 836,
+        "mean": 836,
+        "median": 836,
+        "sampleSd": 0.0
       },
       "id": "go-empty",
       "elements": 0,
@@ -7695,27 +7705,27 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          7,
-          6,
-          6
+          8,
+          8,
+          7
         ],
-        "min": 6,
-        "max": 7,
-        "mean": 6.333333333333333,
-        "median": 6,
+        "min": 7,
+        "max": 8,
+        "mean": 7.666666666666667,
+        "median": 8,
         "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          7,
-          6,
-          6
+          8,
+          8,
+          7
         ],
-        "min": 6,
-        "max": 7,
-        "mean": 6.333333333333333,
-        "median": 6,
+        "min": 7,
+        "max": 8,
+        "mean": 7.666666666666667,
+        "median": 8,
         "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
@@ -7734,15 +7744,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4860,
-          4700,
-          4712
+          4676,
+          4824,
+          4676
         ],
-        "min": 4700,
-        "max": 4860,
-        "mean": 4757.333333333333,
-        "median": 4712,
-        "sampleSd": 89.11415899470371
+        "min": 4676,
+        "max": 4824,
+        "mean": 4725.333333333333,
+        "median": 4676,
+        "sampleSd": 85.44783984006462
       },
       "id": "go-1m",
       "elements": 1000000,
@@ -7789,28 +7799,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          42,
-          39,
-          40
+          49,
+          49,
+          47
         ],
-        "min": 39,
-        "max": 42,
-        "mean": 40.333333333333336,
-        "median": 40,
-        "sampleSd": 1.5275252316519468
+        "min": 47,
+        "max": 49,
+        "mean": 48.333333333333336,
+        "median": 49,
+        "sampleSd": 1.1547005383792515
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          42,
-          39,
-          41
+          50,
+          50,
+          47
         ],
-        "min": 39,
-        "max": 42,
-        "mean": 40.666666666666664,
-        "median": 41,
-        "sampleSd": 1.5275252316519468
+        "min": 47,
+        "max": 50,
+        "mean": 49,
+        "median": 50,
+        "sampleSd": 1.7320508075688772
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -7828,15 +7838,15 @@ export const currentJudgeMemoryBenchmark = {
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          40160,
-          40224,
-          40096
+          40252,
+          40084,
+          40136
         ],
-        "min": 40096,
-        "max": 40224,
-        "mean": 40160,
-        "median": 40160,
-        "sampleSd": 64.0
+        "min": 40084,
+        "max": 40252,
+        "mean": 40157.333333333336,
+        "median": 40136,
+        "sampleSd": 86.00775158864074
       },
       "id": "go-10m",
       "elements": 10000000,
@@ -7883,41 +7893,41 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          26,
-          29,
-          29
+          33,
+          34,
+          33
         ],
-        "min": 26,
-        "max": 29,
-        "mean": 28,
-        "median": 29,
-        "sampleSd": 1.7320508075688772
+        "min": 33,
+        "max": 34,
+        "mean": 33.333333333333336,
+        "median": 33,
+        "sampleSd": 0.5773502691896257
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
+          34,
           35,
-          158,
-          159
+          34
         ],
-        "min": 35,
-        "max": 159,
-        "mean": 117.33333333333333,
-        "median": 158,
-        "sampleSd": 71.30451131123004
+        "min": 34,
+        "max": 35,
+        "mean": 34.333333333333336,
+        "median": 34,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           33792,
-          33920,
+          33792,
           33792
         ],
         "min": 33792,
-        "max": 33920,
-        "mean": 33834.666666666664,
+        "max": 33792,
+        "mean": 33792,
         "median": 33792,
-        "sampleSd": 73.9008344562721
+        "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
@@ -7944,14 +7954,14 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           33792,
-          33920,
+          33792,
           33792
         ],
         "min": 33792,
-        "max": 33920,
-        "mean": 33834.666666666664,
+        "max": 33792,
+        "mean": 33792,
         "median": 33792,
-        "sampleSd": 73.9008344562721
+        "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -7977,28 +7987,28 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          1,
-          1,
-          1
+          2,
+          2,
+          2
         ],
-        "min": 1,
-        "max": 1,
-        "mean": 1,
-        "median": 1,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "median": 2,
         "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
           2,
-          1,
-          0
+          2,
+          2
         ],
-        "min": 0,
+        "min": 2,
         "max": 2,
-        "mean": 1,
-        "median": 1,
-        "sampleSd": 1.0
+        "mean": 2,
+        "median": 2,
+        "sampleSd": 0.0
       },
       "processMaxRssKiB": {
         "count": 3,
@@ -8071,54 +8081,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          4,
-          4,
-          4
+          5,
+          5,
+          5
         ],
-        "min": 4,
-        "max": 4,
-        "mean": 4,
-        "median": 4,
+        "min": 5,
+        "max": 5,
+        "mean": 5,
+        "median": 5,
         "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          4,
-          2,
-          4
+          5,
+          5,
+          6
         ],
-        "min": 2,
-        "max": 4,
-        "mean": 3.3333333333333335,
-        "median": 4,
-        "sampleSd": 1.1547005383792515
+        "min": 5,
+        "max": 6,
+        "mean": 5.333333333333333,
+        "median": 5,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
           5760,
-          5760,
-          5760
+          5888,
+          5888
         ],
         "min": 5760,
-        "max": 5760,
-        "mean": 5760,
-        "median": 5760,
-        "sampleSd": 0.0
+        "max": 5888,
+        "mean": 5845.333333333333,
+        "median": 5888,
+        "sampleSd": 73.9008344562721
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
-          4316,
-          4176,
-          4408
+          4240,
+          4424,
+          4424
         ],
-        "min": 4176,
-        "max": 4408,
-        "mean": 4300,
-        "median": 4316,
-        "sampleSd": 116.82465493208187
+        "min": 4240,
+        "max": 4424,
+        "mean": 4362.666666666667,
+        "median": 4424,
+        "sampleSd": 106.23244953089115
       },
       "id": "rust2024-1m",
       "elements": 1000000,
@@ -8132,14 +8142,14 @@ export const currentJudgeMemoryBenchmark = {
         "count": 3,
         "samples": [
           5760,
-          5760,
-          5760
+          5888,
+          5888
         ],
         "min": 5760,
-        "max": 5760,
-        "mean": 5760,
-        "median": 5760,
-        "sampleSd": 0.0
+        "max": 5888,
+        "mean": 5845.333333333333,
+        "median": 5888,
+        "sampleSd": 73.9008344562721
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -8165,54 +8175,54 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          35,
-          29,
-          29
+          40,
+          38,
+          38
         ],
-        "min": 29,
-        "max": 35,
-        "mean": 31,
-        "median": 29,
-        "sampleSd": 3.4641016151377544
+        "min": 38,
+        "max": 40,
+        "mean": 38.666666666666664,
+        "median": 38,
+        "sampleSd": 1.1547005383792515
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
-          43,
-          27,
-          29
+          40,
+          39,
+          38
         ],
-        "min": 27,
-        "max": 43,
-        "mean": 33,
-        "median": 29,
-        "sampleSd": 8.717797887081348
+        "min": 38,
+        "max": 40,
+        "mean": 39,
+        "median": 39,
+        "sampleSd": 1.0
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
-          41088,
           40960,
-          41088
+          40960,
+          40960
         ],
         "min": 40960,
-        "max": 41088,
-        "mean": 41045.333333333336,
-        "median": 41088,
-        "sampleSd": 73.9008344562721
+        "max": 40960,
+        "mean": 40960,
+        "median": 40960,
+        "sampleSd": 0.0
       },
       "cgroupMemoryKiB": {
         "count": 3,
         "samples": [
+          39536,
           39488,
-          39520,
-          39540
+          39608
         ],
         "min": 39488,
-        "max": 39540,
-        "mean": 39516,
-        "median": 39520,
-        "sampleSd": 26.229754097208
+        "max": 39608,
+        "mean": 39544,
+        "median": 39536,
+        "sampleSd": 60.398675482166
       },
       "id": "rust2024-10m",
       "elements": 10000000,
@@ -8225,15 +8235,15 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
-          41088,
           40960,
-          41088
+          40960,
+          40960
         ],
         "min": 40960,
-        "max": 41088,
-        "mean": 41045.333333333336,
-        "median": 41088,
-        "sampleSd": 73.9008344562721
+        "max": 40960,
+        "mean": 40960,
+        "median": 40960,
+        "sampleSd": 0.0
       },
       "memoryMetric": "process_max_rss_kib"
     },
@@ -8259,35 +8269,35 @@ export const currentJudgeMemoryBenchmark = {
       "runtimeMs": {
         "count": 3,
         "samples": [
-          21,
-          25,
-          25
+          29,
+          29,
+          29
         ],
-        "min": 21,
-        "max": 25,
-        "mean": 23.666666666666668,
-        "median": 25,
-        "sampleSd": 2.309401076758503
+        "min": 29,
+        "max": 29,
+        "mean": 29,
+        "median": 29,
+        "sampleSd": 0.0
       },
       "wallRuntimeMs": {
         "count": 3,
         "samples": [
+          30,
           29,
-          155,
-          152
+          30
         ],
         "min": 29,
-        "max": 155,
-        "mean": 112,
-        "median": 152,
-        "sampleSd": 71.89575787207477
+        "max": 30,
+        "mean": 29.666666666666668,
+        "median": 30,
+        "sampleSd": 0.5773502691896257
       },
       "processMaxRssKiB": {
         "count": 3,
         "samples": [
+          34432,
           34304,
-          34304,
-          34432
+          34304
         ],
         "min": 34304,
         "max": 34432,
@@ -8319,9 +8329,9 @@ export const currentJudgeMemoryBenchmark = {
       "memoryKiB": {
         "count": 3,
         "samples": [
+          34432,
           34304,
-          34304,
-          34432
+          34304
         ],
         "min": 34304,
         "max": 34432,
@@ -8332,5 +8342,6 @@ export const currentJudgeMemoryBenchmark = {
       "memoryMetric": "process_max_rss_kib"
     }
   ],
-  "snapshotPath": "https://contest.zoj.kr/guides/judge-catalog-memory-benchmark-2026-12-05.json"
+  "snapshotPath": "https://contest.zoj.kr/guides/judge-catalog-memory-benchmark-2026-12-15.json",
+  "validationSha256": "277b3109e97b4d051f7f9a121b3da5f59832ba7afe1cc9d7e576541ca89fbabe"
 } as const;

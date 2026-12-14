@@ -1,4 +1,4 @@
-// Generated from independently audited single-load v4 evidence.
+// Measured on Intel Xeon E5-2698 v4 with Isolate, 2026-12-15.
 export const currentJudgeTimeSources: Record<string, { source: string; sourceName: string; input: string; output: string; serialMs: readonly number[]; [key: string]: unknown }> = {
   "simple-c99": {
     "fixtureId": "time-c99-simple",
@@ -17,19 +17,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 589635316 123456789 0\n",
     "output": "28302494037\n",
     "serialMs": [
-      1292,
-      1288,
-      1301
+      1196,
+      1195,
+      1196
     ],
     "processMaxRssKiB": [
       1416,
       1544,
-      1416
+      1544
     ],
     "cgroupMemoryKiB": [
-      404,
-      388,
-      392
+      396,
+      396,
+      388
     ],
     "actualStatuses": [
       "accepted",
@@ -54,19 +54,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 171428571 123456789 0\n",
     "output": "900765148\n",
     "serialMs": [
-      1341,
-      1328,
-      1335
+      1183,
+      1182,
+      1186
     ],
     "processMaxRssKiB": [
       1544,
       1416,
-      1544
+      1416
     ],
     "cgroupMemoryKiB": [
-      396,
+      324,
       392,
-      396
+      392
     ],
     "actualStatuses": [
       "accepted",
@@ -91,9 +91,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000000 123456789 0\n",
     "output": "495427335\n",
     "serialMs": [
-      1132,
-      1109,
-      1136
+      781,
+      786,
+      782
     ],
     "processMaxRssKiB": [
       17024,
@@ -101,9 +101,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16748,
-      16648,
-      16764
+      16568,
+      16576,
+      16620
     ],
     "actualStatuses": [
       "accepted",
@@ -128,9 +128,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16000000 123456789 0\n",
     "output": "2478357\n",
     "serialMs": [
-      1114,
-      936,
-      938
+      657,
+      672,
+      614
     ],
     "processMaxRssKiB": [
       17024,
@@ -138,9 +138,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16760,
-      16728,
-      16644
+      16608,
+      16588,
+      16700
     ],
     "actualStatuses": [
       "accepted",
@@ -165,9 +165,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2560000 123456789 0\n",
     "output": "82374478\n",
     "serialMs": [
-      786,
-      781,
-      788
+      734,
+      732,
+      750
     ],
     "processMaxRssKiB": [
       4736,
@@ -175,9 +175,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       4736
     ],
     "cgroupMemoryKiB": [
-      4328,
-      4424,
-      4416
+      4388,
+      4420,
+      4456
     ],
     "actualStatuses": [
       "accepted",
@@ -202,18 +202,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 154838709 123456789 0\n",
     "output": "1552092965\n",
     "serialMs": [
-      1028,
-      1020,
-      1032
+      1213,
+      1214,
+      1215
     ],
     "processMaxRssKiB": [
-      1416,
-      1416,
+      1544,
+      1544,
       1544
     ],
     "cgroupMemoryKiB": [
       396,
-      396,
+      400,
       396
     ],
     "actualStatuses": [
@@ -239,19 +239,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 589635316 123456789 0\n",
     "output": "28302494037\n",
     "serialMs": [
-      1299,
-      1290,
-      1303
+      1197,
+      1194,
+      1195
     ],
     "processMaxRssKiB": [
-      1544,
-      1412,
-      1416
+      1416,
+      1420,
+      1420
     ],
     "cgroupMemoryKiB": [
-      400,
-      396,
-      396
+      388,
+      324,
+      324
     ],
     "actualStatuses": [
       "accepted",
@@ -276,18 +276,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 171428571 123456789 0\n",
     "output": "900765148\n",
     "serialMs": [
-      1345,
-      1342,
-      1341
+      1184,
+      1186,
+      1183
     ],
     "processMaxRssKiB": [
       1544,
-      1544,
+      1416,
       1544
     ],
     "cgroupMemoryKiB": [
-      392,
       396,
+      324,
       392
     ],
     "actualStatuses": [
@@ -313,9 +313,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000000 123456789 0\n",
     "output": "495427335\n",
     "serialMs": [
-      1123,
-      1120,
-      1135
+      763,
+      791,
+      790
     ],
     "processMaxRssKiB": [
       17024,
@@ -323,9 +323,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16584,
-      16568,
-      16568
+      16700,
+      16700,
+      16700
     ],
     "actualStatuses": [
       "accepted",
@@ -350,9 +350,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16000000 123456789 0\n",
     "output": "2478357\n",
     "serialMs": [
-      939,
-      936,
-      947
+      646,
+      668,
+      683
     ],
     "processMaxRssKiB": [
       17024,
@@ -360,8 +360,8 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16768,
-      16600,
+      16732,
+      16700,
       16576
     ],
     "actualStatuses": [
@@ -387,9 +387,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2560000 123456789 0\n",
     "output": "82374478\n",
     "serialMs": [
-      783,
-      787,
-      787
+      739,
+      738,
+      745
     ],
     "processMaxRssKiB": [
       4736,
@@ -397,9 +397,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       4736
     ],
     "cgroupMemoryKiB": [
-      4480,
-      4424,
-      4424
+      4404,
+      4420,
+      4504
     ],
     "actualStatuses": [
       "accepted",
@@ -424,19 +424,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 154838709 123456789 0\n",
     "output": "1552092965\n",
     "serialMs": [
-      1025,
-      1029,
-      1031
+      1212,
+      1212,
+      1210
     ],
     "processMaxRssKiB": [
       1416,
       1544,
-      1548
+      1544
     ],
     "cgroupMemoryKiB": [
-      392,
       396,
-      392
+      324,
+      396
     ],
     "actualStatuses": [
       "accepted",
@@ -461,9 +461,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 589635316 123456789 0\n",
     "output": "28302494037\n",
     "serialMs": [
-      1290,
-      1307,
-      1299
+      1195,
+      1196,
+      1200
     ],
     "processMaxRssKiB": [
       1420,
@@ -471,8 +471,8 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       1416
     ],
     "cgroupMemoryKiB": [
-      400,
-      388,
+      392,
+      396,
       392
     ],
     "actualStatuses": [
@@ -498,19 +498,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 171428571 123456789 0\n",
     "output": "900765148\n",
     "serialMs": [
-      1331,
-      1339,
-      1342
+      1183,
+      1183,
+      1182
     ],
     "processMaxRssKiB": [
-      1544,
+      1416,
       1416,
       1544
     ],
     "cgroupMemoryKiB": [
-      392,
-      396,
-      400
+      324,
+      324,
+      392
     ],
     "actualStatuses": [
       "accepted",
@@ -535,9 +535,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000000 123456789 0\n",
     "output": "495427335\n",
     "serialMs": [
-      1109,
-      1128,
-      1114
+      762,
+      759,
+      796
     ],
     "processMaxRssKiB": [
       17024,
@@ -545,9 +545,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16652,
-      16768,
-      16740
+      16700,
+      16640,
+      16812
     ],
     "actualStatuses": [
       "accepted",
@@ -572,9 +572,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16000000 123456789 0\n",
     "output": "2478357\n",
     "serialMs": [
-      935,
-      1027,
-      933
+      625,
+      691,
+      665
     ],
     "processMaxRssKiB": [
       17024,
@@ -582,9 +582,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16668,
-      16808,
-      16776
+      16700,
+      16656,
+      16612
     ],
     "actualStatuses": [
       "accepted",
@@ -609,9 +609,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2560000 123456789 0\n",
     "output": "82374478\n",
     "serialMs": [
-      799,
-      794,
-      781
+      735,
+      736,
+      732
     ],
     "processMaxRssKiB": [
       4736,
@@ -619,9 +619,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       4736
     ],
     "cgroupMemoryKiB": [
-      4424,
-      4476,
-      4424
+      4300,
+      4420,
+      4420
     ],
     "actualStatuses": [
       "accepted",
@@ -646,19 +646,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 154838709 123456789 0\n",
     "output": "1552092965\n",
     "serialMs": [
-      1027,
-      1022,
-      1022
+      1210,
+      1211,
+      1215
     ],
     "processMaxRssKiB": [
+      1420,
       1544,
-      1544,
-      1412
+      1548
     ],
     "cgroupMemoryKiB": [
-      400,
+      324,
       396,
-      396
+      388
     ],
     "actualStatuses": [
       "accepted",
@@ -683,19 +683,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 589635316 123456789 0\n",
     "output": "28302494037\n",
     "serialMs": [
-      1300,
-      1292,
-      1296
+      1197,
+      1195,
+      1195
     ],
     "processMaxRssKiB": [
       1416,
       1416,
-      1416
+      1544
     ],
     "cgroupMemoryKiB": [
-      396,
       392,
-      392
+      324,
+      400
     ],
     "actualStatuses": [
       "accepted",
@@ -720,19 +720,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 171428571 123456789 0\n",
     "output": "900765148\n",
     "serialMs": [
-      1341,
-      1337,
-      1345
+      1183,
+      1188,
+      1183
     ],
     "processMaxRssKiB": [
-      1420,
       1416,
+      1544,
       1544
     ],
     "cgroupMemoryKiB": [
-      392,
-      392,
-      396
+      324,
+      396,
+      392
     ],
     "actualStatuses": [
       "accepted",
@@ -757,9 +757,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000000 123456789 0\n",
     "output": "495427335\n",
     "serialMs": [
-      1126,
-      1121,
-      1119
+      760,
+      794,
+      781
     ],
     "processMaxRssKiB": [
       17024,
@@ -767,9 +767,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16604,
-      16784,
-      16624
+      16700,
+      16748,
+      16696
     ],
     "actualStatuses": [
       "accepted",
@@ -794,9 +794,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16000000 123456789 0\n",
     "output": "2478357\n",
     "serialMs": [
-      1191,
-      942,
-      948
+      682,
+      704,
+      687
     ],
     "processMaxRssKiB": [
       17024,
@@ -804,9 +804,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16684,
-      16592,
-      16792
+      16772,
+      16700,
+      16660
     ],
     "actualStatuses": [
       "accepted",
@@ -831,9 +831,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2560000 123456789 0\n",
     "output": "82374478\n",
     "serialMs": [
-      785,
-      787,
-      790
+      737,
+      734,
+      740
     ],
     "processMaxRssKiB": [
       4736,
@@ -841,9 +841,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       4736
     ],
     "cgroupMemoryKiB": [
-      4264,
-      4324,
-      4424
+      4456,
+      4420,
+      4420
     ],
     "actualStatuses": [
       "accepted",
@@ -868,9 +868,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 154838709 123456789 0\n",
     "output": "1552092965\n",
     "serialMs": [
-      1025,
-      1018,
-      1028
+      1214,
+      1213,
+      1214
     ],
     "processMaxRssKiB": [
       1544,
@@ -878,9 +878,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       1416
     ],
     "cgroupMemoryKiB": [
-      392,
+      324,
       396,
-      396
+      324
     ],
     "actualStatuses": [
       "accepted",
@@ -905,18 +905,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 589635316 123456789 0\n",
     "output": "28302494037\n",
     "serialMs": [
-      1292,
-      1279,
-      1287
+      1200,
+      1196,
+      1197
     ],
     "processMaxRssKiB": [
       1544,
-      1420,
-      1420
+      1416,
+      1416
     ],
     "cgroupMemoryKiB": [
-      400,
-      396,
+      392,
+      392,
       392
     ],
     "actualStatuses": [
@@ -942,19 +942,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 171428571 123456789 0\n",
     "output": "900765148\n",
     "serialMs": [
-      1334,
-      1328,
-      1348
+      1183,
+      1185,
+      1184
     ],
     "processMaxRssKiB": [
-      1416,
-      1416,
-      1544
+      1544,
+      1420,
+      1416
     ],
     "cgroupMemoryKiB": [
       392,
-      396,
-      396
+      392,
+      388
     ],
     "actualStatuses": [
       "accepted",
@@ -979,9 +979,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000000 123456789 0\n",
     "output": "495427335\n",
     "serialMs": [
-      1128,
-      1112,
-      1117
+      761,
+      758,
+      805
     ],
     "processMaxRssKiB": [
       17024,
@@ -989,9 +989,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16648,
-      16788,
-      16784
+      16700,
+      16580,
+      16756
     ],
     "actualStatuses": [
       "accepted",
@@ -1016,9 +1016,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16000000 123456789 0\n",
     "output": "2478357\n",
     "serialMs": [
-      930,
-      941,
-      956
+      635,
+      709,
+      727
     ],
     "processMaxRssKiB": [
       17024,
@@ -1026,9 +1026,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16748,
-      16796,
-      16712
+      16628,
+      16620,
+      16736
     ],
     "actualStatuses": [
       "accepted",
@@ -1053,9 +1053,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2560000 123456789 0\n",
     "output": "82374478\n",
     "serialMs": [
-      787,
-      787,
-      781
+      731,
+      736,
+      732
     ],
     "processMaxRssKiB": [
       4736,
@@ -1063,9 +1063,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       4736
     ],
     "cgroupMemoryKiB": [
-      4424,
-      4348,
-      4488
+      4408,
+      4420,
+      4440
     ],
     "actualStatuses": [
       "accepted",
@@ -1090,18 +1090,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 154838709 123456789 0\n",
     "output": "1552092965\n",
     "serialMs": [
-      1026,
-      1022,
-      1030
+      1213,
+      1215,
+      1211
     ],
     "processMaxRssKiB": [
       1416,
       1544,
-      1416
+      1540
     ],
     "cgroupMemoryKiB": [
-      400,
       396,
+      324,
       396
     ],
     "actualStatuses": [
@@ -1127,18 +1127,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 589635316 123456789 0\n",
     "output": "28302494037\n",
     "serialMs": [
-      1293,
-      1285,
-      1309
+      1193,
+      1194,
+      1196
     ],
     "processMaxRssKiB": [
+      1416,
       1544,
-      1544,
-      1548
+      1416
     ],
     "cgroupMemoryKiB": [
-      404,
-      392,
+      324,
+      396,
       392
     ],
     "actualStatuses": [
@@ -1164,19 +1164,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 171428571 123456789 0\n",
     "output": "900765148\n",
     "serialMs": [
-      1334,
-      1347,
-      1335
+      1181,
+      1183,
+      1184
     ],
     "processMaxRssKiB": [
       1416,
-      1416,
-      1416
+      1544,
+      1544
     ],
     "cgroupMemoryKiB": [
-      400,
+      324,
       396,
-      400
+      396
     ],
     "actualStatuses": [
       "accepted",
@@ -1201,9 +1201,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000000 123456789 0\n",
     "output": "495427335\n",
     "serialMs": [
-      1125,
-      1121,
-      1127
+      783,
+      766,
+      765
     ],
     "processMaxRssKiB": [
       17024,
@@ -1211,9 +1211,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16600,
-      16708,
-      16804
+      16716,
+      16700,
+      16700
     ],
     "actualStatuses": [
       "accepted",
@@ -1238,9 +1238,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16000000 123456789 0\n",
     "output": "2478357\n",
     "serialMs": [
-      943,
-      957,
-      948
+      703,
+      705,
+      724
     ],
     "processMaxRssKiB": [
       17024,
@@ -1248,9 +1248,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17024
     ],
     "cgroupMemoryKiB": [
-      16584,
-      16760,
-      16592
+      16804,
+      16660,
+      16580
     ],
     "actualStatuses": [
       "accepted",
@@ -1275,9 +1275,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2560000 123456789 0\n",
     "output": "82374478\n",
     "serialMs": [
-      788,
-      791,
-      787
+      755,
+      734,
+      739
     ],
     "processMaxRssKiB": [
       4736,
@@ -1285,9 +1285,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       4736
     ],
     "cgroupMemoryKiB": [
-      4436,
       4424,
-      4424
+      4392,
+      4420
     ],
     "actualStatuses": [
       "accepted",
@@ -1312,18 +1312,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 154838709 123456789 0\n",
     "output": "1552092965\n",
     "serialMs": [
-      1018,
-      1022,
-      1020
+      1303,
+      1245,
+      1211
     ],
     "processMaxRssKiB": [
       1416,
-      1416,
-      1416
+      1544,
+      1548
     ],
     "cgroupMemoryKiB": [
       396,
-      396,
+      324,
       396
     ],
     "actualStatuses": [
@@ -1349,18 +1349,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 589635316 123456789 0\n",
     "output": "28302494037\n",
     "serialMs": [
-      1132,
-      1143,
-      1149
+      1194,
+      1195,
+      1197
     ],
     "processMaxRssKiB": [
-      1416,
-      1416,
-      1416
+      1544,
+      1544,
+      1544
     ],
     "cgroupMemoryKiB": [
+      388,
       396,
-      400,
       396
     ],
     "actualStatuses": [
@@ -1386,19 +1386,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 171428571 123456789 0\n",
     "output": "900765148\n",
     "serialMs": [
-      1331,
-      1342,
-      1330
+      1182,
+      1183,
+      1185
     ],
     "processMaxRssKiB": [
-      1420,
+      1544,
       1416,
       1544
     ],
     "cgroupMemoryKiB": [
-      392,
       396,
-      392
+      396,
+      396
     ],
     "actualStatuses": [
       "accepted",
@@ -1423,9 +1423,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000000 123456789 0\n",
     "output": "495427335\n",
     "serialMs": [
-      855,
-      861,
-      847
+      785,
+      782,
+      791
     ],
     "processMaxRssKiB": [
       17152,
@@ -1433,9 +1433,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17152
     ],
     "cgroupMemoryKiB": [
-      16816,
-      16820,
-      16780
+      16708,
+      16680,
+      16756
     ],
     "actualStatuses": [
       "accepted",
@@ -1460,9 +1460,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16000000 123456789 0\n",
     "output": "2478357\n",
     "serialMs": [
-      953,
-      961,
-      925
+      722,
+      667,
+      730
     ],
     "processMaxRssKiB": [
       17152,
@@ -1470,9 +1470,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       17152
     ],
     "cgroupMemoryKiB": [
-      16788,
-      16648,
-      16796
+      16776,
+      16764,
+      16708
     ],
     "actualStatuses": [
       "accepted",
@@ -1497,9 +1497,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2560000 123456789 0\n",
     "output": "82374478\n",
     "serialMs": [
-      849,
-      847,
-      848
+      780,
+      776,
+      785
     ],
     "processMaxRssKiB": [
       4864,
@@ -1507,9 +1507,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       4864
     ],
     "cgroupMemoryKiB": [
-      4332,
-      4400,
-      4444
+      4420,
+      4360,
+      4348
     ],
     "actualStatuses": [
       "accepted",
@@ -1534,19 +1534,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 154838709 123456789 0\n",
     "output": "1552092965\n",
     "serialMs": [
-      1029,
-      1018,
-      1022
+      1730,
+      1727,
+      1727
     ],
     "processMaxRssKiB": [
+      1544,
       1416,
-      1416,
-      1416
+      1544
     ],
     "cgroupMemoryKiB": [
       396,
       392,
-      396
+      324
     ],
     "actualStatuses": [
       "accepted",
@@ -1571,19 +1571,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 4633204 123456789 0\n",
     "output": "222393744\n",
     "serialMs": [
-      984,
-      922,
-      917
+      862,
+      845,
+      850
     ],
     "processMaxRssKiB": [
-      12032,
-      12032,
-      12032
+      12160,
+      12056,
+      12052
     ],
     "cgroupMemoryKiB": [
-      7180,
-      7260,
-      7264
+      7264,
+      7256,
+      7236
     ],
     "actualStatuses": [
       "accepted",
@@ -1608,19 +1608,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 3438395 123456789 0\n",
     "output": "18951183\n",
     "serialMs": [
-      851,
-      862,
-      870
+      860,
+      852,
+      877
     ],
     "processMaxRssKiB": [
-      12032,
       11924,
-      12032
+      12160,
+      12160
     ],
     "cgroupMemoryKiB": [
-      7224,
       7260,
-      7264
+      7180,
+      7260
     ],
     "actualStatuses": [
       "accepted",
@@ -1645,19 +1645,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000 123456789 0\n",
     "output": "151415753\n",
     "serialMs": [
-      1282,
-      1304,
-      1291
+      1171,
+      1180,
+      1193
     ],
     "processMaxRssKiB": [
-      28160,
       28288,
-      28160
+      28308,
+      28308
     ],
     "cgroupMemoryKiB": [
-      23432,
-      23440,
-      23516
+      23444,
+      23528,
+      23500
     ],
     "actualStatuses": [
       "accepted",
@@ -1682,19 +1682,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 1000000 123456789 0\n",
     "output": "626005\n",
     "serialMs": [
-      1219,
-      1250,
-      1241
+      1098,
+      1101,
+      1113
     ],
     "processMaxRssKiB": [
-      28160,
-      28160,
+      28308,
+      28288,
       28288
     ],
     "cgroupMemoryKiB": [
-      23428,
-      23292,
-      23508
+      23404,
+      23348,
+      23512
     ],
     "actualStatuses": [
       "accepted",
@@ -1719,19 +1719,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 69181 123456789 0\n",
     "output": "310416958\n",
     "serialMs": [
-      781,
-      785,
-      774
+      731,
+      748,
+      749
     ],
     "processMaxRssKiB": [
       16000,
-      15872,
-      16000
+      16128,
+      16148
     ],
     "cgroupMemoryKiB": [
-      11084,
-      11060,
-      11120
+      10984,
+      11016,
+      11156
     ],
     "actualStatuses": [
       "accepted",
@@ -1756,19 +1756,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 1000000 123456789 0\n",
     "output": "23707073\n",
     "serialMs": [
-      715,
-      716,
-      907
+      656,
+      688,
+      649
     ],
     "processMaxRssKiB": [
-      12160,
+      12032,
       11924,
-      11904
+      12160
     ],
     "cgroupMemoryKiB": [
-      7216,
-      7216,
-      7228
+      7248,
+      7224,
+      7268
     ],
     "actualStatuses": [
       "accepted",
@@ -1793,19 +1793,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 4633204 123456789 0\n",
     "output": "222393744\n",
     "serialMs": [
-      883,
-      900,
-      1073
+      859,
+      887,
+      912
     ],
     "processMaxRssKiB": [
+      9344,
       9216,
-      9216,
-      9088
+      9216
     ],
     "cgroupMemoryKiB": [
-      3804,
-      3852,
-      3844
+      4100,
+      3904,
+      3796
     ],
     "actualStatuses": [
       "accepted",
@@ -1830,19 +1830,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 3438395 123456789 0\n",
     "output": "18951183\n",
     "serialMs": [
-      1002,
-      973,
-      1028
+      1036,
+      941,
+      989
     ],
     "processMaxRssKiB": [
-      9344,
-      9088,
+      9216,
+      9216,
       9216
     ],
     "cgroupMemoryKiB": [
-      3816,
-      3832,
-      3712
+      3936,
+      3940,
+      3952
     ],
     "actualStatuses": [
       "accepted",
@@ -1867,19 +1867,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000 123456789 0\n",
     "output": "151415753\n",
     "serialMs": [
-      1499,
-      1479,
-      1481
+      1271,
+      1265,
+      1599
     ],
     "processMaxRssKiB": [
       25856,
-      25600,
-      25600
+      25728,
+      25728
     ],
     "cgroupMemoryKiB": [
-      20428,
-      20440,
-      20328
+      20444,
+      20396,
+      20292
     ],
     "actualStatuses": [
       "accepted",
@@ -1904,19 +1904,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 1000000 123456789 0\n",
     "output": "626005\n",
     "serialMs": [
-      1387,
-      1383,
-      1386
+      1187,
+      1163,
+      1170
     ],
     "processMaxRssKiB": [
       25600,
-      25472,
-      25600
+      25728,
+      25728
     ],
     "cgroupMemoryKiB": [
-      20300,
-      20324,
-      20472
+      20332,
+      20472,
+      20308
     ],
     "actualStatuses": [
       "accepted",
@@ -1941,19 +1941,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 69181 123456789 0\n",
     "output": "310416958\n",
     "serialMs": [
-      831,
-      813,
-      823
+      775,
+      752,
+      738
     ],
     "processMaxRssKiB": [
-      13312,
-      13568,
+      13440,
+      13440,
       13312
     ],
     "cgroupMemoryKiB": [
-      8032,
-      8092,
-      8172
+      7916,
+      8016,
+      8052
     ],
     "actualStatuses": [
       "accepted",
@@ -1978,19 +1978,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 1000000 123456789 0\n",
     "output": "23707073\n",
     "serialMs": [
-      721,
-      725,
-      687
+      673,
+      667,
+      651
     ],
     "processMaxRssKiB": [
-      9088,
-      9088,
+      9344,
+      9216,
       9216
     ],
     "cgroupMemoryKiB": [
-      3800,
-      3948,
-      3796
+      3908,
+      3904,
+      3860
     ],
     "actualStatuses": [
       "accepted",
@@ -2015,19 +2015,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 4633204 123456789 0\n",
     "output": "222393744\n",
     "serialMs": [
-      857,
+      844,
       919,
-      954
+      942
     ],
     "processMaxRssKiB": [
+      9600,
       9472,
-      9472,
-      9344
+      9472
     ],
     "cgroupMemoryKiB": [
-      4036,
-      4044,
-      4196
+      4404,
+      4168,
+      3968
     ],
     "actualStatuses": [
       "accepted",
@@ -2052,19 +2052,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 3438395 123456789 0\n",
     "output": "18951183\n",
     "serialMs": [
-      980,
-      1026,
-      1022
+      974,
+      986,
+      1018
     ],
     "processMaxRssKiB": [
-      9472,
-      9344,
-      9344
+      9600,
+      9600,
+      9600
     ],
     "cgroupMemoryKiB": [
-      4084,
-      4080,
-      4128
+      4188,
+      4188,
+      4184
     ],
     "actualStatuses": [
       "accepted",
@@ -2089,19 +2089,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 1000000 123456789 0\n",
     "output": "151415753\n",
     "serialMs": [
-      1567,
-      1546,
-      1544
+      1416,
+      1454,
+      1414
     ],
     "processMaxRssKiB": [
-      25856,
-      25856,
-      25728
+      25984,
+      25984,
+      25984
     ],
     "cgroupMemoryKiB": [
-      20600,
-      20676,
-      20696
+      20708,
+      20536,
+      20568
     ],
     "actualStatuses": [
       "accepted",
@@ -2126,19 +2126,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 1000000 123456789 0\n",
     "output": "626005\n",
     "serialMs": [
-      1417,
-      1391,
-      1394
+      1350,
+      1238,
+      1353
     ],
     "processMaxRssKiB": [
-      25856,
-      25856,
-      25856
+      25984,
+      25984,
+      25984
     ],
     "cgroupMemoryKiB": [
-      20580,
-      20652,
-      20656
+      20556,
+      20732,
+      20724
     ],
     "actualStatuses": [
       "accepted",
@@ -2163,19 +2163,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 69181 123456789 0\n",
     "output": "310416958\n",
     "serialMs": [
-      1008,
-      887,
-      842
+      789,
+      797,
+      784
     ],
     "processMaxRssKiB": [
       13696,
-      13568,
-      13440
+      13696,
+      13696
     ],
     "cgroupMemoryKiB": [
-      8364,
-      8308,
-      8296
+      8560,
+      8300,
+      8284
     ],
     "actualStatuses": [
       "accepted",
@@ -2200,19 +2200,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 1000000 123456789 0\n",
     "output": "23707073\n",
     "serialMs": [
-      752,
-      769,
-      766
+      704,
+      714,
+      730
     ],
     "processMaxRssKiB": [
-      9344,
-      9344,
+      9472,
+      9472,
       9472
     ],
     "cgroupMemoryKiB": [
-      4072,
-      4168,
-      4172
+      4044,
+      4052,
+      4056
     ],
     "actualStatuses": [
       "accepted",
@@ -2237,19 +2237,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 307692297 123456789 0\n",
     "output": "14769229086\n",
     "serialMs": [
-      1418,
-      1416,
-      1406
+      1052,
+      1052,
+      1055
     ],
     "processMaxRssKiB": [
-      56704,
-      56960,
-      56704
+      60800,
+      61312,
+      61056
     ],
     "cgroupMemoryKiB": [
-      19752,
-      19760,
-      19744
+      24152,
+      23964,
+      23884
     ],
     "actualStatuses": [
       "accepted",
@@ -2274,19 +2274,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 72800807 123456789 0\n",
     "output": "671856756\n",
     "serialMs": [
-      935,
-      931,
-      921
+      772,
+      772,
+      771
     ],
     "processMaxRssKiB": [
-      56832,
-      56832,
-      56960
+      60672,
+      61312,
+      61056
     ],
     "cgroupMemoryKiB": [
-      19936,
-      19920,
-      19748
+      23836,
+      23836,
+      23848
     ],
     "actualStatuses": [
       "accepted",
@@ -2311,19 +2311,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 189761040 123456789 0\n",
     "output": "647121765\n",
     "serialMs": [
-      996,
-      1000,
-      1008
+      784,
+      769,
+      772
     ],
     "processMaxRssKiB": [
-      88112,
-      88536,
-      88624
+      92072,
+      92436,
+      92432
     ],
     "cgroupMemoryKiB": [
-      51120,
-      51268,
-      51040
+      55284,
+      55220,
+      55160
     ],
     "actualStatuses": [
       "accepted",
@@ -2348,19 +2348,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 9447267 123456789 0\n",
     "output": "3893762\n",
     "serialMs": [
-      741,
-      791,
-      786
+      656,
+      652,
+      676
     ],
     "processMaxRssKiB": [
-      88372,
-      88240,
-      88756
+      92560,
+      92436,
+      92560
     ],
     "cgroupMemoryKiB": [
-      51228,
-      51104,
-      51120
+      55184,
+      55196,
+      55140
     ],
     "actualStatuses": [
       "accepted",
@@ -2385,19 +2385,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 1691002 123456789 0\n",
     "output": "444776925\n",
     "serialMs": [
-      858,
-      861,
-      862
+      870,
+      871,
+      882
     ],
     "processMaxRssKiB": [
-      64872,
-      64492,
-      64876
+      68560,
+      68816,
+      68556
     ],
     "cgroupMemoryKiB": [
-      27608,
-      27580,
-      27612
+      31644,
+      31612,
+      31796
     ],
     "actualStatuses": [
       "accepted",
@@ -2422,19 +2422,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 176616036 123456789 0\n",
     "output": "2074225398\n",
     "serialMs": [
-      1318,
-      1311,
-      1314
+      1184,
+      1077,
+      1167
     ],
     "processMaxRssKiB": [
-      57216,
-      57472,
-      57472
+      60928,
+      60928,
+      61184
     ],
     "cgroupMemoryKiB": [
-      19764,
-      19796,
-      19984
+      23820,
+      23836,
+      23792
     ],
     "actualStatuses": [
       "accepted",
@@ -2459,19 +2459,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      1157,
-      1153,
-      1178
+      1114,
+      1123,
+      1122
     ],
     "processMaxRssKiB": [
-      33152,
-      33408,
-      33152
+      33280,
+      33024,
+      33280
     ],
     "cgroupMemoryKiB": [
       8808,
-      8728,
-      8768
+      8724,
+      8760
     ],
     "actualStatuses": [
       "accepted",
@@ -2496,19 +2496,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      930,
-      938,
-      924
+      831,
+      836,
+      834
     ],
     "processMaxRssKiB": [
-      33280,
+      33152,
       33024,
       33152
     ],
     "cgroupMemoryKiB": [
-      8932,
-      8904,
-      8704
+      8752,
+      8868,
+      8876
     ],
     "actualStatuses": [
       "accepted",
@@ -2533,19 +2533,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      742,
-      743,
-      755
+      782,
+      780,
+      774
     ],
     "processMaxRssKiB": [
-      49536,
-      50048,
+      49920,
+      49920,
       49920
     ],
     "cgroupMemoryKiB": [
-      25332,
+      25344,
       25440,
-      25488
+      25480
     ],
     "actualStatuses": [
       "accepted",
@@ -2570,19 +2570,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      1079,
-      1050,
-      1061
+      834,
+      832,
+      848
     ],
     "processMaxRssKiB": [
-      49408,
+      49664,
       49920,
-      49664
+      49920
     ],
     "cgroupMemoryKiB": [
-      25384,
-      25336,
-      25468
+      25348,
+      25476,
+      25368
     ],
     "actualStatuses": [
       "accepted",
@@ -2607,19 +2607,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1402,
-      1475,
-      1426
+      1070,
+      1095,
+      1083
     ],
     "processMaxRssKiB": [
       37632,
-      37632,
-      37248
+      37248,
+      37504
     ],
     "cgroupMemoryKiB": [
-      13156,
-      13120,
-      12908
+      13020,
+      13108,
+      13036
     ],
     "actualStatuses": [
       "accepted",
@@ -2644,19 +2644,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1233,
-      1204,
-      1211
+      1143,
+      1129,
+      1189
     ],
     "processMaxRssKiB": [
-      33408,
-      33408,
+      33280,
+      33280,
       33280
     ],
     "cgroupMemoryKiB": [
-      8768,
-      8888,
-      8712
+      8708,
+      8908,
+      8768
     ],
     "actualStatuses": [
       "accepted",
@@ -2681,19 +2681,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      1166,
-      1149,
-      1170
+      1124,
+      1130,
+      1128
     ],
     "processMaxRssKiB": [
-      35620,
-      35580,
-      35368
+      35532,
+      35456,
+      35456
     ],
     "cgroupMemoryKiB": [
-      17020,
-      17040,
-      17020
+      17048,
+      16824,
+      16976
     ],
     "actualStatuses": [
       "accepted",
@@ -2718,19 +2718,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      941,
-      927,
-      938
+      843,
+      839,
+      845
     ],
     "processMaxRssKiB": [
-      35456,
-      35456,
-      35456
+      35444,
+      35528,
+      35584
     ],
     "cgroupMemoryKiB": [
-      16988,
-      16936,
-      17052
+      17012,
+      16968,
+      16992
     ],
     "actualStatuses": [
       "accepted",
@@ -2755,19 +2755,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      759,
-      753,
-      763
+      783,
+      779,
+      771
     ],
     "processMaxRssKiB": [
-      52136,
       51968,
-      52096
+      52040,
+      51944
     ],
     "cgroupMemoryKiB": [
-      33544,
-      33432,
-      33548
+      33400,
+      33428,
+      33372
     ],
     "actualStatuses": [
       "accepted",
@@ -2792,19 +2792,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      1056,
-      1093,
-      982
+      821,
+      794,
+      833
     ],
     "processMaxRssKiB": [
-      51964,
-      52092,
+      52096,
+      51840,
       52096
     ],
     "cgroupMemoryKiB": [
-      33548,
-      33588,
-      33412
+      33344,
+      33416,
+      33600
     ],
     "actualStatuses": [
       "accepted",
@@ -2829,19 +2829,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1176,
-      1189,
-      1190
+      1073,
+      1071,
+      1070
     ],
     "processMaxRssKiB": [
-      39496,
-      39804,
-      39808
+      39628,
+      39808,
+      39752
     ],
     "cgroupMemoryKiB": [
-      20996,
-      21236,
-      21116
+      21156,
+      21040,
+      21168
     ],
     "actualStatuses": [
       "accepted",
@@ -2866,19 +2866,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1226,
-      1224,
-      1222
+      1141,
+      1144,
+      1131
     ],
     "processMaxRssKiB": [
       35456,
-      35448,
-      35624
+      35760,
+      35808
     ],
     "cgroupMemoryKiB": [
-      17024,
-      17004,
-      17008
+      16864,
+      17012,
+      16992
     ],
     "actualStatuses": [
       "accepted",
@@ -2903,19 +2903,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      1091,
-      1092,
-      1092
+      1070,
+      1071,
+      1071
     ],
     "processMaxRssKiB": [
-      37908,
-      37820,
-      37740
+      37728,
+      37728,
+      37736
     ],
     "cgroupMemoryKiB": [
-      18016,
-      17996,
-      18048
+      17960,
+      17992,
+      17952
     ],
     "actualStatuses": [
       "accepted",
@@ -2940,19 +2940,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      905,
-      906,
-      904
+      813,
+      813,
+      813
     ],
     "processMaxRssKiB": [
-      37628,
-      37624,
-      37792
+      37864,
+      37760,
+      37804
     ],
     "cgroupMemoryKiB": [
-      18052,
-      18132,
-      18076
+      17948,
+      18064,
+      18064
     ],
     "actualStatuses": [
       "accepted",
@@ -2977,19 +2977,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      713,
-      719,
-      717
+      749,
+      747,
+      770
     ],
     "processMaxRssKiB": [
-      54888,
-      54616,
-      54784
+      54640,
+      54948,
+      54836
     ],
     "cgroupMemoryKiB": [
-      34828,
+      34600,
       34748,
-      34620
+      34792
     ],
     "actualStatuses": [
       "accepted",
@@ -3014,18 +3014,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      1031,
-      1037,
-      825
+      806,
+      819,
+      781
     ],
     "processMaxRssKiB": [
-      54888,
-      54592,
-      54724
+      54612,
+      54940,
+      55024
     ],
     "cgroupMemoryKiB": [
-      34644,
-      34664,
+      34608,
+      34556,
       34748
     ],
     "actualStatuses": [
@@ -3051,19 +3051,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1137,
-      1124,
-      1170
+      1039,
+      1026,
+      1041
     ],
     "processMaxRssKiB": [
-      41792,
-      42084,
-      41920
+      42208,
+      41720,
+      42268
     ],
     "cgroupMemoryKiB": [
-      22192,
-      22220,
-      22188
+      22340,
+      22208,
+      22108
     ],
     "actualStatuses": [
       "accepted",
@@ -3088,19 +3088,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1195,
-      1195,
-      1194
+      1103,
+      1109,
+      1112
     ],
     "processMaxRssKiB": [
-      37740,
-      37836,
-      37788
+      37916,
+      37636,
+      37796
     ],
     "cgroupMemoryKiB": [
-      17896,
-      17968,
-      18072
+      18064,
+      18056,
+      18116
     ],
     "actualStatuses": [
       "accepted",
@@ -3125,19 +3125,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      1081,
-      1088,
-      1075
+      1093,
+      1097,
+      1099
     ],
     "processMaxRssKiB": [
-      40032,
-      40052,
-      40160
+      40192,
+      40180,
+      40276
     ],
     "cgroupMemoryKiB": [
-      17972,
-      17912,
-      17816
+      18060,
+      17828,
+      17868
     ],
     "actualStatuses": [
       "accepted",
@@ -3162,19 +3162,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      905,
-      906,
-      897
+      813,
+      814,
+      813
     ],
     "processMaxRssKiB": [
-      40064,
-      40120,
-      40156
+      39920,
+      40192,
+      40264
     ],
     "cgroupMemoryKiB": [
-      17936,
-      17948,
-      17848
+      17804,
+      17984,
+      17968
     ],
     "actualStatuses": [
       "accepted",
@@ -3199,19 +3199,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      690,
-      690,
-      675
+      761,
+      761,
+      756
     ],
     "processMaxRssKiB": [
-      57328,
-      57344,
-      57304
+      57568,
+      57572,
+      57472
     ],
     "cgroupMemoryKiB": [
-      34728,
       34704,
-      34528
+      34608,
+      34488
     ],
     "actualStatuses": [
       "accepted",
@@ -3236,19 +3236,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      1040,
-      1045,
-      1048
+      745,
+      746,
+      739
     ],
     "processMaxRssKiB": [
-      57472,
       57344,
-      57444
+      57472,
+      57520
     ],
     "cgroupMemoryKiB": [
-      34700,
-      34596,
-      34588
+      34696,
+      34672,
+      34464
     ],
     "actualStatuses": [
       "accepted",
@@ -3273,19 +3273,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1100,
-      1102,
-      1092
+      1028,
+      1031,
+      1038
     ],
     "processMaxRssKiB": [
-      44272,
-      44276,
-      44484
+      44416,
+      44544,
+      44648
     ],
     "cgroupMemoryKiB": [
-      21940,
-      22020,
-      22080
+      22180,
+      22160,
+      22100
     ],
     "actualStatuses": [
       "accepted",
@@ -3310,19 +3310,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1193,
-      1194,
-      1194
+      1109,
+      1108,
+      1108
     ],
     "processMaxRssKiB": [
-      40300,
-      40176,
-      40180
+      40448,
+      40448,
+      40320
     ],
     "cgroupMemoryKiB": [
-      17976,
-      17932,
-      17796
+      17820,
+      17968,
+      18068
     ],
     "actualStatuses": [
       "accepted",
@@ -3347,19 +3347,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 389610375 123456789 0\n",
     "output": "18701297259\n",
     "serialMs": [
-      966,
-      952,
-      960
+      845,
+      846,
+      850
     ],
     "processMaxRssKiB": [
-      25632,
-      25636,
-      25632
+      25608,
+      25628,
+      25616
     ],
     "cgroupMemoryKiB": [
-      9800,
-      9784,
-      9764
+      9992,
+      9788,
+      9868
     ],
     "actualStatuses": [
       "accepted",
@@ -3384,19 +3384,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 128182978 123456789 0\n",
     "output": "900755081\n",
     "serialMs": [
-      1247,
-      1235,
-      1236
+      1111,
+      1112,
+      1112
     ],
     "processMaxRssKiB": [
-      25756,
-      25632,
-      25756
+      25628,
+      25564,
+      25628
     ],
     "cgroupMemoryKiB": [
-      9864,
-      9840,
-      10004
+      9876,
+      10028,
+      10024
     ],
     "actualStatuses": [
       "accepted",
@@ -3421,19 +3421,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 709919986 123456789 0\n",
     "output": "763042052\n",
     "serialMs": [
-      913,
-      901,
-      893
+      910,
+      926,
+      923
     ],
     "processMaxRssKiB": [
+      42072,
       42140,
-      42140,
-      42148
+      42136
     ],
     "cgroupMemoryKiB": [
-      26444,
-      26524,
-      26372
+      26356,
+      26428,
+      26428
     ],
     "actualStatuses": [
       "accepted",
@@ -3458,19 +3458,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16968924 123456789 0\n",
     "output": "3468593\n",
     "serialMs": [
-      1131,
-      1125,
-      1120
+      845,
+      742,
+      793
     ],
     "processMaxRssKiB": [
+      42136,
       42140,
-      42140,
-      42264
+      42140
     ],
     "cgroupMemoryKiB": [
-      26484,
-      26324,
-      26520
+      26428,
+      26396,
+      26280
     ],
     "actualStatuses": [
       "accepted",
@@ -3495,19 +3495,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2569132 123456789 0\n",
     "output": "846778926\n",
     "serialMs": [
-      993,
-      979,
-      987
+      909,
+      928,
+      934
     ],
     "processMaxRssKiB": [
-      29984,
-      29856,
-      29856
+      29852,
+      29852,
+      29848
     ],
     "cgroupMemoryKiB": [
-      14228,
-      14072,
-      13924
+      13996,
+      14036,
+      14228
     ],
     "actualStatuses": [
       "accepted",
@@ -3532,19 +3532,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 279349094 123456789 0\n",
     "output": "251211246\n",
     "serialMs": [
-      1053,
-      1038,
-      1039
+      967,
+      1069,
+      1032
     ],
     "processMaxRssKiB": [
-      25644,
-      25632,
-      25572
+      25624,
+      25628,
+      25620
     ],
     "cgroupMemoryKiB": [
-      9988,
-      9864,
-      10016
+      9812,
+      9788,
+      9788
     ],
     "actualStatuses": [
       "accepted",
@@ -3569,19 +3569,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 389610375 123456789 0\n",
     "output": "18701297259\n",
     "serialMs": [
-      886,
-      894,
-      898
+      882,
+      888,
+      890
     ],
     "processMaxRssKiB": [
-      39452,
-      39200,
-      39316
+      39316,
+      39384,
+      39552
     ],
     "cgroupMemoryKiB": [
-      19376,
-      19336,
-      19588
+      19360,
+      19532,
+      19504
     ],
     "actualStatuses": [
       "accepted",
@@ -3606,19 +3606,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 128182978 123456789 0\n",
     "output": "900755081\n",
     "serialMs": [
-      1229,
-      1231,
-      1226
+      1096,
+      1099,
+      1105
     ],
     "processMaxRssKiB": [
-      39576,
-      39592,
-      39320
+      39268,
+      39708,
+      39544
     ],
     "cgroupMemoryKiB": [
-      19428,
-      19588,
-      19256
+      19180,
+      19596,
+      19680
     ],
     "actualStatuses": [
       "accepted",
@@ -3643,19 +3643,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 709919986 123456789 0\n",
     "output": "763042052\n",
     "serialMs": [
-      977,
-      956,
-      968
+      1010,
+      1012,
+      1008
     ],
     "processMaxRssKiB": [
-      56404,
-      56556,
-      56240
+      56372,
+      56484,
+      56552
     ],
     "cgroupMemoryKiB": [
-      35880,
-      36208,
-      35868
+      36144,
+      36100,
+      36208
     ],
     "actualStatuses": [
       "accepted",
@@ -3680,19 +3680,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16968924 123456789 0\n",
     "output": "3468593\n",
     "serialMs": [
-      1068,
-      1120,
-      1128
+      798,
+      846,
+      772
     ],
     "processMaxRssKiB": [
-      56476,
-      56296,
-      56472
+      56748,
+      56244,
+      56240
     ],
     "cgroupMemoryKiB": [
-      36056,
-      36008,
-      36044
+      36292,
+      35956,
+      35896
     ],
     "actualStatuses": [
       "accepted",
@@ -3717,19 +3717,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 2569132 123456789 0\n",
     "output": "846778926\n",
     "serialMs": [
-      911,
-      918,
-      919
+      888,
+      886,
+      933
     ],
     "processMaxRssKiB": [
-      43456,
-      43500,
-      43744
+      43756,
+      43772,
+      43620
     ],
     "cgroupMemoryKiB": [
-      23740,
-      23608,
-      23600
+      23760,
+      23852,
+      23608
     ],
     "actualStatuses": [
       "accepted",
@@ -3754,19 +3754,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 279349094 123456789 0\n",
     "output": "251211246\n",
     "serialMs": [
-      1030,
-      1026,
-      1027
+      949,
+      948,
+      951
     ],
     "processMaxRssKiB": [
-      39292,
-      39404,
-      39632
+      39528,
+      39708,
+      39512
     ],
     "cgroupMemoryKiB": [
-      19256,
-      19380,
-      19632
+      19660,
+      19604,
+      19524
     ],
     "actualStatuses": [
       "accepted",
@@ -3791,19 +3791,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      1244,
-      1232,
-      1241
+      1332,
+      1328,
+      1327
     ],
     "processMaxRssKiB": [
-      36292,
+      36164,
       36160,
       36164
     ],
     "cgroupMemoryKiB": [
-      8100,
-      8212,
-      8096
+      11148,
+      8160,
+      8072
     ],
     "actualStatuses": [
       "accepted",
@@ -3828,19 +3828,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      3449,
-      3437,
-      3429
+      1815,
+      1817,
+      1816
     ],
     "processMaxRssKiB": [
       36672,
-      36672,
-      36676
+      36676,
+      36800
     ],
     "cgroupMemoryKiB": [
-      8708,
-      8548,
-      8780
+      8696,
+      8584,
+      8712
     ],
     "actualStatuses": [
       "accepted",
@@ -3865,19 +3865,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      948,
-      940,
-      933
+      1091,
+      1079,
+      1075
     ],
     "processMaxRssKiB": [
+      53312,
       53188,
-      53060,
-      53188
+      53060
     ],
     "cgroupMemoryKiB": [
-      25048,
-      25116,
-      25160
+      25168,
+      25208,
+      25112
     ],
     "actualStatuses": [
       "accepted",
@@ -3902,19 +3902,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      1049,
-      1027,
-      1030
+      811,
+      847,
+      743
     ],
     "processMaxRssKiB": [
-      52672,
-      52800,
+      52804,
+      52804,
       52804
     ],
     "cgroupMemoryKiB": [
-      24800,
-      24652,
-      24788
+      24712,
+      24768,
+      24576
     ],
     "actualStatuses": [
       "accepted",
@@ -3939,19 +3939,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1939,
-      1950,
-      1943
+      1598,
+      1606,
+      1607
     ],
     "processMaxRssKiB": [
       41028,
       41028,
-      41104
+      41028
     ],
     "cgroupMemoryKiB": [
-      12696,
-      12772,
-      12764
+      12808,
+      12744,
+      12684
     ],
     "actualStatuses": [
       "accepted",
@@ -3976,19 +3976,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1648,
-      1645,
-      1624
+      2636,
+      2640,
+      2635
     ],
     "processMaxRssKiB": [
       34884,
       34880,
-      34756
+      34884
     ],
     "cgroupMemoryKiB": [
-      6760,
-      6692,
-      6780
+      6728,
+      6600,
+      6792
     ],
     "actualStatuses": [
       "accepted",
@@ -4013,19 +4013,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      1213,
-      1210,
-      1204
+      1326,
+      1327,
+      1334
     ],
     "processMaxRssKiB": [
       36164,
-      36288,
+      36208,
       36292
     ],
     "cgroupMemoryKiB": [
-      8224,
-      8020,
-      8168
+      8332,
+      8064,
+      8156
     ],
     "actualStatuses": [
       "accepted",
@@ -4050,19 +4050,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      3446,
-      3433,
-      3431
+      1815,
+      1820,
+      1816
     ],
     "processMaxRssKiB": [
-      36676,
-      36676,
-      36676
+      36804,
+      36800,
+      36804
     ],
     "cgroupMemoryKiB": [
-      8548,
-      8692,
-      8644
+      8592,
+      8748,
+      8696
     ],
     "actualStatuses": [
       "accepted",
@@ -4087,19 +4087,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      945,
-      940,
-      947
+      1072,
+      1074,
+      1088
     ],
     "processMaxRssKiB": [
-      53036,
-      53060,
-      53184
+      53184,
+      53184,
+      53316
     ],
     "cgroupMemoryKiB": [
+      25208,
       25000,
-      25180,
-      25016
+      24984
     ],
     "actualStatuses": [
       "accepted",
@@ -4124,19 +4124,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      969,
-      1037,
-      1107
+      769,
+      772,
+      760
     ],
     "processMaxRssKiB": [
-      52800,
-      52676,
+      52804,
+      52804,
       52804
     ],
     "cgroupMemoryKiB": [
-      24540,
-      24592,
-      24588
+      24716,
+      24544,
+      24696
     ],
     "actualStatuses": [
       "accepted",
@@ -4161,19 +4161,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1922,
-      1915,
-      1918
+      1590,
+      1590,
+      1593
     ],
     "processMaxRssKiB": [
-      41028,
+      40896,
       41028,
       41028
     ],
     "cgroupMemoryKiB": [
-      12820,
-      12760,
-      12680
+      12684,
+      12736,
+      12740
     ],
     "actualStatuses": [
       "accepted",
@@ -4198,19 +4198,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1626,
-      1650,
-      1636
+      2578,
+      2580,
+      2583
     ],
     "processMaxRssKiB": [
-      34884,
-      34752,
-      34756
+      34880,
+      35012,
+      34884
     ],
     "cgroupMemoryKiB": [
-      6676,
-      6748,
-      6676
+      6564,
+      6792,
+      6792
     ],
     "actualStatuses": [
       "accepted",
@@ -4235,19 +4235,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      1230,
-      1234,
-      1402
+      1459,
+      1464,
+      1462
     ],
     "processMaxRssKiB": [
-      25984,
-      25984,
-      25984
+      25860,
+      26112,
+      25996
     ],
     "cgroupMemoryKiB": [
-      4760,
-      4764,
-      4732
+      4912,
+      4852,
+      4856
     ],
     "actualStatuses": [
       "accepted",
@@ -4272,19 +4272,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      813,
-      810,
-      809
+      720,
+      720,
+      720
     ],
     "processMaxRssKiB": [
-      25984,
-      25984,
-      25984
+      26368,
+      26004,
+      26004
     ],
     "cgroupMemoryKiB": [
-      4760,
-      4760,
-      4764
+      4736,
+      4732,
+      4860
     ],
     "actualStatuses": [
       "accepted",
@@ -4309,19 +4309,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      2207,
-      1920,
-      2244
+      1529,
+      1532,
+      1529
     ],
     "processMaxRssKiB": [
-      42376,
       42368,
-      42368
+      42360,
+      42480
     ],
     "cgroupMemoryKiB": [
-      21152,
-      21196,
-      21148
+      21228,
+      21084,
+      21124
     ],
     "actualStatuses": [
       "accepted",
@@ -4346,19 +4346,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      1020,
-      977,
-      976
+      723,
+      684,
+      675
     ],
     "processMaxRssKiB": [
       42368,
-      42380,
-      42388
+      42236,
+      42676
     ],
     "cgroupMemoryKiB": [
-      21232,
-      21140,
-      21224
+      21128,
+      21292,
+      21292
     ],
     "actualStatuses": [
       "accepted",
@@ -4383,19 +4383,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1346,
-      1344,
-      1189
+      1122,
+      1108,
+      1103
     ],
     "processMaxRssKiB": [
-      29960,
-      30096,
+      30336,
+      30208,
       30080
     ],
     "cgroupMemoryKiB": [
-      8916,
-      8932,
-      8856
+      8908,
+      9004,
+      9000
     ],
     "actualStatuses": [
       "accepted",
@@ -4420,19 +4420,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1283,
-      1286,
-      1289
+      1768,
+      1684,
+      1670
     ],
     "processMaxRssKiB": [
-      25984,
-      25984,
-      25984
+      26268,
+      25860,
+      26112
     ],
     "cgroupMemoryKiB": [
-      4760,
-      4768,
-      4760
+      4908,
+      4744,
+      4856
     ],
     "actualStatuses": [
       "accepted",
@@ -4457,9 +4457,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      878,
-      872,
-      869
+      807,
+      806,
+      807
     ],
     "processMaxRssKiB": [
       1792,
@@ -4467,9 +4467,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       1792
     ],
     "cgroupMemoryKiB": [
-      928,
-      824,
-      844
+      888,
+      836,
+      932
     ],
     "actualStatuses": [
       "accepted",
@@ -4494,9 +4494,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      1223,
-      1216,
-      1221
+      978,
+      979,
+      980
     ],
     "processMaxRssKiB": [
       1792,
@@ -4504,9 +4504,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       1792
     ],
     "cgroupMemoryKiB": [
-      924,
+      836,
       840,
-      920
+      684
     ],
     "actualStatuses": [
       "accepted",
@@ -4531,9 +4531,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      598,
-      590,
-      591
+      455,
+      468,
+      452
     ],
     "processMaxRssKiB": [
       18432,
@@ -4541,9 +4541,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       18432
     ],
     "cgroupMemoryKiB": [
-      17316,
-      17360,
-      17428
+      17468,
+      17340,
+      17480
     ],
     "actualStatuses": [
       "accepted",
@@ -4568,9 +4568,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      984,
-      979,
-      964
+      648,
+      780,
+      773
     ],
     "processMaxRssKiB": [
       18432,
@@ -4578,9 +4578,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       18432
     ],
     "cgroupMemoryKiB": [
-      17488,
-      17396,
-      17432
+      17332,
+      17336,
+      17360
     ],
     "actualStatuses": [
       "accepted",
@@ -4605,9 +4605,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      1041,
-      1054,
-      1066
+      962,
+      952,
+      959
     ],
     "processMaxRssKiB": [
       6144,
@@ -4615,9 +4615,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       6144
     ],
     "cgroupMemoryKiB": [
-      5040,
-      5236,
-      5236
+      5048,
+      5180,
+      5180
     ],
     "actualStatuses": [
       "accepted",
@@ -4642,9 +4642,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      2193,
-      2202,
-      2208
+      1729,
+      1716,
+      1736
     ],
     "processMaxRssKiB": [
       1792,
@@ -4652,9 +4652,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       1792
     ],
     "cgroupMemoryKiB": [
-      920,
-      924,
-      840
+      836,
+      836,
+      836
     ],
     "actualStatuses": [
       "accepted",
@@ -4679,9 +4679,9 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "0 498345335 123456789 0\n",
     "output": "23920575255\n",
     "serialMs": [
-      915,
-      934,
-      922
+      976,
+      976,
+      976
     ],
     "processMaxRssKiB": [
       2048,
@@ -4689,7 +4689,7 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
       2048
     ],
     "cgroupMemoryKiB": [
-      328,
+      332,
       328,
       328
     ],
@@ -4716,18 +4716,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "1 96096090 123456789 0\n",
     "output": "181772551\n",
     "serialMs": [
-      649,
-      652,
-      648
+      576,
+      576,
+      576
     ],
     "processMaxRssKiB": [
       2048,
-      2048,
-      1920
+      1920,
+      2048
     ],
     "cgroupMemoryKiB": [
-      496,
-      408,
+      328,
+      328,
       328
     ],
     "actualStatuses": [
@@ -4753,19 +4753,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "2 527717331 123456789 0\n",
     "output": "201054579\n",
     "serialMs": [
-      318,
-      319,
-      324
+      305,
+      327,
+      306
     ],
     "processMaxRssKiB": [
-      18176,
       18304,
-      18176
+      18432,
+      18432
     ],
     "cgroupMemoryKiB": [
-      16680,
-      16840,
-      16660
+      16712,
+      16656,
+      16704
     ],
     "actualStatuses": [
       "accepted",
@@ -4790,19 +4790,19 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "3 16354157 123456789 0\n",
     "output": "2687148\n",
     "serialMs": [
-      956,
-      969,
-      939
+      539,
+      677,
+      666
     ],
     "processMaxRssKiB": [
       18304,
       18304,
-      18176
+      18304
     ],
     "cgroupMemoryKiB": [
-      16680,
-      16876,
-      16680
+      16780,
+      16704,
+      16712
     ],
     "actualStatuses": [
       "accepted",
@@ -4827,18 +4827,18 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "4 3201775 123456789 0\n",
     "output": "861987996\n",
     "serialMs": [
-      997,
-      995,
-      1002
+      985,
+      990,
+      992
     ],
     "processMaxRssKiB": [
       5888,
-      6016,
-      5888
+      6144,
+      6016
     ],
     "cgroupMemoryKiB": [
+      4596,
       4424,
-      4552,
       4424
     ],
     "actualStatuses": [
@@ -4864,17 +4864,17 @@ export const currentJudgeTimeSources: Record<string, { source: string; sourceNam
     "input": "5 341555975 123456789 0\n",
     "output": "1752256201\n",
     "serialMs": [
-      1036,
-      1034,
-      1026
+      953,
+      953,
+      960
     ],
     "processMaxRssKiB": [
-      1792,
       2048,
-      1920
+      1920,
+      2048
     ],
     "cgroupMemoryKiB": [
-      328,
+      496,
       328,
       328
     ],
