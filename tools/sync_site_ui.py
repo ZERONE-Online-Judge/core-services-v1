@@ -26,6 +26,13 @@ def main():
         if not (assets / "zoj-shared").is_dir():
             raise FileNotFoundError(assets)
         shutil.copytree(ROOT / "zoj_sso/static" / SHARED, assets / SHARED, dirs_exist_ok=True)
+        if service in {"main", "editor", "judge", "problems"}:
+            source = web / ("source/legacy" if service == "main" else "src")
+            for filename in ("ServiceHelp.tsx", "ServiceHelp.css"):
+                shutil.copyfile(ROOT / "tools/site_ui" / filename, source / filename)
+        if service in {"editor", "judge", "problems"}:
+            # Co-locate the styles with the home route so Vite versions its CSS.
+            shutil.copyfile(ROOT / "tools/service-home.css", web / "src/service-home.css")
         if service != "main":
             version_header(web, assets)
 
