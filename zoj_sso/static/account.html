@@ -11,15 +11,17 @@
     <link rel="stylesheet" href="/static/account.css?v=20261202-profile-photo">
     <script type="module" src="/static/account.js?v=20261202-profile-photo"></script>
     <script type="module" src="/static/sso-return.js?v=20261202-profile-photo"></script>
+  <link rel="stylesheet" href="/static/zoj-shared/v13/zoj-navigation.css">
+    <script type="module" src="/static/zoj-shared/v13/zoj-navigation.js"></script>
   </head>
   <body>
     <header class="site-header">
       <div class="site-header-inner">
-        <a class="site-header-brand" data-sso-return-brand href="https://zoj.kr/" aria-label="ZOJ SSO · 돌아가기">
+        <a class="site-header-brand" data-sso-return-brand href="https://zoj.kr/" aria-label="ZOJ · 돌아가기">
           <img class="site-brand-icon" src="/static/logo.png" width="32" height="32" alt="">
-          <span class="site-brand-name">ZOJ <span>SSO</span></span>
-          <span class="site-brand-description">통합 로그인</span>
+          <span class="site-brand-name">ZOJ</span>
         </a>
+        <zoj-site-nav product="sso"></zoj-site-nav>
         <a class="site-return-link" id="return" href="https://zoj.kr/">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 12H4m7 7-7-7 7-7" />
