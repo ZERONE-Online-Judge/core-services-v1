@@ -13,6 +13,7 @@ import {
   type ReactNode,
   type SelectHTMLAttributes,
 } from 'react';
+import { useWorkspacePreferences } from './preferences.js';
 
 export type WorkspaceFontTarget = 'statement' | 'editor';
 export const WORKSPACE_STATEMENT_FONT_SIZE_KEY = 'zoj.problemWorkspace.statementFontSize.v1';
@@ -78,12 +79,16 @@ function subscribe(target: WorkspaceFontTarget, listener: () => void) {
 /** A missing statement preference keeps the platform's original responsive type. */
 export function useWorkspaceFontSize(target: WorkspaceFontTarget) {
   const setting = configuration[target];
-  const listen = useCallback((listener: () => void) => subscribe(target, listener), [target]);
-  const snapshot = useCallback(() => read(target), [target]);
+  const preferences = useWorkspacePreferences();
+  const listen = useCallback((listener: () => void) =>
+    preferences ? () => {} : subscribe(target, listener), [target, preferences]);
+  const snapshot = useCallback(() =>
+    preferences ? normalize(target, preferences.read(setting.key)) : read(target), [target, preferences, setting]);
   const serverSnapshot = useCallback(() => configuration[target].initial, [target]);
   const fontSize = useSyncExternalStore(listen, snapshot, serverSnapshot);
   const setFontSize = useCallback((value: number | null) => {
     const next = normalize(target, value);
+    if (preferences) return preferences.write(setting.key, next);
     memory.set(target, next);
     try {
       window.localStorage.setItem(configuration[target].key, JSON.stringify(next));
@@ -93,7 +98,7 @@ export function useWorkspaceFontSize(target: WorkspaceFontTarget) {
       unpersisted.add(target);
     }
     for (const listener of listeners[target]) listener();
-  }, [target]);
+  }, [target, preferences, setting]);
   const reset = useCallback(() => setFontSize(configuration[target].initial), [target, setFontSize]);
   return { fontSize, setFontSize, reset, min: setting.min, max: setting.max };
 }

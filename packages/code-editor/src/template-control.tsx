@@ -7,6 +7,7 @@ type Props = {
   onChange: (value: string) => void;
   contextKey?: string;
   identityKey?: string;
+  preference?: { kind: SubmissionTemplateKind; onChange: (kind: SubmissionTemplateKind) => void };
   disabled?: boolean;
   allowedKinds?: readonly SubmissionTemplateKind[];
   SelectComponent: ElementType<SelectHTMLAttributes<HTMLSelectElement>, 'select'>;
@@ -16,23 +17,25 @@ type Props = {
 type Snapshot = { source: string; target: string; context: string; profile: string; kind: SubmissionTemplateKind };
 const button = { border: '1px solid #d9deeb', borderRadius: 9, padding: '7px 12px', background: '#fff', color: '#4338ca', font: 'inherit', cursor: 'pointer' };
 
-export function SubmissionTemplateControl({ profileId, value, onChange, contextKey = '', identityKey = '', disabled = false, allowedKinds, SelectComponent, ModalComponent, ButtonComponent }: Props) {
+export function SubmissionTemplateControl({ profileId, value, onChange, contextKey = '', identityKey = '', preference, disabled = false, allowedKinds, SelectComponent, ModalComponent, ButtonComponent }: Props) {
   const id = useId();
   const context = JSON.stringify([identityKey, contextKey]);
   const key = 'zoj:submission-template:v1:' + encodeURIComponent(identityKey) + ':' + profileId;
   const options = TEMPLATE_KINDS.filter(item => !allowedKinds || allowedKinds.includes(item.value));
   const policy = options.map(item => item.value).join(',');
   const [preferredKind, setKind] = useState<SubmissionTemplateKind>('basic');
-  const kind = options.find(item => item.value === preferredKind)?.value ?? options[0]?.value;
+  const kind = options.find(item => item.value === (preference?.kind ?? preferredKind))?.value ?? options[0]?.value;
   const [pending, setPending] = useState<Snapshot>();
   const current = useRef({ value, profileId, context, disabled, policy, kind });
   current.current = { value, profileId, context, disabled, policy, kind };
+  const controlled = Boolean(preference);
   useEffect(() => {
+    setPending(undefined);
+    if (controlled) return;
     let saved: string | null = null;
     try { saved = localStorage.getItem(key); } catch { /* Storage is optional. */ }
     setKind(saved === 'fast' ? 'fast' : 'basic');
-    setPending(undefined);
-  }, [key, context]);
+  }, [key, context, controlled]);
   useEffect(() => { setPending(undefined); }, [policy]);
   useEffect(() => {
     setPending(old => old && !disabled && old.source === value && old.profile === profileId && old.context === context && old.kind === kind ? old : undefined);
@@ -53,7 +56,9 @@ export function SubmissionTemplateControl({ profileId, value, onChange, contextK
         onChange={event => {
           const next = options.find(item => item.value === event.target.value)?.value;
           if (!next) return;
-          setKind(next); setPending(undefined);
+          setPending(undefined);
+          if (preference) return preference.onChange(next);
+          setKind(next);
           try { localStorage.setItem(key, next); } catch { /* Editing does not depend on storage. */ }
         }}>
         {options.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}

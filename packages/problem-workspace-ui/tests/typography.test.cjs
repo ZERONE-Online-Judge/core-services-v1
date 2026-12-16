@@ -245,3 +245,22 @@ test('a supplied platform select keeps the same numeric options and preference b
   assert.equal(received.at(-1).value, 18);
   assert.equal(select('statement').getAttribute('aria-label'), '지문 글자 크기');
 });
+
+test('account preferences take precedence and never write to device storage', async () => {
+  const { WorkspacePreferenceProvider } = require('../dist/cjs');
+  const previous = JSON.stringify(window.localStorage);
+  let change;
+  const value = {
+    read: key => key === WORKSPACE_EDITOR_FONT_SIZE_KEY ? 20 : undefined,
+    write: (key, font) => { change = [key, font]; },
+  };
+  await act(() => root.render(h(WorkspacePreferenceProvider, { value }, view())));
+  assert.equal(document.querySelector('textarea').style.fontSize, '20px');
+  await act(() => {
+    const editor = select('editor');
+    editor.value = '18';
+    editor.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.deepEqual(change, [WORKSPACE_EDITOR_FONT_SIZE_KEY, 18]);
+  assert.equal(JSON.stringify(window.localStorage), previous);
+});

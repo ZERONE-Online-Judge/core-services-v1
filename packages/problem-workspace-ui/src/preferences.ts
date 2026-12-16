@@ -1,3 +1,15 @@
+import { createContext, useContext } from 'react';
+
+export type WorkspacePreferences = {
+  read: (key: string) => unknown;
+  write: (key: string, value: unknown) => void;
+};
+const preferenceContext = createContext<WorkspacePreferences | null>(null);
+export const WorkspacePreferenceProvider = preferenceContext.Provider;
+export function useWorkspacePreferences() {
+  return useContext(preferenceContext);
+}
+
 export const WORKSPACE_LAYOUT_KEY = 'zoj.problemWorkspace.layout.v1';
 export const WORKSPACE_EDITOR_HEIGHT_KEY = 'zoj.problemWorkspace.editorHeight.v1';
 const memory = new Map<string, unknown>();

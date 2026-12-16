@@ -19,11 +19,12 @@ import {
   WORKSPACE_EDITOR_HEIGHT_KEY,
   WORKSPACE_LAYOUT_KEY,
   writePreference,
+  useWorkspacePreferences,
 } from './preferences.js';
 import { usePointerResize } from './usePointerResize.js';
 
 export type WorkspaceMode = 'combined' | 'problem' | 'submit';
-export { WORKSPACE_EDITOR_HEIGHT_KEY, WORKSPACE_LAYOUT_KEY } from './preferences.js';
+export { WorkspacePreferenceProvider, type WorkspacePreferences, WORKSPACE_EDITOR_HEIGHT_KEY, WORKSPACE_LAYOUT_KEY } from './preferences.js';
 export {
   StatementFontSizeProvider,
   StatementFontScope,
@@ -70,7 +71,9 @@ export function ResizableProblemWorkspace({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const paneId = useId();
-  const [layout, setLayout] = useState(() => layoutPreference(readPreference(storageKey)));
+  const preferences = useWorkspacePreferences();
+  const savedPreference = preferences?.read(storageKey);
+  const [layout, setLayout] = useState(() => layoutPreference(preferences ? savedPreference : readPreference(storageKey)));
   const [width, setWidth] = useState(() =>
     typeof window === 'undefined' ? 1200 : window.innerWidth,
   );
@@ -100,8 +103,8 @@ export function ResizableProblemWorkspace({
     };
   }, []);
   useEffect(() => {
-    setLayout(layoutPreference(readPreference(storageKey)));
-  }, [storageKey]);
+    setLayout(layoutPreference(preferences ? savedPreference : readPreference(storageKey)));
+  }, [storageKey, preferences, savedPreference]);
 
   const value = stacked ? statementHeight : ratio;
   const min = stacked ? 160 : minRatio;
@@ -111,7 +114,8 @@ export function ResizableProblemWorkspace({
   const commit = (next: number) => {
     const saved = { ...layout, [stacked ? 'statementHeight' : 'ratio']: next };
     setLayout(saved);
-    writePreference(storageKey, saved);
+    if (preferences) preferences.write(storageKey, saved);
+    else writePreference(storageKey, saved);
   };
   const resize = usePointerResize({
     value,
@@ -185,8 +189,10 @@ export function ResizableEditor({
   className?: string;
   storageKey?: string;
 }) {
+  const preferences = useWorkspacePreferences();
+  const savedPreference = preferences?.read(storageKey);
   const [height, setHeight] = useState(() =>
-    clamp(finite(readPreference(storageKey), defaultEditorHeight(initialHeight)), 220, editorHeightLimit()),
+    clamp(finite(preferences ? savedPreference : readPreference(storageKey), defaultEditorHeight(initialHeight)), 220, editorHeightLimit()),
   );
   const [maximum, setMaximum] = useState(editorHeightLimit);
   const shownHeight = clamp(height, 220, maximum);
@@ -196,11 +202,12 @@ export function ResizableEditor({
     return () => window.removeEventListener('resize', resize);
   }, []);
   useEffect(() => {
-    setHeight(clamp(finite(readPreference(storageKey), defaultEditorHeight(initialHeight)), 220, editorHeightLimit()));
-  }, [storageKey, initialHeight]);
+    setHeight(clamp(finite(preferences ? savedPreference : readPreference(storageKey), defaultEditorHeight(initialHeight)), 220, editorHeightLimit()));
+  }, [storageKey, initialHeight, preferences, savedPreference]);
   const commit = (next: number) => {
     setHeight(next);
-    writePreference(storageKey, next);
+    if (preferences) preferences.write(storageKey, next);
+    else writePreference(storageKey, next);
   };
   const resize = usePointerResize({
     value: shownHeight,

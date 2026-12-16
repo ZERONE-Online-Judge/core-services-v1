@@ -14,10 +14,10 @@ function Button({ tone, ...props }) { return React.createElement('button', props
 test('templates confirm in a modal, preserve drafts and obey live contest policy', async () => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost/' });
   Object.assign(global, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
-  let value = 'my draft', profileId = 'cpp17', contextKey = 'problem-one', allowedKinds;
+  let preference, value = 'my draft', profileId = 'cpp17', contextKey = 'problem-one', allowedKinds;
   const root = createRoot(document.getElementById('app'));
   const render = () => root.render(React.createElement(SubmissionTemplateControl, {
-    profileId, contextKey, allowedKinds, identityKey: 'account-one', value, SelectComponent: 'select',
+    profileId, preference, contextKey, allowedKinds, identityKey: 'account-one', value, SelectComponent: 'select',
     ModalComponent: Dialog, ButtonComponent: Button, onChange(next) { value = next; render(); },
   }));
   const click = async label => React.act(async () => [...document.querySelectorAll('button')].find(x => x.textContent === label).click());
@@ -42,6 +42,15 @@ test('templates confirm in a modal, preserve drafts and obey live contest policy
     allowedKinds = []; await React.act(async () => render()); assert.equal(document.querySelector('select'), null);
     assert.equal(document.querySelector('button'), null); assert.equal(value, submissionTemplate('cpp17', 'basic'));
     allowedKinds = ['basic','fast']; await React.act(async () => render()); assert.equal(document.querySelector('select').value, 'fast');
+    const persisted = JSON.stringify(localStorage);
+    let chosen;
+    preference = { kind: 'basic', onChange: value => { chosen = value; } };
+    await React.act(async () => render());
+    const currentSelect = document.querySelector("select");
+    assert.equal(currentSelect.value, 'basic');
+    await React.act(async () => { currentSelect.value = 'fast'; currentSelect.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    assert.equal(chosen, 'fast');
+    assert.equal(JSON.stringify(localStorage), persisted);
   } finally {
     await React.act(async () => root.unmount()); dom.window.close();
     for (const key of ['window', 'document', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT']) delete global[key];
