@@ -709,9 +709,6 @@ identifier.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !savedPanel.hidden) {
     event.preventDefault();
     showSaved(false);
-  } else if (event.key === 'Enter' && activeIndex >= 0) {
-    event.preventDefault();
-    selectSaved(visibleIdentifiers[activeIndex]);
   } else if (['ArrowDown', 'ArrowUp'].includes(event.key) && visibleIdentifiers.length) {
     event.preventDefault();
     if (savedPanel.hidden) showSaved(true);
@@ -721,6 +718,20 @@ identifier.addEventListener('keydown', (event) => {
     updateSavedHighlight();
   }
 });
+function submitLoginOnEnter(event) {
+  if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (event.repeat || busy || navigating || event.currentTarget.readOnly || submit.hidden) return;
+  // Confirm a highlighted account and advance in the same keystroke.
+  if (event.currentTarget === identifier && activeIndex >= 0) {
+    selectSaved(visibleIdentifiers[activeIndex]);
+  }
+  if (!submit.disabled) form.requestSubmit(submit);
+}
+if (!signup) {
+  identifier.addEventListener('keydown', submitLoginOnEnter);
+  password.addEventListener('keydown', submitLoginOnEnter);
+}
 savedControl.addEventListener('focusout', (event) => {
   if (!savedControl.contains(event.relatedTarget)) showSaved(false);
 });
