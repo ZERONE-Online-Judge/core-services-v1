@@ -1,0 +1,198 @@
+dialog.zoj-problem-search {
+  --zps-accent: #5144cd;
+  --zps-border: #e4e7f0;
+  --zps-pad: clamp(16px, 4vw, 24px);
+  width: min(580px, calc(100vw - 28px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--zps-border);
+  border-radius: 18px;
+  overflow: hidden;
+  background: #fff;
+  color: #171e35;
+  font: inherit;
+  box-shadow: 0 24px 90px #10142d30;
+}
+.zoj-problem-search::backdrop {
+  background: #131a335e;
+  backdrop-filter: blur(3px);
+}
+.zoj-problem-search * {
+  box-sizing: border-box;
+}
+.zoj-problem-search section {
+  display: flex;
+  flex-direction: column;
+  height: min(550px, calc(100dvh - 52px));
+  padding-top: 12px;
+}
+.zoj-problem-search header,
+.zoj-problem-search footer,
+.zoj-problem-search footer div,
+.zoj-problem-search button,
+.zps-search {
+  display: flex;
+  align-items: center;
+}
+.zoj-problem-search header,
+.zoj-problem-search footer {
+  justify-content: space-between;
+  padding: 0 var(--zps-pad);
+  flex: none;
+}
+.zoj-problem-search header h2 {
+  margin: 0;
+  color: inherit;
+  font-size: 20px;
+  letter-spacing: -0.04em;
+  font-weight: 720;
+}
+.zoj-problem-search button {
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+  justify-content: center;
+  padding: 0;
+  min-height: 38px;
+  min-width: 38px;
+  color: #596580;
+  cursor: pointer;
+  font: inherit;
+}
+.zoj-problem-search button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.zoj-problem-search button:enabled:hover {
+  background: #f2f1fd;
+  color: var(--zps-accent);
+}
+.zoj-problem-search button:focus-visible {
+  outline: 2px solid var(--zps-accent);
+}
+.zoj-problem-search svg {
+  flex: none;
+}
+.zoj-problem-search header button {
+  margin-right: -8px;
+}
+.zps-search {
+  border: 1px solid #d4d9e6;
+  border-radius: 11px;
+  padding: 0 4px 0 14px;
+  gap: 10px;
+  margin: 12px var(--zps-pad);
+  min-height: 46px;
+  color: #727f99;
+  flex: none;
+}
+.zps-search:focus-within {
+  color: var(--zps-accent);
+  border-color: #988dec;
+  box-shadow: 0 0 0 3px #edebff;
+}
+.zoj-problem-search .zps-search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  height: 42px;
+  border: 0;
+  font: inherit;
+  font-size: 16px;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+  color: #171e35;
+}
+.zoj-problem-search .zps-search input::placeholder {
+  color: #7a849d;
+}
+.zps-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  padding: 0 calc(var(--zps-pad) - 10px) 6px;
+}
+.zps-results [role="option"] {
+  width: 100%;
+  min-height: 49px;
+  gap: 14px;
+  padding: 10px 12px;
+  color: #202740;
+  text-align: left;
+  justify-content: flex-start;
+  line-height: 1.5;
+}
+.zps-results [role="option"] strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.zps-results [role="option"] span {
+  font-size: 14px;
+  min-width: 4ch;
+  max-width: 37%;
+  overflow-wrap: anywhere;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  color: var(--zps-accent);
+}
+.zps-results [role="option"] svg {
+  color: #98a2b9;
+}
+.zps-results [role="option"][aria-selected="true"] {
+  background: #f1efff;
+  color: var(--zps-accent);
+}
+.zps-results [role="option"][aria-selected="true"] svg {
+  color: inherit;
+}
+.zps-message {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: #626b82;
+  font-size: 15px;
+}
+.zps-message button {
+  color: var(--zps-accent);
+  font-weight: 650;
+}
+.zoj-problem-search footer {
+  min-height: 58px;
+  border-top: 1px solid var(--zps-border);
+  font-size: 14px;
+  font-weight: 560;
+  color: #626b82;
+  font-variant-numeric: tabular-nums;
+}
+.zoj-problem-search footer div {
+  gap: 10px;
+  margin-right: -6px;
+}
+@media (max-width: 600px) {
+  .zoj-problem-search section {
+    height: min(510px, calc(100dvh - 34px));
+  }
+  .zps-results [role="option"] {
+    gap: 10px;
+  }
+}
+@media (max-height: 450px) {
+  .zoj-problem-search section {
+    padding-top: 3px;
+    height: calc(100dvh - 24px);
+  }
+  .zps-search {
+    margin-block: 4px;
+  }
+  .zoj-problem-search footer {
+    min-height: 42px;
+  }
+}
