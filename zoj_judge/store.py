@@ -107,6 +107,9 @@ CREATE TABLE IF NOT EXISTS job_artifacts (
     PRIMARY KEY(core_id, hash),
     FOREIGN KEY(service, hash) REFERENCES artifacts(service, hash)
 );
+CREATE INDEX IF NOT EXISTS judge_jobs_result_sizes ON jobs(service, result_size);
+CREATE INDEX IF NOT EXISTS judge_artifact_sizes ON artifacts(service, size);
+CREATE INDEX IF NOT EXISTS judge_waiting_counts ON jobs(service, status, kind) WHERE status='waiting';
 CREATE INDEX IF NOT EXISTS judge_artifact_refs ON job_artifacts(service, hash);
 CREATE TABLE IF NOT EXISTS node_logs (
     id INTEGER PRIMARY KEY,
@@ -331,7 +334,7 @@ class Store:
             entry = db.execute("SELECT size FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
             if not entry:
                 used = db.execute("SELECT COALESCE(SUM(size),0) FROM artifacts WHERE service=?", (service,)).fetchone()[0]
-                if used + size > self.settings.artifact_quota_bytes:
+                if used + size > self.settings.artifact_capacity(service):
                     raise JudgeError(507, "artifact_quota_exceeded")
             if not entry or not self.artifact_path(service, checksum).is_file():
                 os.replace(source, self.artifact_path(service, checksum))
@@ -366,7 +369,7 @@ class Store:
                 SELECT COUNT(*) FROM jobs WHERE service=? AND status='waiting'
                   AND kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')
             """, (service,)).fetchone()[0]
-            if pending >= self.settings.pending_limit:
+            if pending >= self.settings.pending_capacity(service):
                 raise JudgeError(429, "queue_capacity_exceeded")
             for checksum in hashes:
                 exists = db.execute("SELECT 1 FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
@@ -651,7 +654,7 @@ class Store:
             if raw_file is not None:
                 result_file = core_id + "-" + fingerprint + ".json"
                 used = db.execute("SELECT COALESCE(SUM(result_size),0) FROM jobs WHERE service=?", (row["service"],)).fetchone()[0]
-                if used + raw_size > self.settings.artifact_quota_bytes:
+                if used + raw_size > self.settings.artifact_capacity(row["service"]):
                     raise JudgeError(507, "result_quota_exceeded")
                 os.replace(raw_file, self.settings.artifact_dir / "results" / result_file)
             if payload and len(payload.encode()) > self.settings.inline_result_bytes and raw_file is not None:

@@ -312,3 +312,18 @@ def test_internal_warming_does_not_take_submission_capacity(prepared, queue):
     check_capacity("during-bundle")
     [warm] = claim(client, node, count=1)
     assert warm["task_type"] == BUNDLE_PROTOCOL
+
+
+def test_editor_quota_is_independent_of_submission_and_contest_limits(prepared):
+    client, store, _ = prepared
+    settings = store.settings
+    settings.pending_limit = 1
+    settings.editor_pending_limit = 2
+    settings.editor_artifact_quota_bytes = 48 * 1024**3
+    assert settings.artifact_capacity("editor") == 48 * 1024**3
+    assert settings.artifact_capacity("contest") == settings.artifact_quota_bytes
+    assert settings.artifact_capacity("problems") == settings.artifact_quota_bytes
+    for service, limit in (("editor", 2), ("contest", 1), ("problems", 1)):
+        for i in range(limit):
+            assert submit(client, service, f"queued-{i}").status_code == 202
+        assert submit(client, service, "overflow").status_code == 429
