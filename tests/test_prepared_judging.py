@@ -256,3 +256,33 @@ def test_coordinator_restart_recovers_only_its_interrupted_bundle_output(prepare
     Store(store.settings).initialize()
     assert store.prepared.status('contest',status['key'])['state']=='pending'
     assert not interrupted.exists()and unrelated.read_bytes()==b'upload'
+
+
+@pytest.mark.parametrize("service", ["editor", "contest", "problems"])
+def test_only_paired_agents_can_receive_interactive_bundles(prepared, service):
+    from zoj_judge_formats.snapshot import INTERACTIVE
+    from zoj_judge_formats.prepared import file_hashes
+    client, store, pump = prepared
+    value = payload(client, service)
+    sha = blob(client, service, b"// private conversation driver")
+    actor = {**value["package_files"][0], "role": "interactor", "original_filename": "dialogue.cpp",
+             "sha256": sha, "url": "artifact://" + sha}
+    value["package_files"].append(actor)
+    assert sha in file_hashes(value)
+    # Do not rely on the caller remembering to declare the capability.
+    response = submit(client, service, "interactive", value)
+    assert response.status_code == 202, response.text
+    normal = [CHECKER_PROTOCOL, BUNDLE_PROTOCOL, "editor-judge-full-v1"]
+    node = register(client, capabilities=normal)
+    [build] = claim(client, node)
+    assert build["task_type"] == CHECKER_PROTOCOL
+    assert complete(client, build, result_archive(value)).status_code == 200
+    pump()
+    assert claim(client, node) == []
+    upgraded = register(client, capabilities=[*normal, INTERACTIVE])
+    [job] = claim(client, upgraded)
+    assert job["compiled_checker"]["key"] == build["checker_build_key"]
+    assert job["disk_bundle"]["size"] > 0
+    driver, = (item for item in job["package_files"] if item["role"] == "interactor")
+    assert driver["sha256"] == sha and driver["runtime_profile_id"] == runtime_profile_id("cpp17")
+    assert final(client, job).status_code == 200

@@ -34,3 +34,33 @@ def test_reference_batch_snapshot_forces_capability_and_keeps_one_native_assignm
 @pytest.mark.parametrize('count,flag,reference,full',[(5,True,True,True),(2,False,True,True),(2,True,False,True),(2,True,True,False)])
 def test_only_explicit_bounded_reference_batch_changes_old_one_case_guard(count,flag,reference,full):
     with pytest.raises(ValueError):assignment_from_snapshot(snapshot(count,flag,reference,full),'a'*32,lambda data:'d'*64)
+
+
+def interactive_snapshot(*, reference=False, count=1, profile=None):
+    target = io.BytesIO()
+    with zipfile.ZipFile(snapshot(1, flag=False, reference=reference)) as source, zipfile.ZipFile(target, 'w') as out:
+        manifest = json.loads(source.read("manifest.json"))
+        for name in source.namelist():
+            if name != "manifest.json":
+                out.writestr(name, source.read(name))
+        for i in range(count):
+            manifest["resources"].append({**manifest["resources"][0], "role": "interactor",
+                "name": f"actor{i}.cpp", "runtime_profile_id": profile or runtime_profile_id("cpp17")})
+        out.writestr("manifest.json", json.dumps(manifest))
+    target.seek(0)
+    return target
+
+
+def test_paired_judge_requires_a_capable_worker():
+    assignment, caps = assignment_from_snapshot(interactive_snapshot(), "a"*32, lambda b: hashlib.sha256(b).hexdigest())
+    assert "zoj-judge-interactive-v1" in caps
+    assert assignment["package_files"][1]["runtime_profile_id"] == runtime_profile_id("cpp17")
+    assert assignment["package_files"][1]["role"] == "interactor"
+    _, ordinary = assignment_from_snapshot(interactive_snapshot(count=0), "a"*32, lambda b: hashlib.sha256(b).hexdigest())
+    assert "zoj-judge-interactive-v1" not in ordinary
+
+
+@pytest.mark.parametrize("values", [{"reference": True}, {"count": 2}, {"profile": "bad"}])
+def test_invalid_actor_cannot_fall_back_to_standard_io(values):
+    with pytest.raises(ValueError):
+        assignment_from_snapshot(interactive_snapshot(**values), "a"*32, lambda b: hashlib.sha256(b).hexdigest())

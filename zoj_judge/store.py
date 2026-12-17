@@ -698,6 +698,7 @@ class Store:
         batch_nodes = [node for node in editor_nodes if node["slots"] == 1 and "editor-tool-batch-v1" in json.loads(node["capabilities"])]
         revision = digest(dump(sorted((node["version"], node["revision"]) for node in editor_nodes)))[:20]
         node_capabilities = [set(json.loads(node["capabilities"])) for node in online]
+        from zoj_judge_formats.snapshot import INTERACTIVE
         full = {"editor-judge-full-v1"}
         subtask = {*full, "zoj-judge-subtasks-v1", "editor-zoj-runtime-v1"}
         return {"protocol": "editor-execute-v1", "online_nodes": len(editor_nodes if service == "editor" else online),
@@ -708,6 +709,8 @@ class Store:
                 "catalog_id": CATALOG_ID, "catalog_digest": CATALOG_DIGEST,
                 "runtime_profile_ids": sorted({profile for node in online for profile in json.loads(node["runtime_profile_ids"])}),
                 "runtime_revision": "editor-agent-" + revision,
+                "interactive_protocol": INTERACTIVE,
+                "interactive_online_nodes": sum((full | {INTERACTIVE}) <= values for values in node_capabilities),
                 "full_suite_online_nodes": sum(full <= values for values in node_capabilities),
                 "subtask_online_nodes": sum(subtask <= values for values in node_capabilities),
                 "reference_output_online_nodes": sum("editor-reference-output-v1" in values for values in node_capabilities),

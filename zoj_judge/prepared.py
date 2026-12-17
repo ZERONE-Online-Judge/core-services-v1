@@ -349,10 +349,10 @@ class Prepared:
                 result[field+'_sha256']=checksum
             assignment['testcases'].append(result)
         for item in judge['resources']:
-            if item['role'] not in {'checker','package-resource'}:continue
+            if item['role'] not in {'checker','interactor','package-resource'}:continue
             files[item['sha256']]=item['path']
             resource={**item,'original_filename':item['name'],'url':'artifact://'+item['sha256']}
-            if item['role']=='checker':
+            if item['role'] in {'checker','interactor'}:
                 languages={'.c':'c99','.cpp':'cpp17','.cc':'cpp17','.cxx':'cpp17','.py':'python311',
                     '.java':'java8','.kt':'kotlin','.js':'javascript','.ts':'typescript','.cs':'csharp','.go':'go','.rs':'rust'}
                 language=item.get('source_language')or languages.get(Path(item['name']).suffix.lower(),'cpp17')

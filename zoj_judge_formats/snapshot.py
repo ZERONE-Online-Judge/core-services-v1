@@ -14,6 +14,7 @@ from .limits import agent_problem
 from .problem_package import ResourceLimit
 from .snapshot_limits import MAX_CONTENT, MAX_DATA_FILE, MAX_ENTRIES, MAX_MANIFEST, MAX_SOURCE
 
+INTERACTIVE = "zoj-judge-interactive-v1"
 HASH = r"^[a-f0-9]{64}$"
 
 
@@ -46,7 +47,7 @@ class Case(Strict):
 
 class Resource(Strict):
     name: str = Field(min_length=1, max_length=150)
-    role: Literal["checker", "package-resource"]
+    role: Literal["checker", "interactor", "package-resource"]
     sha256: str = Field(pattern=HASH)
     source_language: str | None = None
     runtime_profile_id: str | None = None
@@ -55,7 +56,7 @@ class Resource(Strict):
     @classmethod
     def active_checker_profile(cls, value, info):
         language = info.data.get("source_language")
-        if info.data.get("role") == "checker" and (not language or value != runtime_profile_id(language)):
+        if info.data.get("role") in {"checker", "interactor"} and (not language or value != runtime_profile_id(language)):
             raise ValueError("Checker runtime profile is missing or mismatched")
         return value
 
@@ -121,12 +122,15 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
             if snapshot.runtime_profile_id != runtime_profile_id(snapshot.source.language):
                 raise ValueError("Source runtime profile is missing or mismatched")
             for resource in snapshot.resources:
-                if resource.role == "checker" and (not resource.source_language or resource.runtime_profile_id != runtime_profile_id(resource.source_language)):
+                if resource.role in {"checker", "interactor"} and (not resource.source_language or resource.runtime_profile_id != runtime_profile_id(resource.source_language)):
                     raise ValueError("Checker runtime profile is missing or mismatched")
             if snapshot.operation_id != expected_id or len({case.index for case in snapshot.testcases}) != len(snapshot.testcases):
                 raise ValueError("Snapshot operation or case IDs are invalid")
             if len({item.name for item in snapshot.resources}) != len(snapshot.resources) or sum(item.role == "checker" for item in snapshot.resources) != 1:
                 raise ValueError("Snapshot requires exactly one checker and unique names")
+            actors = sum(item.role == "interactor" for item in snapshot.resources)
+            if actors > 1 or (actors and snapshot.reference_output):
+                raise ValueError("Interactive snapshots require a single interactor and a normal judge run")
             if snapshot.scoring_mode == "ioi" and not snapshot.collect_all_results:
                 raise ValueError("IOI judge requires full case results")
             if snapshot.reference_output_batch and not snapshot.reference_output:
@@ -159,6 +163,8 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
         "memory_limit_mb": snapshot.memory_limit_mb, "language_resource_limits": snapshot.language_resource_limits,
     })
     capabilities = [CATALOG_CAPABILITY]
+    if actors:
+        capabilities.append(INTERACTIVE)
     if snapshot.source.language in {"python311", "pypy3", "kotlin"}:
         capabilities.append("judge-zoj-runtime-v1")
     if snapshot.collect_all_results:
@@ -183,5 +189,5 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
                       for case in sorted(snapshot.testcases, key=lambda item: item.index)],
         "package_files": [{"asset_id": item.sha256, "original_filename": item.name, "role": item.role,
                            "storage_key": item.sha256, "url": f"artifact://{item.sha256}",
-                           **({"source_language": item.source_language, "runtime_profile_id": item.runtime_profile_id} if item.role == "checker" else {})} for item in snapshot.resources],
+                           **({"source_language": item.source_language, "runtime_profile_id": item.runtime_profile_id} if item.role in {"checker", "interactor"} else {})} for item in snapshot.resources],
     }, capabilities

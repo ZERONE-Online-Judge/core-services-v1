@@ -319,15 +319,19 @@ def package_spec(source):
             raise FormatError(422, "problems_tests_required", "활성 테스트와 채점기(checker) 하나가 필요합니다.")
         if len(active.testcases) > 1000:
             raise FormatError(422, "problems_too_many_tests", "현재 채점 연동은 활성 테스트를 최대 1,000개까지 지원합니다.")
-        if any(asset.category == "package-files/interactor" for asset in assets):
-            raise FormatError(422, "problems_interactive_unsupported", "현재 문제집은 표준 입출력 문제를 지원합니다.")
+        actors = [asset for asset in assets if asset.category == "package-files/interactor"]
+        if actors and (len(actors) != 1 or actors[0].original_filename == checkers[0].original_filename
+                       or actors[0].original_filename == "editor-project.json"
+                       or re.fullmatch(r"blob-[0-9a-f]{64}\.bin", actors[0].original_filename)
+                       or not actors[0].source_language or not actors[0].runtime_profile_id):
+            raise FormatError(422, "invalid_interactor", "검사기와 구분되는 Interactor 하나와 실행 언어가 필요합니다.")
 
         problem = manifest.problem
         if not problem.title.strip() or not problem.statement.strip():
             raise FormatError(422, "problems_statement_required", "문제 제목과 지문을 입력해 주세요.")
         files = {file.path: file for file in manifest.files}
         build_resources = _editor_build_resources(archive, assets, files)
-        resources = {checkers[0].original_filename: checkers[0]}
+        resources = {a.original_filename: a for a in [*checkers, *actors]}
         for asset in assets:
             name = asset.original_filename
             if (asset.category != "package-files/package-resource" or name == "editor-project.json"
@@ -384,7 +388,7 @@ def package_spec(source):
                 {"name": name, "role": asset.category.removeprefix("package-files/"),
                  "path": asset.file, "sha256": files[asset.file].sha256,
                  **({"source_language": asset.source_language, "runtime_profile_id": asset.runtime_profile_id}
-                    if asset.category == "package-files/checker" else {})}
+                    if asset.category in {"package-files/checker", "package-files/interactor"} else {})}
                 for name, asset in sorted(resources.items())
             ],
             "language_resource_limits": {

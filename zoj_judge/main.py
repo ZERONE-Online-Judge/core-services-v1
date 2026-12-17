@@ -28,6 +28,7 @@ from zoj_judge_formats.catalog import (
     assert_assignment_profile, bundle_profile,
 )
 from zoj_judge_formats.snapshot_limits import MAX_SOURCE
+from zoj_judge_formats.snapshot import INTERACTIVE
 
 
 LOGGER = logging.getLogger(__name__)
@@ -236,7 +237,7 @@ async def receive_file(request, directory, limit):
 
 def assignment_artifacts(service, data, settings):
     assignment = data.assignment
-    if any(k in assignment for k in ('compiled_checker','disk_bundle','checker_build_key')) or data.id.startswith('zoj-internal-'):
+    if any(k in assignment for k in ('compiled_checker','disk_bundle','checker_build_key','_interactor')) or data.id.startswith('zoj-internal-'):
         raise JudgeError(422,'reserved_assignment')
     try:
         assert_assignment_profile(assignment)
@@ -274,6 +275,21 @@ def assignment_artifacts(service, data, settings):
             raise JudgeError(422, "invalid_source_encoding") from error
         if source_bytes > MAX_SOURCE:
             raise JudgeError(413, "source_too_large")
+    files = assignment.get("package_files") or []
+    if not isinstance(files, list) or any(not isinstance(item, dict) for item in files):
+        raise JudgeError(422, "invalid_assignment")
+    actors = [item for item in files if item.get("role") == "interactor"]
+    if actors:
+        from zoj_judge_formats.catalog import runtime_profile_id
+        if (kind is not None or assignment.get("reference_output") or len(actors) != 1
+                or sum(item.get("role") == "checker" for item in files) != 1):
+            raise JudgeError(422, "invalid_interactor")
+        try:
+            if actors[0].get("runtime_profile_id") != runtime_profile_id(actors[0].get("source_language")):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            raise JudgeError(422, "invalid_interactor_profile") from None
+        data.required_capabilities = sorted(set([*data.required_capabilities, INTERACTIVE]))
     if assignment.get("reference_output_batch") is False:
         if assignment.get("reference_output") is True and (
                 not isinstance(assignment.get("testcases"), list) or len(assignment["testcases"]) != 1):
