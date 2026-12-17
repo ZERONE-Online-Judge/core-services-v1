@@ -286,3 +286,29 @@ def test_only_paired_agents_can_receive_interactive_bundles(prepared, service):
     driver, = (item for item in job["package_files"] if item["role"] == "interactor")
     assert driver["sha256"] == sha and driver["runtime_profile_id"] == runtime_profile_id("cpp17")
     assert final(client, job).status_code == 200
+
+
+@pytest.mark.parametrize("queue", ["normal", "bulk"])
+def test_internal_warming_does_not_take_submission_capacity(prepared, queue):
+    client, store, pump = prepared
+    store.settings.pending_limit = 1
+    value = payload(client, "editor")
+    store.prepared.warm("editor", value)
+    node = register(client, slots=1, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+
+    def check_capacity(job_id):
+        assert submit(client, "editor", job_id, queue=queue).status_code == 202
+        assert submit(client, "editor", job_id+"more").status_code == 429
+        assert store.queue_status("editor")["waiting_count"] == 1
+        # Clear the foreground request before checking the next warm stage.
+        response = client.delete(f"{PREFIX}/editor/jobs/{job_id}", headers=headers("editor"))
+        assert response.status_code == 200
+
+    check_capacity("during-checker")
+    [build] = claim(client, node, count=1)
+    assert build["task_type"] == CHECKER_PROTOCOL
+    assert complete(client, build, result_archive(value)).status_code == 200
+    pump()
+    check_capacity("during-bundle")
+    [warm] = claim(client, node, count=1)
+    assert warm["task_type"] == BUNDLE_PROTOCOL

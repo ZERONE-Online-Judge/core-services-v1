@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     UNIQUE(service, id)
 );
 CREATE INDEX IF NOT EXISTS judge_jobs_queue ON jobs(service, status, queue, created_at);
+CREATE INDEX IF NOT EXISTS judge_waiting_normal ON jobs(status, queue, kind, service, core_id) WHERE status='waiting' AND queue='normal';
+CREATE INDEX IF NOT EXISTS judge_waiting_priority ON jobs(service, status, CASE queue WHEN 'normal' THEN 0 ELSE 1 END, created_at, core_id) WHERE status='waiting';
 CREATE INDEX IF NOT EXISTS judge_jobs_lease ON jobs(status, lease_until);
 CREATE INDEX IF NOT EXISTS judge_jobs_node ON jobs(node_id, status);
 CREATE INDEX IF NOT EXISTS judge_jobs_finished ON jobs(finished_at);
@@ -358,7 +360,12 @@ class Store:
                                    (service, data.id)).fetchone()
             if cancelled:
                 return cancellation_receipt(service, data.id, cancelled["cancelled_at"])
-            pending = db.execute("SELECT COUNT(*) FROM jobs WHERE service=? AND status='waiting'", (service,)).fetchone()[0]
+            # Internal preparation does not consume submission capacity. Keep
+            # counting caller-supplied bulk work, just as queue_status does.
+            pending = db.execute("""
+                SELECT COUNT(*) FROM jobs WHERE service=? AND status='waiting'
+                  AND kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')
+            """, (service,)).fetchone()[0]
             if pending >= self.settings.pending_limit:
                 raise JudgeError(429, "queue_capacity_exceeded")
             for checksum in hashes:

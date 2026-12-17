@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS prepared_dependencies (
  service TEXT NOT NULL, checker_key TEXT, bundle_key TEXT
 );
 CREATE INDEX IF NOT EXISTS prepared_dependencies_checker ON prepared_dependencies(checker_key);
+CREATE INDEX IF NOT EXISTS prepared_dependencies_bundle ON prepared_dependencies(service, bundle_key, core_id);
 CREATE TABLE IF NOT EXISTS prepared_targets (
  core_id TEXT PRIMARY KEY REFERENCES jobs(core_id) ON DELETE CASCADE,
  node_id TEXT NOT NULL REFERENCES nodes(id)
@@ -244,7 +245,9 @@ class Prepared:
         removed=[]
         with self.store.connect(write=True)as db:
             used=db.execute("SELECT COALESCE(SUM(size),0) FROM prepared_bundles WHERE state='ready'").fetchone()[0]
-            candidates=db.execute('''SELECT b.* FROM prepared_bundles b WHERE b.state='ready'
+            if used+amount<=limit and shutil.disk_usage(self.store.settings.artifact_dir).free>=amount+2*1024**3:
+                return
+            candidates=db.execute('''SELECT b.service,b.key,b.hash,b.size FROM prepared_bundles b WHERE b.state='ready'
                 AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
                 WHERE d.service=b.service AND d.bundle_key=b.key AND j.status IN ('waiting','preparing','judging','running'))
                 ORDER BY b.updated_at''').fetchall()
