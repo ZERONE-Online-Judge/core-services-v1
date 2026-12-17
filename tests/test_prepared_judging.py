@@ -310,8 +310,7 @@ def test_internal_warming_does_not_take_submission_capacity(prepared, queue):
     assert complete(client, build, result_archive(value)).status_code == 200
     pump()
     check_capacity("during-bundle")
-    [warm] = claim(client, node, count=1)
-    assert warm["task_type"] == BUNDLE_PROTOCOL
+    assert claim(client, node, count=1) == []
 
 
 def test_editor_quota_is_independent_of_submission_and_contest_limits(prepared):
@@ -327,3 +326,27 @@ def test_editor_quota_is_independent_of_submission_and_contest_limits(prepared):
         for i in range(limit):
             assert submit(client, service, f"queued-{i}").status_code == 202
         assert submit(client, service, "overflow").status_code == 429
+
+@pytest.mark.parametrize("checker_only", [True, False])
+def test_editor_only_downloads_when_assigned(prepared, checker_only):
+    client, store, pump = prepared
+    value = payload(client, "editor")
+    warm = dict(value, testcases=[]) if checker_only else value
+    state = store.prepared.warm("editor", warm)
+    # A pre-existing pending bundle may still have the legacy flag.
+    with store.connect(write=True) as db:
+        db.execute("UPDATE prepared_bundles SET proactive=1 WHERE service='editor'")
+    node = register(client, slots=1, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL, "editor-judge-full-v1"])
+    [build] = claim(client, node)
+    assert build["task_type"] == CHECKER_PROTOCOL
+    assert complete(client, build, result_archive(value)).status_code == 200
+    pump()
+    assert store.prepared.checker("editor", state["checker_key"])["state"] == "ready"
+    assert claim(client, node) == []
+    assert submit(client, "editor", "ondemand", value).status_code == 202
+    pump()
+    [job] = claim(client, node)
+    assert job["disk_bundle"]["size"] > 0
+    assert job["compiled_checker"]["key"] == state["checker_key"]
+    assert final(client, job).status_code == 200
+    assert claim(client, node) == []

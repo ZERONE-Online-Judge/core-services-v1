@@ -133,11 +133,13 @@ class Prepared:
         original['submission']={'submission_id':'prepared','submission_kind':'bundle_warm','language':'cpp17','source_code':''}
         original['runtime_profile_id']=runtime_profile_id('cpp17')
         key = identity(bundle_spec(original,checker_key))
+        # Authoring changes are frequent. Attach the disk bundle on claim,
+        # without scheduling a separate download on every judge node.
         if self.hashes(original):
             db.execute('''INSERT INTO prepared_bundles(service,key,assignment,checker_key,state,created_at,updated_at,proactive)
                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(service,key) DO UPDATE SET updated_at=excluded.updated_at,
                 proactive=MAX(proactive,excluded.proactive)''',
-                (service,key,canonical(original),checker_key,'pending',now,now,int(retry)))
+                (service,key,canonical(original),checker_key,'pending',now,now,int(retry and service != 'editor')))
             db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE service=? AND key=? AND state='evicted'",(service,key))
             if retry:
                 db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE service=? AND key=? AND state='failed'",(service,key))
@@ -327,7 +329,7 @@ class Prepared:
                 nodes=db.execute("SELECT * FROM nodes WHERE enabled=1 AND catalog_digest=? AND last_seen_at>?",
                                  (CATALOG_DIGEST,time.time()-self.store.settings.node_online_seconds)).fetchall()
                 for node in nodes:
-                    if row['proactive'] and BUNDLE_PROTOCOL in json.loads(node['capabilities']) and row['service'] in self.store.settings.node_pools.get(node['name'],('contest','editor','problems')):
+                    if row['service'] != 'editor' and row['proactive'] and BUNDLE_PROTOCOL in json.loads(node['capabilities']) and row['service'] in self.store.settings.node_pools.get(node['name'],('contest','editor','problems')):
                         self.internal_job(db,row['service'],assignment,[CATALOG_CAPABILITY,BUNDLE_PROTOCOL],target=node['id'])
         except Exception as error:
             with self.store.connect(write=True) as db:
