@@ -564,3 +564,79 @@ def test_scheduled_prewarm_promotes_ready_bundle_only_once(prepared):
     assert response.status_code==200
     store.prepared.warm("contest",value)
     assert not claim(client,node)
+
+
+def test_standard_checker_reuse_across_preparation_and_real_jobs(prepared, monkeypatch):
+    from zoj_judge import standard_checkers as audited
+    client, store, pump = prepared
+    first = payload(client, "problems", b"first\n")
+    second = payload(client, "problems", b"second\n")
+    monkeypatch.setattr(audited, "SOURCES", {"checker.cpp": first["package_files"][0]["sha256"]})
+    header = blob(client, "problems", b"// header")
+    monkeypatch.setattr(audited, "TESTLIB", header)
+    for i, value in enumerate((first, second)):
+        for name, sha in [
+            ("testlib.h", header),
+            ("intake-source.json", blob(client, "problems", str(i).encode())),
+            ("sample-001.in", blob(client, "problems", f"example {i}".encode())),
+        ]:
+            value["package_files"].append({"role": "package-resource", "original_filename": name,
+                                           "sha256": sha, "url": "artifact://" + sha})
+    warm = store.prepared.warm("problems", first)
+    # The snapshot uses content IDs, whereas package preparation uses sha256.
+    for item in second["package_files"]:
+        item["asset_id"] = item["storage_key"] = item.pop("sha256")
+    assert submit(client, "problems", "first", first).status_code == 202
+    assert submit(client, "problems", "second", second).status_code == 202
+    node = register(client, slots=4, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    [build] = claim(client, node)
+    assert build["checker_build_key"] == warm["checker_key"]
+    assert [f["original_filename"] for f in build["package_files"]] == ["testlib.h", "checker.cpp"]
+    assert complete(client, build, result_archive(build)).status_code == 200
+    pump()
+    pump()
+    jobs = claim(client, node)
+    assert len(jobs) == 2
+    assert len({j["disk_bundle"]["sha256"] for j in jobs}) == 2
+    for job in jobs:
+        assert job["compiled_checker"]["key"] == warm["checker_key"] == identity(checker_spec(job))
+        assert len(job["package_files"]) == 2
+    # Dropped metadata still participates in idempotency and authorization.
+    first["package_files"][-1] = second["package_files"][-1]
+    assert submit(client, "problems", "first", first).status_code == 409
+    first["package_files"][-1] = {"role": "package-resource", "original_filename": "sample-001.in",
+                                 "url": "artifact://" + "a" * 64}
+    assert submit(client, "problems", "missing", first).status_code == 409
+
+
+@pytest.mark.parametrize("name", ["std-wcmp.cpp", "lines.cpp"])
+def test_standard_build_requires_exact_audited_inputs(name):
+    from zoj_judge.standard_checkers import SOURCES, TESTLIB, execution_assignment
+
+    source = {"role": "checker", "source_language": "cpp17", "runtime_profile_id": runtime_profile_id("cpp17"),
+              "original_filename": name, "url": "artifact://" + SOURCES[name]}
+    header = {"role": "package-resource", "original_filename": "testlib.h", "url": "artifact://" + TESTLIB}
+    sample = {"role": "package-resource", "original_filename": "sample-001.out", "url": "artifact://" + "1"*64}
+    original = {"package_files": [source, header, sample]}
+    assert execution_assignment("problems", original)["package_files"] == [header, source]
+    assert len(original["package_files"]) == 3
+    for service in ("contest", "editor"):
+        assert execution_assignment(service, original) is original
+    for field in ("reference_output", "reference_output_batch", "task_type", "bundle_url"):
+        other = {**original, field: True}
+        assert execution_assignment("problems", other) is other
+    for files in (
+        [dict(source, url="artifact://" + "2"*64), header, sample],
+        [source, dict(header, url="artifact://" + "2"*64), sample],
+        [dict(source, runtime_profile_id="other"), header, sample],
+        [dict(source, flags="-DOTHER"), header, sample],
+        [dict(source, sha256="2"*64), header, sample],
+        [source, header, dict(sample, role="interactor")],
+        [source, header, dict(sample, original_filename="settings.json")],
+        [source, header, dict(sample, name="different")],
+        [source, header, dict(sample, url="https://invalid/" + "1"*64)],
+        [source, header, sample, sample],
+        [source, header, source, sample],
+    ):
+        other = {"package_files": files}
+        assert execution_assignment("problems", other) is other

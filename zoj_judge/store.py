@@ -17,6 +17,7 @@ from uuid import uuid4
 from . import diagnostics, history, storage
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
+from .standard_checkers import execution_assignment
 from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, assert_assignment_profile
 
 
@@ -388,7 +389,10 @@ class Store:
             raise JudgeError(422, "runtime_profile_mismatch") from error
         body = dump(data.model_dump())
         fingerprint = digest(body)
-        assignment = dump(data.assignment)
+        execution = data.assignment
+        if self.settings.prepared_artifacts_enabled:
+            execution = execution_assignment(service, execution)
+        assignment = dump(execution)
         with self.connect(write=True) as db:
             row = self.find(db, service, data.id, required=False)
             if row:
@@ -414,7 +418,7 @@ class Store:
                     raise JudgeError(409, "artifact_missing")
             now = time.time()
             core_id = uuid4().hex
-            checker_key,bundle_key = self.prepared.register(db,service,data.assignment)
+            checker_key,bundle_key = self.prepared.register(db,service,execution)
             row = db.execute("""
                 INSERT INTO jobs(core_id, service, id, fingerprint, assignment, capabilities, queue, kind,
                                  catalog_id,catalog_digest,runtime_profile_id,created_at,updated_at)

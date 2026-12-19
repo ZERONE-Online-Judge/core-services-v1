@@ -18,6 +18,7 @@ from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECK
 from zoj_judge_formats.zip_safety import preflight_zip
 
 from . import storage
+from .standard_checkers import execution_assignment
 from .diagnostics import record_bundle, restore_bundle_evidence
 
 CHUNK = 1024**2
@@ -170,6 +171,8 @@ class Prepared:
         hashes = self.hashes(assignment)
         if len(self.store.cached_artifacts(service, hashes)) != len(hashes):
             raise JudgeError(409, 'artifact_missing')
+        if self.store.settings.prepared_artifacts_enabled:
+            assignment = execution_assignment(service, assignment)
         with self.store.connect(write=True) as db:
             checker,key = self.register(db,service,assignment,retry=True,distribute=distribute)
             if service == 'contest' and key and distribute and assignment.get('testcases'):
