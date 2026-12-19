@@ -995,3 +995,16 @@ def test_admin_history_tool_summary():
                              for k in ("checker", "validator")]}, False)
     assert describe({"kind":"editor-tool-batch-v1", **info}) == "출력 검사 · 입력 검증"
     assert "private" not in str(info)
+
+
+def test_history_sanitizes_judge_and_checker_diagnostics():
+    from zoj_judge.diagnostics import classify
+    from zoj_judge.history import project
+
+    assert classify("checker compile failed: /secret.cpp") == {"code": "checker_compile_failed"}
+    assert classify("secret arbitrary text") == {"code": "unclassified"}
+    assert classify("judge_lease_exhausted")["code"] == "judge_lease_exhausted"
+    issue = project({"final_status": "system_error",
+                     "judge_message": "checker failed on testcase 2 (exit 3): secret"}, True)
+    assert issue["issue"] == {"code": "checker_exit", "source": "result", "exit_code": 3}
+    assert "secret" not in str(issue)

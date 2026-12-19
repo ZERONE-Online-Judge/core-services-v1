@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import median
 from uuid import uuid4
 
-from . import history
+from . import diagnostics, history
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
 from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, assert_assignment_profile
@@ -240,7 +240,7 @@ class Store:
             (self.settings.artifact_dir / folder).mkdir(mode=0o700, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA + ACTOR_SCHEMA + history.SCHEMA)
+            db.executescript(SCHEMA + ACTOR_SCHEMA + history.SCHEMA + diagnostics.SCHEMA)
             db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
                           SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
@@ -320,7 +320,7 @@ class Store:
                 SELECT id, level, message, created_at FROM node_logs
                 WHERE node_id=? ORDER BY id DESC LIMIT ?
             """, (node_id, limit))
-            return [dict(row) for row in rows]
+            return diagnostics.annotate_logs(db, node_id, [dict(row) for row in rows])
 
     def artifact_path(self, service, checksum):
         return self.settings.artifact_dir / service / checksum

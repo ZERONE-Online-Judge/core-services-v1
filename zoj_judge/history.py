@@ -8,6 +8,7 @@ from functools import lru_cache
 
 from zoj_judge_formats.catalog import effective_limits
 from .actor_references import attach_admin_references
+from .diagnostics import classify, issues
 
 SCHEMA = """
 CREATE INDEX IF NOT EXISTS judge_job_kind ON jobs(kind);
@@ -156,6 +157,8 @@ def project(value, detail):
     verdict = known(value.get("final_status"), VERDICTS)
     if verdict:
         summary["verdict"] = verdict
+    if verdict == "system_error":
+        summary["issue"] = {"source": "result", **classify(value.get("judge_message"))}
     if isinstance(value.get("ready"), bool):
         summary["ready"] = value["ready"]
     if known(value.get("status"), TOOL_STATES):
@@ -191,6 +194,8 @@ def project(value, detail):
                             "index": case["index"],
                             "verdict": status,
                             **numeric(case, METRICS),
+                            **({"issue": {"source": "result", **classify(case.get("judge_message"))}}
+                               if status == "system_error" else {}),
                         }
                     )
         if counts:
@@ -344,6 +349,8 @@ def history(
             ids,
         )
         by_seq = {r["seq"]: r for r in rows}
+        incidents = issues(db, [r["core_id"] for r in by_seq.values()
+                                if r["status"] == "failed" or r["kind"] == "judge-checker-build-v1"])
         items = []
         for seq in ids:
             row = by_seq[seq]
@@ -363,6 +370,7 @@ def history(
             item.update(
                 read_result(store, uid, True) if job_id else completed(store, uid)
             )
+        item.update(incidents.get(item["agent_job_id"], {}))
         item["kind_label"] = describe(item)
         if not item.get("progress_total"):
             item["progress_total"] = (

@@ -19,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from .diagnostics import record_upload
 from .history import history
 from .actor_references import reference_from_headers
 from .settings import SERVICES, Service, Settings, origin
@@ -388,6 +389,11 @@ def create_app(settings: Settings | None = None):
 
     @app.exception_handler(JudgeError)
     async def error(_request, failure):
+        upload = getattr(_request.state, "verified_upload", None)
+        if upload:
+            # Recording the failure must never replace the original response.
+            with suppress(sqlite3.Error):
+                await asyncio.to_thread(record_upload, store, *upload, failure)
         return JSONResponse(status_code=failure.status, content={"error": {"code": failure.code, "message": failure.code}})
 
     @app.exception_handler(RequestValidationError)
@@ -720,9 +726,10 @@ def create_app(settings: Settings | None = None):
                 row = store.leased(db, job_id, secret, token, finished=True)
                 if row["kind"] not in {EDITOR_PROTOCOL, EDITOR_TOOL_BATCH_PROTOCOL}:
                     raise JudgeError(409, "job_kind_conflict")
-                return row["kind"]
+                return row["kind"], row["attempts"]
 
-        editor_kind = await asyncio.to_thread(verify)
+        editor_kind, attempt = await asyncio.to_thread(verify)
+        request.state.verified_upload = (job_id, attempt)
 
         def save_result(path, size, checksum):
             try:
@@ -761,6 +768,7 @@ def create_app(settings: Settings | None = None):
         with store.connect() as db:
             row=store.leased(db,job_id,secret,token,finished=True)
             if row['kind']!=CHECKER_PROTOCOL:raise JudgeError(409,'job_kind_conflict')
+        request.state.verified_upload = (job_id, row['attempts'])
         if request.headers.get('content-type')=='application/json':
             value=validate_json(await read_bytes(request,4096))
             error=value.get('error') if isinstance(value,dict) else None

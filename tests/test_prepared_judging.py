@@ -350,3 +350,97 @@ def test_editor_only_downloads_when_assigned(prepared, checker_only):
     assert job["compiled_checker"]["key"] == state["checker_key"]
     assert final(client, job).status_code == 200
     assert claim(client, node) == []
+
+
+def test_problem_quota_diagnostics_are_scoped_and_survive_retry(prepared):
+    from zoj_judge.history import history
+
+    client, store, pump = prepared
+    value = payload(client, "problems")
+    store.prepared.warm("problems", value)
+    node = register(client, capabilities=[CHECKER_PROTOCOL])
+    [build] = claim(client, node)
+    uid = build["judge_job_id"]
+    store.settings.problems_artifact_quota_bytes = 1024
+    assert store.settings.artifact_capacity("contest") == 16 * 1024**3
+    assert store.settings.artifact_capacity("editor") == 16 * 1024**3
+    archive = result_archive(value)
+    assert complete(client, dict(build, lease_token="bad"), archive).status_code == 409
+    for _ in range(2):
+        assert complete(client, build, archive).status_code == 507
+    assert "issue" not in history(store, job_id=uid)["items"][0]
+    auth = {"X-Judge-Node-Credential": base64.urlsafe_b64encode(NODE_SECRET.encode()).decode(),
+            "X-Judge-Lease": build["lease_token"]}
+    response = client.post(f"{AGENT}/checker-builds/{uid}/result",
+                           json={"error": "do not leak /private/file.cpp"}, headers=auth)
+    assert response.status_code == 200
+    pump()
+    [job] = history(store, job_id=uid)["items"]
+    assert "private" not in str(job)
+    assert job["issue"]["code"] == "artifact_quota_exceeded"
+    assert job["issue"]["source"] == "upload"
+    assert job["issue"]["http_status"] == 507 and job["issue"]["occurrences"] == 2
+    assert job["related_issue"]["code"] == "artifact_quota_exceeded"
+    assert job["related_issue"]["source"] == "bundle"
+    with store.connect(write=True) as db:
+        db.execute("INSERT INTO node_logs(node_id,level,message,created_at) VALUES(?,?,?,1)",
+                   (node, "info", f"[judge-agent] claimed {uid}"))
+        db.execute("DELETE FROM judge_job_incidents WHERE source='bundle'")
+    store.prepared.initialize()
+    [log] = store.list_node_logs(node, 10)
+    assert log["issue"] == job["issue"]
+    assert log["related_issue"] == job["related_issue"]
+    store.settings.problems_artifact_quota_bytes = 64 * 1024**3
+    store.prepared.warm("problems", value)
+    [retry] = claim(client, node)
+    assert complete(client, retry, archive).status_code == 200
+    pump()
+    assert "issue" not in history(store, job_id=retry["judge_job_id"])["items"][0]
+    assert history(store, job_id=uid)["items"][0]["related_issue"] == job["related_issue"]
+
+
+def test_successful_upload_does_not_show_stale_rejection(prepared):
+    from zoj_judge.history import history
+
+    client, store, _ = prepared
+    value = payload(client, "editor")
+    store.prepared.warm("editor", value)
+    node = register(client, capabilities=[CHECKER_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client, build, b"not a zip").status_code == 422
+    assert complete(client, build, result_archive(value)).status_code == 200
+    assert "issue" not in history(store, job_id=build["judge_job_id"])["items"][0]
+
+
+@pytest.mark.parametrize("service", ["contest", "problems"])
+def test_cache_uses_current_content_and_keeps_active_assignment(prepared, service):
+    from copy import deepcopy
+
+    client, store, pump = prepared
+    first = payload(client, service)
+    old = store.prepared.warm(service, first)
+    node = register(client, capabilities=[CHECKER_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client, build, result_archive(first)).status_code == 200
+    pump()
+    assert submit(client, service, "before", first).status_code == 202
+    [active] = claim(client, node)
+    previous = active["disk_bundle"]["sha256"]
+    edited = dict(first, problem={"title": "new title", "time_limit_ms": 2000})
+    same = store.prepared.warm(service, edited)
+    assert same["key"] == old["key"] and same["state"] == "ready"
+
+    changed = payload(client, service, b"new input")
+    different = store.prepared.warm(service, changed)
+    assert different["key"] != old["key"] and different["checker_state"] == "ready"
+    pump()
+    assert submit(client, service, "after", changed).status_code == 202
+    [new] = claim(client, node)
+    assert new["disk_bundle"]["sha256"] != previous
+    assert new["compiled_checker"]["sha256"] == active["compiled_checker"]["sha256"]
+    modified = deepcopy(changed)
+    sha = blob(client, service, b"int main(){return 1;}")
+    modified["package_files"][0].update(sha256=sha, url="artifact://"+sha)
+    fresh = store.prepared.warm(service, modified)
+    assert fresh["key"] != different["key"] and fresh["checker_state"] == "pending"
+    assert store.artifact_path(service, previous).is_file()

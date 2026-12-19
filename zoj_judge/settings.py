@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     artifact_origins: list[str] = Field(default_factory=list)
     concurrent_limits: dict[Service, int] = Field(default_factory=lambda: {"contest": 1024, "editor": 16, "problems": 16})
     editor_pending_limit: int | None = Field(default=None, ge=1, le=100_000)
+    problems_artifact_quota_bytes: int | None = Field(default=None, ge=1024, le=1024**4)
     editor_artifact_quota_bytes: int | None = Field(default=None, ge=1024, le=1024**4)
     pending_limit: int = Field(default=1500, ge=1, le=100_000)
     contest_reserved_slots: int = Field(default=1, ge=0, le=1024)
@@ -59,6 +60,8 @@ class Settings(BaseSettings):
         return (self.editor_pending_limit or self.pending_limit) if service == "editor" else self.pending_limit
 
     def artifact_capacity(self, service: Service) -> int:
+        if service == "problems":
+            return self.problems_artifact_quota_bytes or self.artifact_quota_bytes
         return (self.editor_artifact_quota_bytes or self.artifact_quota_bytes) if service == "editor" else self.artifact_quota_bytes
 
     @model_validator(mode="after")

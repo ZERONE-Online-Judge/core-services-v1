@@ -17,6 +17,8 @@ from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECK
     MAX_ENTRIES, HASH, artifact_hash, canonical, identity, checker_spec, bundle_spec)
 from zoj_judge_formats.zip_safety import preflight_zip
 
+from .diagnostics import record_bundle, restore_bundle_evidence
+
 CHUNK = 1024**2
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS prepared_checkers (
@@ -50,6 +52,7 @@ class Prepared:
     def initialize(self):
         with self.store.connect(write=True) as db:
             db.executescript(SCHEMA)
+            restore_bundle_evidence(db)
             # The Compose deployment has one coordinator. Its previous
             # producer has exited before this lifespan accepts requests.
             db.execute("UPDATE prepared_bundles SET state='pending' WHERE state='building'")
@@ -333,8 +336,12 @@ class Prepared:
                         self.internal_job(db,row['service'],assignment,[CATALOG_CAPABILITY,BUNDLE_PROTOCOL],target=node['id'])
         except Exception as error:
             with self.store.connect(write=True) as db:
+                message = type(error).__name__+': '+str(error)[:256]
+                failed_at = time.time()
                 db.execute("UPDATE prepared_bundles SET state='failed',error=?,updated_at=? WHERE service=? AND key=?",
-                           (type(error).__name__+': '+str(error)[:256],time.time(),row['service'],row['key']))
+                           (message,failed_at,row['service'],row['key']))
+                if checker:
+                    record_bundle(db, row['service'], checker['job_id'], message, failed_at)
         finally:
             if path:path.unlink(missing_ok=True)
 
