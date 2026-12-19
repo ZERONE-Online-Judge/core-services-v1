@@ -6,14 +6,22 @@ const { JSDOM } = require('jsdom');
 const { useLanguageService, EditorFallbackBoundary, LanguageServiceStatus, languageServicePrincipal } = require('../dist/cjs/index.js');
 
 test('principal and profile changes close prior analysis; source, editor and submit stay independent', async () => {
-  const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost/' });
+  const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost/', pretendToBeVisual: true });
   global.window = dom.window; global.document = dom.window.document; global.IS_REACT_ACT_ENVIRONMENT = true;
   const sockets = [], sessions = [], markers = [], listeners = new Set();
   const source = 'int main() { return 9; }';
   const model = { getValue: () => source, getVersionId: () => 1, isDisposed: () => false,
     onDidChangeContent: () => ({ dispose() {} }), onWillDispose: () => ({ dispose() {} }) };
   const editorOptions = [];
-  const editor = { updateOptions: (options) => editorOptions.push(options), getModel: () => model, onDidChangeModel(fn) { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; } };
+  const focusListeners = new Set();
+  let focused = false;
+  const focus = async () => React.act(async () => {
+    focused = true;
+    for (const callback of focusListeners) callback();
+  });
+  const editor = { hasTextFocus: () => focused,
+    onDidFocusEditorText(fn) { focusListeners.add(fn); return { dispose: () => focusListeners.delete(fn) }; },
+    updateOptions: (options) => editorOptions.push(options), getModel: () => model, onDidChangeModel(fn) { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; } };
   const dispose = () => ({ dispose() {} });
   const monaco = { editor: { setModelMarkers: (_model, _owner, values) => markers.push(values) },
     languages: { registerCompletionItemProvider: dispose, registerDefinitionProvider: dispose, registerHoverProvider: dispose, registerSignatureHelpProvider: dispose } };
@@ -39,6 +47,16 @@ test('principal and profile changes close prior analysis; source, editor and sub
   const root = createRoot(document.getElementById('app'));
   try {
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('one') })); });
+    assert.equal(sessions.length, 0, 'reading the problem must not allocate an analyzer');
+    await focus(); await focus();
+    assert.equal(sessions.length, 1);
+    let hidden = true;
+    Object.defineProperty(document, 'visibilityState', { get: () => hidden ? 'hidden' : 'visible' });
+    const visibility = () => document.dispatchEvent(new window.Event('visibilitychange'));
+    visibility();
+    hidden = false;
+    visibility();
+    assert.equal(sessions.length, 1, 'a quick tab switch keeps the same session');
     assert.equal(sockets.length, 1); assert.equal(document.querySelector('button').disabled, false);
     assert.equal(editorOptions[0].snippetSuggestions, 'none');
     assert.equal(editorOptions[0].suggest.showSnippets, false);
@@ -47,6 +65,9 @@ test('principal and profile changes close prior analysis; source, editor and sub
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('two', 'cpp23') })); });
     assert.equal(sockets[1].readyState, 3); assert.equal(sockets.length, 3); assert.equal(document.querySelector('textarea').value, source);
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: undefined })); });
+    assert.equal(focusListeners.size, 0);
+    await focus();
+    assert.equal(sessions.length, 3, 'disabling language support prevents activation');
     assert.equal(sockets[2].readyState, 3); assert.equal(document.querySelector('[data-language-service-state]'), null);
     assert.equal(document.querySelector('button').disabled, false); assert.deepEqual(markers.at(-1), []);
   } finally {
@@ -54,6 +75,7 @@ test('principal and profile changes close prior analysis; source, editor and sub
     delete global.window; delete global.document; delete global.IS_REACT_ACT_ENVIRONMENT;
   }
   assert.equal(listeners.size, 0);
+  assert.equal(focusListeners.size, 0);
 });
 
 test('a failed Monaco chunk renders the original controlled source as editable fallback', async () => {

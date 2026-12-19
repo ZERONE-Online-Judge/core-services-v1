@@ -67,10 +67,47 @@ export function useLanguageService(binding?: LanguageServiceBinding) {
       if (languageServiceIdentity(bindingRef.current) !== identity) return Promise.reject(new DOMException('Editor scope changed', 'AbortError'));
       return bindingRef.current!.createSession(request);
     } };
-    const connection = attachLanguageService(mounted.monaco, mounted.editor, options, setStatus);
-    controller.current = connection;
-    const listener = mounted.editor.onDidChangeModel(() => { connection.dispose(); setModelGeneration((value) => value + 1); });
-    return () => { listener.dispose(); connection.dispose(); if (controller.current === connection) controller.current = undefined; };
+    const { editor, monaco } = mounted;
+    const model = editor.getModel();
+    let live = true;
+    let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+    const release = () => {
+      controller.current?.dispose();
+      controller.current = undefined;
+      setStatus(undefined);
+    };
+    const activate = () => {
+      if (!live || !model || model.isDisposed() || editor.getModel() !== model ||
+          document.visibilityState === 'hidden' || !editor.hasTextFocus()) return;
+      clearTimeout(releaseTimer);
+      controller.current ??= attachLanguageService(monaco, editor, options, setStatus);
+    };
+    const visibility = () => {
+      clearTimeout(releaseTimer);
+      if (document.visibilityState === 'hidden') {
+        // Brief tab switches should not force another analyzer startup.
+        if (controller.current) releaseTimer = setTimeout(release, 20_000);
+      } else activate();
+    };
+    const focus = editor.onDidFocusEditorText(activate);
+    const listener = editor.onDidChangeModel(() => {
+      live = false;
+      clearTimeout(releaseTimer);
+      release();
+      setModelGeneration((value) => value + 1);
+    });
+    document.addEventListener('visibilitychange', visibility);
+    setStatus(undefined);
+    activate();
+    return () => {
+      live = false;
+      clearTimeout(releaseTimer);
+      document.removeEventListener('visibilitychange', visibility);
+      listener.dispose();
+      focus.dispose();
+      controller.current?.dispose();
+      controller.current = undefined;
+    };
   }, [identity, modelGeneration, mounted]);
   useEffect(() => {
     const recover = () => { if (document.visibilityState !== 'hidden') controller.current?.retry(); };
