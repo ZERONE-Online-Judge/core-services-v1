@@ -1008,3 +1008,56 @@ def test_history_sanitizes_judge_and_checker_diagnostics():
                      "judge_message": "checker failed on testcase 2 (exit 3): secret"}, True)
     assert issue["issue"] == {"code": "checker_exit", "source": "result", "exit_code": 3}
     assert "secret" not in str(issue)
+
+
+def test_progress_points_are_sampled_and_visible_only_in_admin_detail(client, settings):
+    assert submit(client, "contest", "timeline").status_code == 202
+    node = register(client)
+    [job] = claim(client, node)
+    uid = job["judge_job_id"]
+    route = f"{AGENT}/jobs/{uid}/progress"
+    def report(state, count, phase=None):
+        response = client.post(route, json={
+            "node_secret": NODE_SECRET, "lease_token": job["lease_token"],
+            "status": state, "progress_current": count, "progress_total": 10, "progress_phase": phase,
+        })
+        assert response.status_code == 200
+    def detail():
+        return client.get(f"{PREFIX}/admin/history", params={"job_id": uid}, headers=ADMIN).json()["data"]["items"][0]
+    report("preparing", 0)
+    report("judging", 0)
+    for n in (1, 2, 3, 3, 2):
+        report("judging", n)
+    report("judging", 3, "tle_confirmation")
+    report("judging", 10)
+    points = detail()["progress_points"]
+    assert [(x["phase"], x["current"]) for x in points] == [
+        ("preparing", 0), ("judging", 0), ("judging", 3), ("tle_confirmation", 3), ("judging", 10)]
+    assert all(x["attempt"] == 1 and x["total"] == 10 for x in points)
+    assert points[1]["received_at"] == detail()["judging_started_at"]
+    assert "progress_points" not in status(client, "contest", "timeline").json()["data"]
+    assert "progress_points" not in client.get(f"{PREFIX}/admin/history", headers=ADMIN).json()["data"]["items"][0]
+    assert final(client, job).status_code == 200
+    assert detail()["progress_points"] == points
+    with Store(settings).connect(write=True) as db:
+        db.execute("DELETE FROM jobs WHERE core_id=?", (uid,))
+        assert not db.execute("SELECT 1 FROM judge_progress_points").fetchone()
+
+
+def test_progress_points_keep_retries_separate_and_bound_storage(client, settings):
+    from types import SimpleNamespace
+    from zoj_judge import progress_history
+    assert submit(client, "problems", "long-job").status_code == 202
+    with Store(settings).connect(write=True) as db:
+        uid = db.execute("SELECT core_id FROM jobs WHERE id='long-job'").fetchone()[0]
+        job = dict(core_id=uid, attempts=1, assigned_at=100, status="judging", current=0)
+        report = SimpleNamespace(status="judging", progress_total=500, progress_phase=None)
+        for n in range(501):
+            report.progress_current = n
+            progress_history.record(db, job, report, 100 + n*1.01)
+        report.progress_current = 0
+        progress_history.record(db, dict(job, attempts=2, assigned_at=700), report, 701)
+        points = progress_history.read(db, uid)
+        assert 2 < len(points) <= progress_history.MAX_POINTS + 1
+        assert points[0]["current"] == 0 and points[-2]["current"] == 500
+        assert points[-1]["attempt"] == 2 and points[-1]["current"] == 0

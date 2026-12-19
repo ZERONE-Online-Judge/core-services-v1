@@ -7,6 +7,7 @@ from collections import Counter
 from functools import lru_cache
 
 from zoj_judge_formats.catalog import effective_limits
+from . import progress_history
 from .actor_references import attach_admin_references
 from .diagnostics import classify, issues
 
@@ -355,6 +356,8 @@ def history(
         for seq in ids:
             row = by_seq[seq]
             item = admin_job(row)
+            if job_id and row["kind"] == "judge":
+                item["progress_points"] = progress_history.read(db, row["core_id"])
             item.pop("execution_revision", None)
             if row["info"]:
                 item.update(json.loads(row["info"]))

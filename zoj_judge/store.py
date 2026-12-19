@@ -14,6 +14,7 @@ from pathlib import Path
 from statistics import median
 from uuid import uuid4
 
+from . import progress_history
 from . import diagnostics, history, storage
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
@@ -243,7 +244,7 @@ class Store:
             (self.settings.artifact_dir / folder).mkdir(mode=0o700, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA + storage.SCHEMA + ACTOR_SCHEMA + history.SCHEMA + diagnostics.SCHEMA)
+            db.executescript(SCHEMA + storage.SCHEMA + ACTOR_SCHEMA + history.SCHEMA + progress_history.SCHEMA + diagnostics.SCHEMA)
             db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
                           SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
@@ -673,6 +674,7 @@ class Store:
                 evidence = dump([by_order[index] for index in sorted(by_order)])
                 if len(evidence.encode()) > self.settings.max_assignment_bytes:
                     raise JudgeError(413, "progress_evidence_too_large")
+            progress_history.record(db, row, data, now)
             db.execute("""
                 UPDATE jobs SET status=?,current=?,total=?,phase=?,evidence=?,judging_started_at=?,updated_at=?,lease_until=?
                 WHERE core_id=?
