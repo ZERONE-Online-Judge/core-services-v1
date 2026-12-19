@@ -19,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from .history import history
 from .actor_references import reference_from_headers
 from .settings import SERVICES, Service, Settings, origin
 from .store import JudgeError, Store, authorized, rewrite_urls
@@ -545,12 +546,13 @@ def create_app(settings: Settings | None = None):
 
             try:
                 with path.open("rb") as source:
-                    assignment, required = assignment_from_snapshot(source, job_id, put_artifact)
+                    metadata = {}
+                    assignment, required = assignment_from_snapshot(source, job_id, put_artifact, metadata=metadata)
                 value = JobSubmission(id=job_id, assignment=assignment, required_capabilities=required)
             except (BadZipFile, ValueError, UnicodeError, RecursionError):
                 raise JudgeError(422, "invalid_snapshot") from None
             refs = assignment_artifacts(service, value, settings)
-            return envelope(store.create(service, value, refs, actor_reference))
+            return envelope(store.create(service, value, refs, actor_reference, **metadata))
 
         async with prepare_limit[service], receive_file(request, incoming, settings.max_artifact_bytes) as (path, _, _):
             return await asyncio.to_thread(create_snapshot, path)
@@ -581,6 +583,18 @@ def create_app(settings: Settings | None = None):
         if "judge.server.view" not in scopes:
             stats["nodes"] = []
         return envelope(stats)
+
+    @app.get("/api/judge/v1/admin/history")
+    def admin_history(
+        request: Request, service: Service | None = None,
+        view: Literal["all", "active", "waiting", "completed", "failed", "cancelled"] = "all",
+        node_id: Annotated[str, Query(pattern=NAME_PATTERN)] | None = None,
+        job_id: Annotated[str, Query(pattern=r"^[0-9a-f]{32}$")] | None = None,
+        q: Annotated[str, Query(pattern=r"^[A-Za-z0-9_.:-]{0,128}$")] = "",
+        cursor: Annotated[str, Query(pattern=r"^[0-9]{1,18}(,[0-9]{1,18}){0,99}$", max_length=1900)] | None = None,
+    ):
+        administrator(request, "judge.queue.view")
+        return envelope(history(store, service=service, view=view, node_id=node_id, q=q, cursor=cursor, job_id=job_id))
 
     @app.get("/api/judge/v1/admin/actions/lookup")
     def admin_action_targets(

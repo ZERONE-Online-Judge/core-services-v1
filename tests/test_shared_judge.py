@@ -945,3 +945,49 @@ def test_invalid_utf8_source_rejected_before_queue_insert(client, service):
     assert result.status_code == 422, result.text
     assert result.json()["error"]["code"] == "invalid_source_encoding"
     assert status(client, service, "bad-source-unicode").status_code == 404
+
+
+def test_admin_history_keeps_active_pins_and_all_pages(client, settings, admin_permissions):
+    url = f"{PREFIX}/admin/history"
+    node = register(client)
+    assert submit(client, "editor", "running").status_code == 202
+    [running] = claim(client, node, 1)
+    with Store(settings).connect(write=True) as db:
+        db.executemany("""INSERT INTO jobs(core_id,service,id,fingerprint,assignment,capabilities,
+                       queue,kind,status,created_at,updated_at) VALUES(?,? ,?,'','{}','[]','normal',?,?,1,1)""",
+                       [(uuid4().hex, "editor" if n % 2 else "problems", f"past-{n}",
+                         "judge-disk-bundle-v1" if n % 2 else "judge-checker-build-v1",
+                         ["completed", "failed", "cancelled", "waiting"][n % 4]) for n in range(125)])
+    first = client.get(url, headers=ADMIN).json()["data"]
+    assert len(first["items"]) == 100 and first["items"][0]["id"] == "running"
+    assert first["items"][1]["kind_label"] == "검사기 사전 컴파일"
+    assert first["items"][2]["kind_label"] == "번들 사전 다운로드"
+    assert final(client, running, final_status="time_limit_exceeded", runtime_ms=8201, memory_kb=1700,
+                 failed_testcase_order=1, compile_message="secret" * 500, testcase_results=[
+                     {"index": 1, "final_status": "time_limit_exceeded", "output_base64": "secret",
+                      "cpu_runtime_ms": 8201, "attempts": 2, "judge_message": "secret"}]).status_code == 200
+    second = client.get(url, headers=ADMIN, params={"cursor": first["next_cursor"]}).json()["data"]
+    assert not second["next_cursor"] and len(second["items"]) == 26
+    assert len({job["id"] for job in first["items"] + second["items"]}) == 126
+    for params in ({"q": "runn"}, {"node_id": node}, {"job_id": running["judge_job_id"]}):
+        response = client.get(url, headers=ADMIN, params=params)
+        assert "secret" not in response.text and "source_code" not in response.text
+        [row] = response.json()["data"]["items"]
+        assert row["verdict"] == "time_limit_exceeded" and row["progress_total"] == 1
+        assert row["verdict_counts"] == {"time_limit_exceeded": 1}
+        if "job_id" in params:
+            assert row["cases"][0]["attempts"] == 2
+        else:
+            assert "cases" not in row
+    filtered = client.get(url, headers=ADMIN, params={"view":"failed", "service":"editor"}).json()["data"]
+    assert len(filtered["items"]) == 31
+    admin_permissions.remove("judge.queue.view")
+    assert client.get(url, headers=ADMIN).status_code == 403
+
+
+def test_admin_history_tool_summary():
+    from zoj_judge.history import describe, project
+    info = project({"items":[{"tool_kind": k, "result":{"status":"ok","wall_ms":12, "stderr":"private"}}
+                             for k in ("checker", "validator")]}, False)
+    assert describe({"kind":"editor-tool-batch-v1", **info}) == "출력 검사 · 입력 검증"
+    assert "private" not in str(info)

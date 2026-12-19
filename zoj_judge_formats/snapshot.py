@@ -96,7 +96,7 @@ class Snapshot(Strict):
     resources: list[Resource] = Field(min_length=1, max_length=100)
 
 
-def assignment_from_snapshot(source, expected_id, put_artifact):
+def assignment_from_snapshot(source, expected_id, put_artifact, *, metadata=None):
     source.seek(0, 2)
     size = source.tell()
     if size > MAX_CONTENT:
@@ -158,6 +158,8 @@ def assignment_from_snapshot(source, expected_id, put_artifact):
     except (KeyError, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
         raise ValueError("Invalid snapshot archive") from error
 
+    if metadata is not None:
+        metadata["solution_name"] = snapshot.source.name
     problem = agent_problem({
         "problem_id": snapshot.project_id, "time_limit_ms": snapshot.time_limit_ms,
         "memory_limit_mb": snapshot.memory_limit_mb, "language_resource_limits": snapshot.language_resource_limits,

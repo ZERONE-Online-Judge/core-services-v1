@@ -14,6 +14,7 @@ from pathlib import Path
 from statistics import median
 from uuid import uuid4
 
+from . import history
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
 from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, assert_assignment_profile
@@ -189,11 +190,12 @@ def cancellation_receipt(service, job_id, cancelled_at):
             "cancelled_before_create": True}
 
 
-ADMIN_JOB_COLUMNS = """core_id, node_id, id, service, kind, queue, status, current, total, phase,
+ADMIN_BASE_COLUMNS = """core_id, node_id, id, service, kind, queue, status, current, total, phase,
     node_name, agent_version, execution_revision, catalog_id,catalog_digest,runtime_profile_id,
     created_at, first_assigned_at, assigned_at,
     judging_started_at, updated_at, finished_at, attempts,
-    result_file IS NOT NULL AS result_file, result IS NOT NULL AS result,
+    result_file IS NOT NULL AS result_file, result IS NOT NULL AS result"""
+ADMIN_JOB_COLUMNS = ADMIN_BASE_COLUMNS + """,
     json_extract(assignment,'$.reference_output') AS reference_output,
     CASE WHEN kind='editor-tool-batch-v1' THEN json_extract(assignment,'$.command_count')
          WHEN json_extract(assignment,'$.reference_output') THEN json_array_length(assignment,'$.testcases')
@@ -238,7 +240,7 @@ class Store:
             (self.settings.artifact_dir / folder).mkdir(mode=0o700, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA + ACTOR_SCHEMA)
+            db.executescript(SCHEMA + ACTOR_SCHEMA + history.SCHEMA)
             db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
                           SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
@@ -344,7 +346,7 @@ class Store:
             """, (service, checksum, size, time.time()))
         return {"sha256": checksum, "size": size}
 
-    def create(self, service, data, hashes, actor_reference=None):
+    def create(self, service, data, hashes, actor_reference=None, *, solution_name=None):
         try:
             assert_assignment_profile(data.assignment)
         except (ValueError, TypeError, KeyError) as error:
@@ -389,6 +391,7 @@ class Store:
             if checker_key or bundle_key:
                 db.execute('INSERT INTO prepared_dependencies(core_id,service,checker_key,bundle_key) VALUES(?,?,?,?)',
                            (core_id,service,checker_key,bundle_key))
+            history.remember(db, core_id, data.assignment, solution_name)
             remember_reference(db, core_id, actor_reference)
             return public(row)
 
