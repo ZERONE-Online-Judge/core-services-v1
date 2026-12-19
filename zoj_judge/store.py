@@ -19,6 +19,7 @@ from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_re
 from .settings import SERVICES, Settings
 from .standard_checkers import execution_assignment
 from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, assert_assignment_profile
+from zoj_judge_formats.prepared import BUNDLE_PROTOCOL, CHECKER_PROTOCOL
 
 
 ACTIVE = ("preparing", "judging", "running")
@@ -920,6 +921,26 @@ class Store:
                 services[row["service"]][key] += row["n"]
             for row in db.execute("SELECT service,paused FROM queues"):
                 services[row["service"]]["paused"] = bool(row["paused"])
+            # Keep the historical totals. Only split current work by type,
+            # without scanning the contents of completed jobs or case files.
+            for service, artifacts, results in db.execute("SELECT service,artifacts,results FROM judge_usage"):
+                services[service]["storage"] = {
+                    "artifact_bytes": artifacts, "result_bytes": results,
+                    "limit_per_store": self.settings.artifact_capacity(service),
+                    "prepared_enabled": self.settings.prepared_artifacts_enabled,
+                }
+            categories = {"judge": "judge", CHECKER_PROTOCOL: "checker", BUNDLE_PROTOCOL: "prefetch"}
+            for summary in services.values():
+                summary["workload"] = {kind: {"waiting": 0, "active": 0}
+                                       for kind in ("judge", "tools", "checker", "prefetch")}
+            for service, status, kind, count in db.execute(f"""
+                SELECT service,status,kind,COUNT(*) FROM jobs
+                WHERE status='waiting' OR status IN {ACTIVE_SQL}
+                GROUP BY service,status,kind
+            """):
+                bucket = categories.get(kind, "tools")
+                phase = "waiting" if status == "waiting" else "active"
+                services[service]["workload"][bucket][phase] += count
             for service in SERVICES:
                 recent = db.execute(f"""
                     SELECT {ADMIN_JOB_COLUMNS}

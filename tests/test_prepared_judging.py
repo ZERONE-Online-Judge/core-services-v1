@@ -640,3 +640,33 @@ def test_standard_build_requires_exact_audited_inputs(name):
     ):
         other = {"package_files": files}
         assert execution_assignment("problems", other) is other
+
+
+def test_admin_separates_workload_and_per_store_capacity(prepared):
+    client, store, pump = prepared
+    value = payload(client, "contest")
+    node = register(client, slots=1, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    store.prepared.warm("contest", value)
+    assert submit(client, "contest", "visible", value).status_code == 202
+    summary = store.stats()["services"]["contest"]
+    assert summary["waiting"] == 2
+    assert summary["workload"]["checker"]["waiting"] == 1
+    assert summary["workload"]["judge"]["waiting"] == 1
+    assert summary["storage"] == {
+        "artifact_bytes": len(b"int main(){return 0;}hello\n"), "result_bytes": 0,
+        "limit_per_store": store.settings.artifact_capacity("contest"), "prepared_enabled": True,
+    }
+    [build] = claim(client, node)
+    assert store.stats()["services"]["contest"]["workload"]["checker"] == {"active": 1, "waiting": 0}
+    assert complete(client, build, result_archive(value)).status_code == 200
+    pump()
+    [job] = claim(client, node)
+    assert not job.get("task_type")
+    services = store.stats()["services"]
+    assert services["contest"]["workload"]["prefetch"]["waiting"] == 1
+    assert services["contest"]["workload"]["judge"]["active"] == 1
+    assert services["contest"]["workload"]["checker"]["active"] == 0
+    assert services["problems"]["storage"]["artifact_bytes"] == 0
+    for summary in services.values():
+        for phase in ("waiting", "active"):
+            assert sum(v[phase] for v in summary["workload"].values()) == summary[phase]
