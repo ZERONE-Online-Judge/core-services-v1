@@ -1276,6 +1276,8 @@ def test_cache_clock_covers_only_the_shared_gate_and_preserves_contest_labels(pr
         assert "contest_title" not in job["problem"]
         assert final(client, job).status_code == 200
     after = logs()
+    assert len(history(store, kind="checker")["items"]) == 1
+    assert {item["id"] for item in history(store, kind="work")["items"]} == {"first", "second", "hit", "aborted"}
     assert "cache_timing" not in after["hit"]
     for name in ("first", "second"):
         row = after[name]

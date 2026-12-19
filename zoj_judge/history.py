@@ -294,7 +294,10 @@ def select_page(db, service, view, node_id, q, cursor, job_id, kind):
             "(core_id GLOB ? OR (service IN ('editor','contest','problems') AND id GLOB ?))"
         )
         params.extend([q + "*", q + "*"])
-    if kind != "all":
+    if kind == "work":
+        terms.append("kind != ?")
+        params.extend(KINDS["checker"])
+    elif kind != "all":
         terms.append("kind IN (" + ",".join("?" for _ in KINDS[kind]) + ")")
         params.extend(KINDS[kind])
     if view != "all":

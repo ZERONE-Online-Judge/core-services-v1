@@ -653,7 +653,7 @@ def create_app(settings: Settings | None = None):
     @app.get("/api/judge/v1/admin/history")
     def admin_history(
         request: Request, service: Service | None = None,
-        kind: Literal["all", "judge", "tools", "checker", "bundle"] = "all",
+        kind: Literal["all", "work", "judge", "tools", "checker", "bundle"] = "all",
         view: Literal["all", "active", "waiting", "completed", "failed", "cancelled"] = "all",
         node_id: Annotated[str, Query(pattern=NAME_PATTERN)] | None = None,
         job_id: Annotated[str, Query(pattern=r"^[0-9a-f]{32}$")] | None = None,
