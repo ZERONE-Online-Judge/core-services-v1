@@ -185,3 +185,19 @@
 .zoj-statement table.scoring-table :is(p, ul, ol):first-child { margin-top: 0; }
 .zoj-statement table.scoring-table :is(p, ul, ol):last-child { margin-bottom: 0; }
 .zoj-statement .scoring-condition + .scoring-condition { margin-top: 0.6em; }
+
+.zoj-statement .zoj-io-format {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  padding: .72em 1em;
+  border: 1px solid #e1e6ef;
+  border-radius: .6rem;
+  background: #f8fafc;
+  color: #1e293b;
+}
+.zoj-io-format .zoj-io-line {
+  white-space: pre;
+  line-height: 1.9;
+  letter-spacing: normal;
+}

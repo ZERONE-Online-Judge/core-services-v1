@@ -10,7 +10,9 @@ test('principal and profile changes close prior analysis; source, editor and sub
   global.window = dom.window; global.document = dom.window.document; global.IS_REACT_ACT_ENVIRONMENT = true;
   const sockets = [], sessions = [], markers = [], listeners = new Set();
   const source = 'int main() { return 9; }';
-  const model = { getValue: () => source, getVersionId: () => 1, isDisposed: () => false,
+  let lines = 44;
+  const changes = new Set();
+  const model = { getLineCount: () => lines, getValue: () => source, getVersionId: () => 1, isDisposed: () => false,
     onDidChangeContent: () => ({ dispose() {} }), onWillDispose: () => ({ dispose() {} }) };
   const editorOptions = [];
   const focusListeners = new Set();
@@ -20,6 +22,7 @@ test('principal and profile changes close prior analysis; source, editor and sub
     for (const callback of focusListeners) callback();
   });
   const editor = { hasTextFocus: () => focused,
+    onDidChangeModelContent(fn) { changes.add(fn); return { dispose: () => changes.delete(fn) }; },
     onDidFocusEditorText(fn) { focusListeners.add(fn); return { dispose: () => focusListeners.delete(fn) }; },
     updateOptions: (options) => editorOptions.push(options), getModel: () => model, onDidChangeModel(fn) { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; } };
   const dispose = () => ({ dispose() {} });
@@ -48,6 +51,10 @@ test('principal and profile changes close prior analysis; source, editor and sub
   const root = createRoot(document.getElementById('app'));
   try {
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('one') })); });
+    for (lines of [45, 99, 100, 1100, 1]) {
+      for (const change of changes) change();
+    }
+    assert.deepEqual(editorOptions.flatMap(o => o.lineNumbersMinChars ?? []), [3, 4, 5, 3]);
     assert.equal(sessions.length, 0, 'reading the problem must not allocate an analyzer');
     await focus(); await focus();
     assert.equal(sessions.length, 1);
@@ -103,6 +110,7 @@ test('principal and profile changes close prior analysis; source, editor and sub
     delete global.window; delete global.document; delete global.IS_REACT_ACT_ENVIRONMENT;
   }
   assert.equal(listeners.size, 0);
+  assert.equal(changes.size, 0);
   assert.equal(focusListeners.size, 0);
 });
 

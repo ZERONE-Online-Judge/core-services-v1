@@ -59,13 +59,30 @@ export function useLanguageService(available?: LanguageServiceBinding) {
   const controller = useRef<ReturnType<typeof attachLanguageService> | undefined>(undefined);
   const onMount = useCallback((editor: CodeEditorInstance, monaco: MonacoApi) => {
     editor.updateOptions({
-      // Monaco grows the number column automatically for longer programs.
-      lineNumbersMinChars: 2, lineDecorationsWidth: 4,
+      lineDecorationsWidth: 4,
       snippetSuggestions: 'none', suggest: { showSnippets: false }, wordBasedSuggestions: 'currentDocument',
     });
     setMounted({ editor, monaco });
   }, []);
   const onUnavailable = useCallback(() => setMounted(undefined), []);
+  useLayoutEffect(() => {
+    if (!mounted) return;
+    const { editor } = mounted;
+    // Monaco right-aligns the widest number flush against the left edge.
+    // Reserve one extra digit and relayout only at digit boundaries.
+    let width = 0;
+    const resizeGutter = () => {
+      const lines = editor.getModel()?.getLineCount() ?? 1;
+      const next = Math.max(3, String(lines).length + 1);
+      if (next === width) return;
+      width = next;
+      editor.updateOptions({ lineNumbersMinChars: width });
+    };
+    resizeGutter();
+    const model = editor.onDidChangeModel(resizeGutter);
+    const content = editor.onDidChangeModelContent(resizeGutter);
+    return () => { model.dispose(); content.dispose(); };
+  }, [mounted]);
   useLayoutEffect(() => {
     if (!mounted || !bindingRef.current || !identity) { setStatus(undefined); return; }
     const current = bindingRef.current;
