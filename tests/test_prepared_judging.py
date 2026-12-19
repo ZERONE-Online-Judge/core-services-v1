@@ -695,7 +695,8 @@ def test_cache_inventory_is_read_only_and_scoped(prepared, monkeypatch):
         return response.json()["data"]
 
     assert query()["counts"]["pending"] == 1
-    assert query(view="all", q="테스트")["total"] == 1
+    assert query(view="pending", q="테스트")["total"] == 1
+    assert query(view="all", q="테스트")["total"] == 0
     node = register(client, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
     [build] = claim(client, node)
     assert complete(client, build, result_archive(value)).status_code == 200
@@ -719,7 +720,8 @@ def test_cache_inventory_is_read_only_and_scoped(prepared, monkeypatch):
         assert db.execute("SELECT MAX(updated_at) FROM artifacts").fetchone()[0] == 100
         h = db.execute("SELECT hash FROM prepared_bundles WHERE key=?", (key,)).fetchone()[0]
     store.artifact_path("problems", h).unlink()
-    assert query()["items"][0]["state"] == "missing"
+    assert query()["total"] == 0
+    assert query(view="failed")["items"][0]["state"] == "missing"
     with store.connect(write=True) as db:
         db.execute("UPDATE prepared_bundles SET state='failed',error='OperationalError: database is locked'")
     assert client.get(details, headers=ADMIN).json()["data"]["bundle_failure"] == "db_busy"
@@ -1368,3 +1370,25 @@ def test_problems_snapshot_log_label_requires_matching_project(prepared):
         assert response.status_code == 202
         job = next(r for r in history.history(store)["items"] if r["id"] == op)
         assert (job["problem_code"], job["problem_title"]) == ("41", "서로 낯선 정수")
+
+
+def test_inventory_counts_shared_compilers_once_and_checks_files(prepared):
+    from zoj_judge.cache_inventory import inventory
+    client, store, pump = prepared
+    for data in (b"one", b"two"):
+        store.prepared.warm("editor", payload(client, "editor", data))
+    node = register(client, slots=1, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client, build, result_archive(payload(client, "editor"))).status_code == 200
+    pump()
+    pump()
+    result = inventory(store, view="checker")
+    assert result["total"] == len(result["items"]) == 1
+    assert result["counts"]["all"] == result["items"][0]["bundle_count"] == 2
+    with store.connect(write=True) as db:
+        db.execute("UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL")
+        sha = db.execute("SELECT hash FROM prepared_checkers").fetchone()[0]
+    assert inventory(store, view="all")["total"] == 0
+    assert inventory(store, view="checker")["items"][0]["bundle_count"] == 0
+    store.artifact_path("editor", sha).unlink()
+    assert inventory(store, view="checker")["total"] == 0

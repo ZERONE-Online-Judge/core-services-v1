@@ -56,7 +56,7 @@ def _summary(db, store, row, online):
     labels = db.execute(f"""SELECT {fields} FROM prepared_labels WHERE service=? AND key=?
                            ORDER BY (title!='' AND reference!='') DESC, (title!='') DESC, reference LIMIT 5""",
                         (service, key)).fetchall()
-    cold = db.execute("SELECT hash,size FROM prepared_cold WHERE service=? AND key=?", (service, key)).fetchone()
+    cold = db.execute("SELECT hash,size FROM prepared_cold WHERE service=? AND key=? AND confirmed=1", (service, key)).fetchone()
     cold_size = cold[1] if online and cold and cold_cache.archived(store, service, cold[0]) else None
     state, checker = row["state"], row["checker_state"]
     if state == "ready" and not storage.stored(store, service, row["hash"], row["size"]):
@@ -92,35 +92,62 @@ def inventory(store, *, service=None, view="ready", q="", page=1):
             OR instr(lower(json_extract(c.spec,'$.source_name')),?))""")
         args.extend([term] * 7)
     where = " WHERE " + (" AND ".join(conditions) or "1")
-    join = " FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key"
+    # Materialize only small metadata, never the multi-MiB assignment JSON.
+    # Count a bundle once even when the HDD archive is also resident on SSD.
+    # Unlinked compiler artifacts are usable until their own retention expires.
     hdd = cold_cache.status(store)
-    join += " LEFT JOIN prepared_cold d ON d.service=b.service AND d.key=b.key"
-    on_disk = "COALESCE(d.confirmed,0)=1" if hdd else "0"
+    available = "d.confirmed=1 AND archived(b.service,d.hash)" if hdd else "0"
+    scope = f"""WITH catalog AS MATERIALIZED (
+        SELECT b.service,b.key,b.state,b.updated_at,b.protected_until,b.size,b.hash,b.checker_key,
+          c.service AS owner,c.state AS checker_state,c.hash AS compiled,c.size AS compiled_size,
+          b.state='ready' AND present(b.service,b.hash,b.size) AS hot,
+          COALESCE({available},0) AS cold
+        FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key
+        LEFT JOIN prepared_cold d ON d.service=b.service AND d.key=b.key
+        {where}
+    )"""
+    checker_scope = """ FROM prepared_checkers c WHERE c.state='ready'
+        AND present(c.service,c.hash,c.size)"""
+    if conditions:
+        checker_scope += " AND c.key IN (SELECT checker_key FROM catalog)"
     filters = {
-        "all": "1", "ready": "b.state='ready'", "checker": "c.state='ready'",
-        "cold": on_disk, "evicted": "b.state='evicted' AND NOT (" + on_disk + ")", "pending": "b.state IN ('pending','building')",
-        "failed": "(b.state='failed' OR c.state='failed')",
+        "all": "(hot OR cold)", "ready": "hot", "cold": "cold",
+        "pending": "state IN ('pending','building')",
+        "failed": """(state='failed' OR checker_state='failed'
+                      OR (state='ready' AND NOT hot)
+                      OR ((hot OR cold) AND checker_state='ready' AND NOT present(owner,compiled,compiled_size)))""",
+        # Kept for clients querying historical evictions explicitly.
+        "evicted": "state='evicted' AND NOT cold",
     }
     with store.connect() as db:
         db.execute("BEGIN")
-        counts = dict(db.execute(f"""SELECT COUNT(*) AS 'all',
-            COUNT(*) FILTER(WHERE b.state='ready') AS ready,
-            COUNT(*) FILTER(WHERE c.state='ready') AS checker,
-            COUNT(*) FILTER(WHERE {on_disk}) AS cold,
-            COUNT(*) FILTER(WHERE b.state='evicted' AND NOT ({on_disk})) AS evicted,
-            COUNT(*) FILTER(WHERE b.state IN ('pending','building')) AS pending,
-            COUNT(*) FILTER(WHERE b.state='failed' OR c.state='failed') AS failed
-            """ + join + where, args).fetchone())
-        rows = db.execute("""SELECT b.service,b.key,b.state,b.updated_at,b.protected_until,b.size,b.hash,b.checker_key,
-            c.service AS owner,c.state AS checker_state,c.hash AS compiled,c.size AS compiled_size,
-            json_extract(c.spec,'$.source_name') AS name""" + join + where + " AND " + filters[view] +
-            " ORDER BY b.updated_at DESC,b.service,b.key LIMIT ? OFFSET ?",
-            (*args, PAGE_SIZE, (page - 1) * PAGE_SIZE))
+        db.create_function("present", 3, lambda s, h, n: storage.stored(store, s, h, n))
+        db.create_function("archived", 2, lambda s, h: cold_cache.archived(store, s, h))
+        totals = ", ".join(f"COUNT(*) FILTER (WHERE {test}) AS '{name}'" for name, test in filters.items())
+        counts = dict(db.execute(scope + f" SELECT {totals}, (SELECT COUNT(*) {checker_scope}) AS checker FROM catalog",
+                                 args).fetchone())
+        limit = (*args, PAGE_SIZE, (page - 1) * PAGE_SIZE)
+        if view == "checker":
+            rows = db.execute(scope + f""", linked AS (
+                SELECT checker_key, COUNT(*) AS bundles FROM catalog
+                WHERE hot OR cold GROUP BY checker_key
+            ) SELECT c.key, c.service, c.updated_at, c.size,
+                json_extract(c.spec,'$.source_name') AS checker_name,
+                COALESCE((SELECT bundles FROM linked WHERE checker_key=c.key),0) AS bundle_count
+                {checker_scope} ORDER BY c.updated_at DESC,c.key LIMIT ? OFFSET ?""", limit)
+            items = [dict(row, checker_state="ready", checker_size=row["size"], checker_key=row["key"],
+                          state="ready", labels=[]) for row in rows]
+        else:
+            rows = db.execute(scope + f""" SELECT catalog.*,
+                (SELECT json_extract(spec,'$.source_name') FROM prepared_checkers WHERE key=catalog.checker_key) AS name
+                FROM catalog WHERE {filters[view]}
+                ORDER BY updated_at DESC, service, key LIMIT ? OFFSET ?""", limit)
+            items = [_summary(db, store, row, hdd is not None) for row in rows]
         used = store.prepared.usage(db)
         return {"counts": counts, "total": counts[view], "page": page, "page_size": PAGE_SIZE,
                 "shared": {"used": store.shared_usage(db, bundles=used), "limit": store.settings.shared_storage_bytes},
                 "ssd": {"used": used, "limit": store.settings.prepared_cache_bytes}, "hdd": hdd,
-                "items": [_summary(db, store, row, hdd is not None) for row in rows]}
+                "items": items}
 
 
 def details(store, service, key):
