@@ -108,17 +108,21 @@ export function WorkspaceFontSizeControl({
   label = configuration[target].label,
   className = '',
   disabled = false,
+  showReset = true,
   SelectComponent = 'select',
 }: {
   target: WorkspaceFontTarget;
   label?: string;
   className?: string;
   disabled?: boolean;
+  showReset?: boolean;
   SelectComponent?: ElementType<SelectHTMLAttributes<HTMLSelectElement>, 'select'>;
 }) {
   const { fontSize, setFontSize, reset, min, max } = useWorkspaceFontSize(target);
   const statementMetrics = useContext(StatementFontSizeContext);
   const measuredDefault = statementMetrics?.defaultFontSize;
+  const listedDefault = !showReset && measuredDefault != null && Number.isInteger(measuredDefault)
+    && measuredDefault >= min && measuredDefault <= max ? measuredDefault : null;
   const id = useId();
   return (
     <div className={`zoj-workspace-font-control ${className}`} data-font-target={target} role="group" aria-label={`${label} 크기`}>
@@ -127,25 +131,27 @@ export function WorkspaceFontSizeControl({
         id={id}
         aria-label={`${label} 크기`}
         disabled={disabled}
-        value={fontSize ?? ''}
+        value={fontSize ?? listedDefault ?? ''}
         onChange={(event) => setFontSize(event.currentTarget.value === '' ? null : Number(event.currentTarget.value))}
       >
-        {target === 'statement' && <option value="" hidden>{measuredDefault == null ? '—' : `${measuredDefault}px`}</option>}
+        {target === 'statement' && listedDefault === null && <option value="" hidden>{measuredDefault == null ? '—' : `${measuredDefault}px`}</option>}
         {Array.from({ length: max - min + 1 }, (_, index) => min + index).map((value) => (
           <option key={value} value={value}>{value}px</option>
         ))}
       </SelectComponent>
-      <button
-        type="button"
-        title="기본 글자 크기로 되돌리기"
-        aria-label={`${label} 크기 기본값으로`}
-        disabled={disabled || fontSize === configuration[target].initial}
-        onClick={reset}
-      >
-        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M4.5 6.5A6 6 0 1 1 4 12M4.5 6.5V2.8M4.5 6.5h3.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+      {showReset && (
+        <button
+          type="button"
+          title="기본 글자 크기로 되돌리기"
+          aria-label={`${label} 크기 기본값으로`}
+          disabled={disabled || fontSize === configuration[target].initial}
+          onClick={reset}
+        >
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M4.5 6.5A6 6 0 1 1 4 12M4.5 6.5V2.8M4.5 6.5h3.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      )}
     </div>
   );
 }

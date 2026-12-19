@@ -264,3 +264,17 @@ test('account preferences take precedence and never write to device storage', as
   assert.deepEqual(change, [WORKSPACE_EDITOR_FONT_SIZE_KEY, 18]);
   assert.equal(JSON.stringify(window.localStorage), previous);
 });
+
+test('compact controls list the measured size once and omit only their own reset', async () => {
+  await act(() => root.render(h(StatementFontSizeProvider, null,
+    h(WorkspaceFontSizeControl, { target: 'statement', showReset: false }),
+    h(WorkspaceFontSizeControl, { target: 'editor' }),
+    h(StatementFontScope, null, h('div', { className: 'zoj-statement', style: { fontSize: '16px' } })))));
+  assert.equal(document.querySelector('[aria-label="지문 글자 크기 기본값으로"]'), null);
+  assert.ok(document.querySelector('[aria-label="코드 글자 크기 기본값으로"]'));
+  assert.equal(select('statement').value, '16');
+  assert.equal([...select('statement').options].filter(o => o.label === '16px').length, 1);
+  await choose('statement', 21);
+  await choose('statement', 16);
+  assert.equal(scope().style.getPropertyValue('--zoj-statement-font-size'), '16px');
+});
