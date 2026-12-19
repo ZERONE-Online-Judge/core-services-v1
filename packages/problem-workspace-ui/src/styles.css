@@ -134,3 +134,54 @@
 .zoj-statement-typography[data-custom-font='true'] .zoj-problem-document > header > h1 { font-size: calc(var(--zoj-statement-font-size) * 1.6); }
 .zoj-statement-typography[data-custom-font='true'] :is(.zoj-problem-document > section > h2, .practice-detail-statement > h2) { font-size: calc(var(--zoj-statement-font-size) * 1.2); line-height: 1.5; }
 .zoj-statement-typography[data-custom-font='true'] :is(.zoj-problem-examples, .zoj-statement) pre { font-size: calc(var(--zoj-statement-font-size) * .875); line-height: 1.7; }
+
+.zoj-statement .scoring-table-wrap {
+  max-width: 100%;
+  margin-block: 0.85em;
+  overflow-x: auto;
+  border: 1px solid #dce3ef;
+  border-radius: 10px;
+}
+.zoj-statement.prose table.scoring-table {
+  display: table;
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 1em;
+  line-height: 1.65;
+  color: inherit;
+}
+.zoj-statement table.scoring-table > :is(thead, tbody) > tr > :is(th, td) {
+  padding: 0.65em clamp(0.55em, 1.3vw, 1em);
+  vertical-align: middle;
+  text-align: left;
+  font-weight: 400;
+  border: 0;
+  border-bottom: 1px solid #e3e8f1;
+}
+.zoj-statement table.scoring-table > thead > tr > th {
+  font-weight: 650;
+  color: #475569;
+  background: #f4f6fb;
+}
+.zoj-statement table.scoring-table > tbody > tr:last-child > :is(th, td) {
+  border-bottom: 0;
+}
+.zoj-statement table.scoring-table > :is(thead, tbody) > tr > :nth-child(-n+2) {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  border-right: 1px solid #e3e8f1;
+}
+.zoj-statement table.scoring-table > tbody > tr > td:nth-child(2) {
+  color: #4338ca;
+  font-weight: 650;
+}
+.zoj-statement table.scoring-table :is(p, ul, ol) {
+  margin-block: 0.3em;
+  line-height: inherit;
+}
+.zoj-statement table.scoring-table :is(p, ul, ol):first-child { margin-top: 0; }
+.zoj-statement table.scoring-table :is(p, ul, ol):last-child { margin-bottom: 0; }
+.zoj-statement .scoring-condition + .scoring-condition { margin-top: 0.6em; }

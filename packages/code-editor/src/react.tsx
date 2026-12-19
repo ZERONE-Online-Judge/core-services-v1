@@ -58,7 +58,11 @@ export function useLanguageService(available?: LanguageServiceBinding) {
   const identity = languageServiceIdentity(binding);
   const controller = useRef<ReturnType<typeof attachLanguageService> | undefined>(undefined);
   const onMount = useCallback((editor: CodeEditorInstance, monaco: MonacoApi) => {
-    editor.updateOptions({ snippetSuggestions: 'none', suggest: { showSnippets: false }, wordBasedSuggestions: 'currentDocument' });
+    editor.updateOptions({
+      // Monaco grows the number column automatically for longer programs.
+      lineNumbersMinChars: 2, lineDecorationsWidth: 4,
+      snippetSuggestions: 'none', suggest: { showSnippets: false }, wordBasedSuggestions: 'currentDocument',
+    });
     setMounted({ editor, monaco });
   }, []);
   const onUnavailable = useCallback(() => setMounted(undefined), []);
@@ -122,15 +126,15 @@ export function useLanguageService(available?: LanguageServiceBinding) {
 }
 
 const labels: Record<LanguageServiceStatusValue['state'], string> = {
-  connecting: '코드 도우미 연결 중', ready: '코드 도우미 연결됨', reconnecting: '코드 도우미 다시 연결 중',
-  unavailable: '코드 도우미에 연결할 수 없습니다. 편집과 제출은 계속할 수 있습니다.',
-  unsupported: '이 실행 환경의 코드 도우미는 아직 준비되지 않았습니다.',
-  denied: '코드 도우미 이용 권한을 확인할 수 없습니다. 편집 내용은 유지됩니다.',
-  oversized: '분석 한도를 넘어 코드 도우미를 잠시 껐습니다. 원본 코드는 유지됩니다.',
-  queued: '코드 도우미 연결 대기',
+  connecting: '자동완성 연결 중', ready: '자동완성 연결됨', reconnecting: '자동완성 다시 연결 중',
+  unavailable: '자동완성에 연결할 수 없습니다. 편집과 제출은 계속할 수 있습니다.',
+  unsupported: '이 실행 환경의 자동완성은 아직 준비되지 않았습니다.',
+  denied: '자동완성 이용 권한을 확인할 수 없습니다. 편집 내용은 유지됩니다.',
+  oversized: '분석 한도를 넘어 자동완성을 잠시 껐습니다. 원본 코드는 유지됩니다.',
+  queued: '자동완성 연결 대기',
   reclaimed: '다른 사용자의 연결을 위해 유휴 세션을 해제했습니다. 입력하면 다시 연결합니다.',
   expired: '세션 시간이 만료됐습니다. 입력하면 다시 연결합니다.',
-  queueTimeout: '코드 도우미 연결 대기 시간이 지났습니다.',
+  queueTimeout: '자동완성 연결 대기 시간이 지났습니다.',
   accountCapacity: '계정의 연결 한도에 도달했습니다. 다른 편집기를 닫고 다시 연결하세요.',
   idle: '입력이 없어 연결을 해제했습니다. 입력하면 다시 연결합니다.',
   offline: '오프라인입니다. 작성 중인 코드는 유지됩니다.',

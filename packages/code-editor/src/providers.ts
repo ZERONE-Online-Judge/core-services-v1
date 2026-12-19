@@ -194,7 +194,7 @@ export function attachLanguageService(
       if (!record(item) || typeof item.message !== 'string') continue;
       const range = modelRange(item.range, model); if (!range) continue;
       const severity = item.severity === 1 ? api.MarkerSeverity.Error : item.severity === 2 ? api.MarkerSeverity.Warning : item.severity === 4 ? api.MarkerSeverity.Hint : api.MarkerSeverity.Info;
-      markers.push({ ...range, severity, message: item.message.slice(0, 16_384), source: '코드 도우미', ...(typeof item.code === 'string' || typeof item.code === 'number' ? { code: String(item.code).slice(0, 256) } : {}) });
+      markers.push({ ...range, severity, message: item.message.slice(0, 16_384), source: '자동완성', ...(typeof item.code === 'string' || typeof item.code === 'number' ? { code: String(item.code).slice(0, 256) } : {}) });
     }
     api.editor.setModelMarkers(model, owner, markers);
   }, options);

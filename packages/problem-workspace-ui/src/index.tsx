@@ -279,3 +279,4 @@ export function WorkspaceViewControls({
   );
 }
 export { scoreResult } from './score';
+export { formatScoringTables } from './scoringTable';
