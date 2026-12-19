@@ -1061,3 +1061,24 @@ def test_progress_points_keep_retries_separate_and_bound_storage(client, setting
         assert 2 < len(points) <= progress_history.MAX_POINTS + 1
         assert points[0]["current"] == 0 and points[-2]["current"] == 500
         assert points[-1]["attempt"] == 2 and points[-1]["current"] == 0
+
+
+def test_icpc_problem_failure_records_actual_prefix_not_stale_progress(client):
+    value = assignment()
+    value.update(scoring_mode="icpc", collect_all_results=False)
+    value["testcases"] = [dict(value["testcases"][0], display_order=i) for i in range(11, 21)]
+    assert submit(client, "problems", "early-stop", value).status_code == 202
+    node = register(client)
+    [job] = claim(client, node)
+    uid = job["judge_job_id"]
+    assert client.post(f"{AGENT}/jobs/{uid}/progress", json={
+        "node_secret": NODE_SECRET, "lease_token": job["lease_token"],
+        "status": "judging", "progress_current": 1, "progress_total": 10,
+    }).status_code == 200
+    assert final(client, job, final_status="memory_limit_exceeded",
+                 failed_testcase_order=14, memory_kb=294912).status_code == 200
+    receipt = status(client, "problems", "early-stop").json()["data"]
+    assert (receipt["progress_current"], receipt["progress_total"]) == (4, 10)
+    detail = client.get(f"{PREFIX}/admin/history", params={"job_id": uid}, headers=ADMIN).json()["data"]["items"][0]
+    assert (detail["progress_current"], detail["progress_total"]) == (4, 10)
+    assert detail["failed_testcase_order"] == 14

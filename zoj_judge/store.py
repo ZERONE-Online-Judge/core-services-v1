@@ -741,10 +741,26 @@ class Store:
                 os.replace(raw_file, self.settings.artifact_dir / "results" / result_file)
             if payload and len(payload.encode()) > self.settings.inline_result_bytes and raw_file is not None:
                 payload = None
+            # ICPC agents throttle progress and return before reporting the
+            # first failed case. Resolve its original order within this batch
+            # before discarding the assignment. Do not invent progress points.
+            current, total = row["current"], row["total"]
+            if (kind == "judge" and row["service"] == "problems" and not error
+                    and value and value.get("failed_testcase_order") is not None
+                    and value.get("final_status") not in {"accepted", "system_error", "compile_error"}):
+                assignment = json.loads(row["assignment"])
+                if assignment.get("scoring_mode") == "icpc" and not assignment.get("collect_all_results"):
+                    cases = assignment.get("testcases") or []
+                    failed = value["failed_testcase_order"]
+                    for position, case in enumerate(cases, 1):
+                        if case.get("display_order") == failed:
+                            current, total = position, len(cases)
+                            break
             db.execute("""
                 UPDATE jobs SET status=?, result=?, result_file=?, result_size=?, result_fingerprint=?, error=?,
+                    current=?, total=?,
                     assignment='{}', evidence=NULL, phase=NULL, lease_until=NULL, finished_at=?, updated_at=? WHERE core_id=?
-            """, ("failed" if error else "completed", payload, result_file, raw_size, fingerprint, error, now, now, core_id))
+            """, ("failed" if error else "completed", payload, result_file, raw_size, fingerprint, error, current, total, now, now, core_id))
             db.execute("DELETE FROM job_artifacts WHERE core_id=?", (core_id,))
         return {"accepted": True}
 
