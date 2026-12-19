@@ -1286,3 +1286,39 @@ body:has(.login-session-dialog[open]) {
 .zoj-footer {
   margin-top: auto;
 }
+
+/* The modal uses the same form and all of its authentication steps. */
+.login-modal-brand,
+.login-modal .site-header,
+.login-modal .zoj-footer { display: none; }
+html:has(.login-modal),
+body.login-modal { background: white; min-height: 0; }
+.login-modal .login-page { padding: 0; background: white; flex: none; }
+.login-modal .login-shell { max-width: none; padding: 28px 32px 12px; }
+.login-modal .login-card { padding: 0; gap: 18px; border: 0; box-shadow: none; }
+.login-modal .login-modal-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--zoj-ink);
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.04em;
+}
+.login-modal .login-card-heading { text-align: left; margin-bottom: 2px; }
+.login-modal .login-card-heading h1 { font-size: 28px; font-weight: 650; }
+.login-modal .login-card-heading p { margin-top: 4px; }
+.login-modal .login-field input { font-size: 16px; min-height: 50px; }
+.login-modal .login-action { min-height: 46px; border-radius: 24px; }
+.login-modal .login-help { border: 0; border-top: 1px solid var(--zoj-border); border-radius: 0; }
+.login-modal .login-help > summary { padding: 12px 0; min-height: 46px; }
+.login-modal .login-help-body { padding-inline: 0; }
+.login-modal .login-account-switch { font-size: 14px; }
+.login-modal .login-account-switch a { padding-block: 4px; }
+.login-modal .login-session-dialog { max-height: calc(100dvh - 24px); }
+.passkey-window { align-items: center; justify-content: center; padding: 24px; background: white; }
+.passkey-window img { margin: 0 auto 18px; }
+@media (max-width: 420px) {
+  .login-modal .login-shell { padding: 22px 20px 8px; }
+  .login-modal .login-card { gap: 15px; }
+}

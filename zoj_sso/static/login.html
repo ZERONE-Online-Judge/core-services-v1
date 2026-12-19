@@ -6,9 +6,9 @@
     <meta name="robots" content="noindex,nofollow" />
     <title>ZOJ SSO | 로그인</title>
     <link rel="icon" href="/static/logo.png" />
-    <link rel="stylesheet" href="/static/login.css?v=20261201-login" />
+    <link rel="stylesheet" href="/static/login.css?v=20261220-login" />
     <link rel="stylesheet" href="/static/header.css?v=20261202-logo-return" />
-    <script type="module" src="/static/login.js?v=ead9c462afdf"></script>
+    <script type="module" src="/static/login.js?v=20261220-modal"></script>
     <script type="module" src="/static/sso-return.js?v=20261202-profile-photo"></script>
   <link rel="stylesheet" href="/static/zoj-shared/v13/zoj-navigation.css">
     <script type="module" src="/static/zoj-shared/v13/zoj-navigation.js"></script>
@@ -53,6 +53,7 @@
           id="sign-in"
           aria-labelledby="login-card-title"
         >
+          <div class="login-modal-brand"><img src="/static/logo.png" width="28" height="28" alt="" />ZOJ</div>
           <div class="login-card-heading">
             <h1 id="login-card-title">로그인</h1>
             <p id="login-hint">이메일 또는 아이디를 입력해 주세요.</p>
@@ -474,7 +475,7 @@
         </details>
         <p class="login-status" id="login-session-error" role="alert" data-error="true" hidden></p>
         <footer class="login-session-actions">
-          <button class="login-session-action" type="button" id="login-keep-session" autofocus>
+          <button class="login-session-action" type="button" id="login-keep-session">
             기존 로그인 유지
           </button>
           <button class="login-session-action login-session-action--primary" type="button" id="login-replace-session">

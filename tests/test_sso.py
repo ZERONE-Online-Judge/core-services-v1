@@ -1212,3 +1212,41 @@ def test_production_cookie_is_scoped_and_secure(tmp_path):
         assert "HttpOnly" in cookie
         assert "SameSite=lax" in cookie
         assert browser.get("/health").status_code == 200
+
+
+def test_login_modal_reuses_form_and_only_configured_parent(service):
+    browser, settings = service
+    sdk = "/static/zoj-shared/v14/zoj-login-modal.js"
+    for client, origin in {"home": settings.home_origin, **settings.client_origins}.items():
+        assert browser.get(sdk, headers={"Origin": origin}).headers["access-control-allow-origin"] == origin
+        for path in ("/login", "/signup"):
+            normal = browser.get(path, params={"client": client})
+            assert normal.headers["x-frame-options"] == "DENY"
+            frame = browser.get(path + "/modal", params={"client": client, "next": "/problems/938"})
+            assert frame.status_code == 200
+            assert "x-frame-options" not in frame.headers
+            assert f"frame-ancestors {origin};" in frame.headers["content-security-policy"]
+            assert frame.text == normal.text.replace(
+                '<body id="top">', f'<body id="top" class="login-modal" data-parent="{origin}">',
+            )
+            assert frame.headers["cache-control"] == "no-store"
+    assert "access-control-allow-origin" not in browser.get(sdk, headers={"Origin": "https://example.org"}).headers
+    for query in ("", "client=other", "client=editor&client=admin", "client=editor&next=/&next=/help"):
+        result = browser.get("/login/modal?" + query)
+        assert result.status_code == 400
+        assert result.headers["x-frame-options"] == "DENY"
+
+
+def test_modal_resumes_outside_frame_preserving_problem(service):
+    browser, _ = service
+    params = {"client": "problems", "next": "/problems/938?view=statement#input", "resume": "true"}
+    otp(browser)
+    # The host must handle enrollment before entering the requested problem.
+    assert browser.get("/login/modal", params=params, follow_redirects=False).status_code == 200
+    resume = browser.get("/api/browser", params=params).json()["data"]["resume_to"]
+    assert urlsplit(resume).path == "/register-id"
+    assert parse_qs(urlsplit(resume).query)["next"] == [params["next"]]
+    set_handle(browser, "modal_user")
+    assert browser.get("/api/browser", params=params).json()["data"]["resume_to"] == ORIGINS["problems"] + params["next"]
+    params["next"] = "//example.org/"
+    assert browser.get("/api/browser", params=params).json()["data"]["resume_to"] == ORIGINS["problems"] + "/"

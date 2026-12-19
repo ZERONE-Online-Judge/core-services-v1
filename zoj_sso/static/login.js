@@ -2,7 +2,21 @@ import { accountRoute, api, client, configuration, credentialJson, next, notice,
 import { currentDeviceType, renderDeviceIcons } from './session-device.js?v=20261202-current-device';
 
 const form = document.querySelector('#sign-in');
-const signup = location.pathname === '/signup';
+const embedded = Boolean(document.body.dataset.parent) && window.parent !== window;
+const signup = location.pathname === '/signup' || location.pathname === '/signup/modal';
+function loginRoute(path) {
+  return accountRoute(embedded ? path + '/modal' : path);
+}
+
+function notifyHost(type, data = {}) {
+  window.parent.postMessage({ type: 'zoj-login:' + type, ...data }, document.body.dataset.parent);
+}
+
+function navigate(destination, replace = false) {
+  if (embedded) notifyHost('complete', { url: new URL(destination, location.origin).href });
+  else if (replace) location.replace(destination);
+  else location.assign(destination);
+}
 const returnLink = document.querySelector('#login-return');
 const presentation = document.querySelector('#login-presentation');
 const presentationLink = document.querySelector('#login-presentation-link');
@@ -46,7 +60,11 @@ const replacementError = document.querySelector('#login-session-error');
 const keepSession = document.querySelector('#login-keep-session');
 const replaceSession = document.querySelector('#login-replace-session');
 const replaceSessionLabel = replaceSession.querySelector('span');
-const initialHint = signup ? '가입에 사용할 이메일을 입력해 주세요.' : hint.textContent;
+const serviceName = {
+  home: 'ZOJ Home', contest: 'ZOJ Contest', editor: 'ZOJ Editor', problems: 'ZOJ Problems', admin: 'ZOJ Admin',
+}[client];
+const initialHint = signup ? '가입에 사용할 이메일을 입력해 주세요.'
+  : embedded && serviceName ? serviceName + '에서 계속하려면 로그인하세요.' : hint.textContent;
 const preference = document.querySelector('#remember-identifier');
 const savedControl = document.querySelector('#remembered-identifier-control');
 const savedToggle = document.querySelector('#remembered-identifier-toggle');
@@ -62,7 +80,7 @@ const sessionDate = new Intl.DateTimeFormat('ko-KR', {
 });
 
 const accountLink = document.querySelector('#login-account-link');
-accountLink.href = accountRoute(signup ? '/login' : '/signup');
+accountLink.href = loginRoute(signup ? '/login' : '/signup');
 if (signup) {
   document.title = 'ZOJ SSO | 회원가입';
   document.querySelector('#login-account-prompt').textContent = '이미 계정이 있나요?';
@@ -125,14 +143,15 @@ function takeSignupEmail() {
 }
 
 function openSignup(email) {
-  const path = accountRoute('/signup');
+  const path = loginRoute('/signup');
   try {
     sessionStorage.setItem(signupHandoffKey, JSON.stringify({ path, email }));
   } catch {
     // The user can enter an email on the signup page.
   }
   navigating = true;
-  location.assign(path);
+  if (embedded) location.replace(path);
+  else location.assign(path);
 }
 
 function readRemembered(fallback = { enabled: false, identifiers: [] }) {
@@ -526,7 +545,7 @@ async function run(action) {
 function finish(destination) {
   if (!signup) remember(identifier.value);
   navigating = true;
-  location.assign(destination);
+  navigate(destination);
 }
 
 function passwordSettings() {
@@ -610,15 +629,53 @@ function startOtp(options) {
   void run(() => requestOtp(options));
 }
 
+// WebAuthn must run at the SSO top-level origin. Only the same-origin SSO
+// document can access this window. No credential is posted to the embedding site.
+async function windowCredential(popup, options) {
+  const deadline = Date.now() + 12000;
+  while (!popup.closed && !popup.zojRequestPasskey && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  if (popup.closed || !popup.zojRequestPasskey) throw new DOMException('', 'NotAllowedError');
+  let timer;
+  try {
+    return await Promise.race([
+      popup.zojRequestPasskey(options),
+      new Promise((_, reject) => {
+        timer = setInterval(() => {
+          if (popup.closed) reject(new DOMException('', 'NotAllowedError'));
+        }, 200);
+      }),
+    ]);
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 function startPasskey() {
   if (!passkeyEnabled || busy || !identifier.value.trim()) return;
+  const popup = embedded && window.open('/static/passkey-window.html', '_blank', 'popup,width=440,height=360');
+  if (embedded && !popup) {
+    notifyHost('standalone');
+    return;
+  }
   changeMethod('passkey');
   void run(async () => {
-    const options = await api('/api/auth/passkey/options', { method: 'POST', body: requestBody() });
-    const credential = await navigator.credentials.get({ publicKey: requestOptions(options.options) });
-    if (!credential) throw new DOMException('', 'NotAllowedError');
+    let options, proof;
+    const closePopup = () => { if (popup && !popup.closed) popup.close(); };
+    window.addEventListener('pagehide', closePopup);
+    try {
+      options = await api('/api/auth/passkey/options', { method: 'POST', body: requestBody() });
+      const credential = popup ? await windowCredential(popup, options.options)
+        : await navigator.credentials.get({ publicKey: requestOptions(options.options) });
+      if (!credential) throw new DOMException('', 'NotAllowedError');
+      proof = credentialJson(credential);
+    } finally {
+      window.removeEventListener('pagehide', closePopup);
+      closePopup();
+    }
     const result = await api('/api/auth/passkey/verify', {
-      method: 'POST', body: { challenge_id: options.challenge_id, credential: credentialJson(credential) },
+      method: 'POST', body: { challenge_id: options.challenge_id, credential: proof },
     });
     finish(result.next);
   });
@@ -794,7 +851,7 @@ async function refreshBrowserConfiguration(initial = false) {
         pendingSessionCheck = true;
       } else {
         navigating = true;
-        location.replace(config.resume_to);
+        navigate(config.resume_to, true);
       }
     }
   } catch (error) {
@@ -810,4 +867,31 @@ document.addEventListener('visibilitychange', () => void refreshBrowserConfigura
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) void refreshBrowserConfiguration();
 });
+if (embedded) {
+  const shell = document.querySelector('.login-shell');
+  const resize = () => notifyHost('ready', {
+    replacing: replacementDialog.open,
+    height: replacementDialog.open ? 700 : Math.ceil(shell.getBoundingClientRect().height),
+  });
+  new ResizeObserver(resize).observe(shell);
+  new MutationObserver(resize).observe(replacementDialog, { attributes: true, attributeFilter: ['open'] });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      notifyHost('close');
+    }
+  });
+  accountLink.addEventListener('click', event => {
+    if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    location.replace(accountLink.href);
+  });
+  presentationLink.target = '_top';
+  for (const link of document.querySelectorAll('.login-support-links a')) {
+    link.target = '_blank';
+    link.rel = 'noopener';
+  }
+  resize();
+  identifier.focus({ preventScroll: true });
+}
 await refreshBrowserConfiguration(true);

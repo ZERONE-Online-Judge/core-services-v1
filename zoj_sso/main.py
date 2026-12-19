@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from html import escape
 import hashlib
 import hmac
 import json
@@ -14,7 +15,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Path as PathParameter, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -547,7 +548,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        frame_ancestor = getattr(request.state, "registration_frame_ancestor", None)
+        frame_ancestor = getattr(request.state, "sso_frame_ancestor", None)
         if not frame_ancestor or response.status_code != 200:
             frame_ancestor = "'none'"
             response.headers["X-Frame-Options"] = "DENY"
@@ -561,6 +562,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if request.url.path == CONTACT_PATH or request.url.path in {
             "/static/avatar-emoji.json",
+            "/static/zoj-shared/v14/zoj-login-modal.js",
             "/static/zoj-shared/v9/zoj-account-suspension.js", "/static/zoj-shared/v9/zoj-account-suspension.css",
             "/static/zoj-shared/v12/zoj-judge-reference.js",
             "/static/zoj-shared/v12/zoj-judge-reference.css",
@@ -691,6 +693,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return RedirectResponse(target if account["handle"] else registration_route(settings, target))
         return FileResponse(STATIC / "login.html")
 
+    @app.get("/login/modal", include_in_schema=False)
+    @app.get("/signup/modal", include_in_schema=False)
+    def login_modal(request: Request, client: str | None = None, next: str | None = None):
+        destination(settings, client, next)
+        parent = browser_origin(settings, client)
+        if not parent or any(len(request.query_params.getlist(k)) > 1 for k in ("client", "next")):
+            fail(400, "unknown_client", "등록된 서비스와 복귀 경로를 확인해 주세요.")
+        # Use the same form and authentication state machine as the standalone pages.
+        # Let /api/browser resume a signed-in session at the top level, never in the frame.
+        request.state.sso_frame_ancestor = parent
+        page = (STATIC / "login.html").read_text(encoding="utf-8")
+        return HTMLResponse(page.replace(
+            '<body id="top">', f'<body id="top" class="login-modal" data-parent="{escape(parent)}">', 1,
+        ))
+
     @app.get("/register-id", include_in_schema=False)
     def register_id_page(request: Request, client: str | None = None, next: str | None = None, embed: str | None = None):
         destination(settings, client, next)
@@ -698,7 +715,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             parent = browser_origin(settings, client)
             if not parent:
                 fail(400, "unknown_client", "등록되지 않은 서비스입니다.")
-            request.state.registration_frame_ancestor = parent
+            request.state.sso_frame_ancestor = parent
             return FileResponse(STATIC / "register-id.html")
         with connect(settings.database_path) as db:
             account = session_for_token(db, request.cookies.get(COOKIE, ""), int(time.time()))
