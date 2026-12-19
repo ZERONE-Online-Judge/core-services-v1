@@ -74,7 +74,12 @@ class Prepared:
                 db.execute("""UPDATE prepared_bundles SET last_used_at=updated_at WHERE EXISTS
                   (SELECT 1 FROM prepared_dependencies d WHERE d.service=prepared_bundles.service
                    AND d.bundle_key=prepared_bundles.key)""")
-            db.executescript(cold_cache.CLEANUP)
+            # Cover lookups by content, including unleased rows and shared
+            # archives. Avoid rescanning all service assignments per eviction.
+            db.execute("""CREATE INDEX IF NOT EXISTS prepared_bundle_retention
+                ON prepared_bundles(service,hash,state,protected_until,last_used_at,proactive,key)
+                WHERE hash IS NOT NULL""")
+            db.executescript(packed.BUILD_SCHEMA + cold_cache.CLEANUP)
             restore_bundle_evidence(db)
             # The Compose deployment has one coordinator. Its previous
             # producer has exited before this lifespan accepts requests.
@@ -185,6 +190,9 @@ class Prepared:
                 db.execute("UPDATE prepared_bundles SET state='pending',error=NULL,updated_at=? WHERE service=? AND key=? AND state='failed'",(now,service,key))
         else:
             key = None
+        if key and db.execute("""SELECT 1 FROM prepared_bundles WHERE service=? AND key=?
+                               AND state='pending'""", (service, key)).fetchone():
+            packed.reserve_build(self.store, db, service, key, self.hashes(original))
         if key and requested:
             db.execute("UPDATE prepared_bundles SET last_used_at=? WHERE service=? AND key=?", (now,service,key))
         problem = assignment.get("problem")
@@ -366,8 +374,9 @@ class Prepared:
                  AND j.status IN ('waiting','preparing','judging','running')))
               UNION ALL SELECT 1 FROM job_artifacts WHERE service=? AND hash=?
               UNION ALL SELECT 1 FROM packed_job_files WHERE service=? AND archive=?
+              UNION ALL SELECT 1 FROM bundle_build_files WHERE service=? AND backing=?
               UNION ALL SELECT 1 FROM prepared_checkers WHERE service=? AND hash=? AND state='ready'
-              LIMIT 1""", (service, h, time.time(), service,h, service,h, service,h)).fetchone():
+              LIMIT 1""", (service, h, time.time(), service,h, service,h, service,h, service,h)).fetchone():
             return False
         changed = db.execute("""UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL
             WHERE service=? AND hash=? AND state='ready'""", (service, h)).rowcount
@@ -399,6 +408,7 @@ class Prepared:
             FROM prepared_bundles b WHERE b.state='ready'
               AND NOT (b.service IS ? AND b.hash IS ?)
               AND NOT EXISTS (SELECT 1 FROM job_artifacts a WHERE a.service=b.service AND a.hash=b.hash)
+              AND NOT EXISTS (SELECT 1 FROM bundle_build_files f WHERE f.service=b.service AND f.backing=b.hash)
               AND NOT EXISTS (SELECT 1 FROM packed_job_files f WHERE f.service=b.service AND f.archive=b.hash)
               AND NOT EXISTS (SELECT 1 FROM prepared_checkers c WHERE c.state='ready'
                               AND c.service=b.service AND c.hash=b.hash)
@@ -593,7 +603,9 @@ class Prepared:
         return self.warm('problems',assignment, title=parsed.get('document', {}).get('title', ''))
 
     def retain_sql(self):
-        return """ AND NOT EXISTS(SELECT 1 FROM packed_job_files f
+        return """ AND NOT EXISTS(SELECT 1 FROM bundle_build_files f
+            WHERE f.service=artifacts.service AND f.backing=artifacts.hash)
+            AND NOT EXISTS(SELECT 1 FROM packed_job_files f
             WHERE f.service=artifacts.service AND f.archive=artifacts.hash)
             AND NOT EXISTS(SELECT 1 FROM prepared_checkers c WHERE c.service=artifacts.service
             AND c.hash=artifacts.hash AND c.state='ready')

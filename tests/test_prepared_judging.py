@@ -1134,3 +1134,73 @@ def test_damaged_hot_cache_misses_after_compaction(prepared):
     assert submit(client, "problems", "after-loss", value).status_code == 202
     pump()
     assert hot.read_bytes() == original
+
+
+def test_retiring_individual_files_does_not_scan_each_bundle(prepared):
+    client, store, _ = prepared
+    raw = blob(client, "problems", b"temporary")
+    with store.connect(write=True) as db:
+        db.executemany("INSERT INTO bundle_members VALUES('problems',?,?,1)",
+                       ((f"{n:064x}", "a"*64) for n in range(20000)))
+        # Bound SQLite VM work, independent of wall time or disk speed.
+        db.set_progress_handler(lambda: 1, 10000)
+        try:
+            db.execute("DELETE FROM artifacts WHERE service='problems' AND hash=?", (raw,))
+        finally:
+            db.set_progress_handler(None, 0)
+        assert db.execute("SELECT COUNT(*) FROM bundle_members").fetchone()[0] == 20000
+
+
+def test_contest_edits_keep_both_bundles_until_grace_expires(prepared, archive_disk):
+    import time
+    from zoj_judge import cold_cache, storage
+    client, store, pump = prepared
+    root, disk = archive_disk
+    until = int(time.time()) + 86400
+    _, prior = plain_bundle(prepared, "contest", b"previous", until)
+    _, latest = plain_bundle(prepared, "contest", b"current", until)
+    _, idle = plain_bundle(prepared, "problems", b"other")
+    cold_cache.sync(root, disk, 1024**2)
+    cold_cache.maintain(store)
+    storage.retire(store)
+    with store.connect() as db:
+        assert store.prepared.usage(db) == prior["size"] + latest["size"]
+    cold_cache.sync(root, disk, prior["size"] + latest["size"])
+    for row in (prior, latest):
+        assert store.artifact_path("contest", row["hash"]).exists()
+        assert (disk / ("contest-" + row["hash"])).is_file()
+    assert not (disk / ("problems-" + idle["hash"])).exists()
+    assert not store.artifact_path("problems", idle["hash"]).exists()
+
+
+def test_preparation_pins_source_archive_and_loose_files_until_commit(prepared, archive_disk):
+    from copy import deepcopy
+    from zoj_judge import cold_cache, storage
+    client, store, pump = prepared
+    root, disk = archive_disk
+    value, old = plain_bundle(prepared, "problems", b"shared")
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=0")
+    store.maintenance()
+    changed = deepcopy(value)
+    answer = blob(client, "problems", b"updated")
+    changed["testcases"][0]["output_url"] = "artifact://" + answer
+    key = store.prepared.warm("problems", changed)["key"]
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=0")
+    cold_cache.sync(root, disk, 1024**2)
+    cold_cache.maintain(store)
+    store.maintenance()
+    assert store.artifact_path("problems", old["hash"]).exists()
+    assert store.artifact_path("problems", answer).exists()
+    store.settings.prepared_cache_bytes = old["size"]
+    with pytest.raises(ValueError, match="busy"):
+        store.prepared.reserve(1)
+    store.settings.prepared_cache_bytes = 1024**2
+    pump()
+    assert store.prepared.status("problems", key)["state"] == "ready"
+    with store.connect() as db:
+        assert not db.execute("SELECT 1 FROM bundle_build_files").fetchone()
+    cold_cache.maintain(store)
+    storage.retire(store)
+    assert not store.artifact_path("problems", old["hash"]).exists()

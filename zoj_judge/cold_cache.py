@@ -37,18 +37,31 @@ CREATE INDEX IF NOT EXISTS prepared_cold_hash ON prepared_cold(service,hash);
 """
 
 
+# Most retired files are individual inputs. A DELETE against a WITHOUT
+# ROWID table can scan the full service prefix inside a trigger, even when
+# a secondary index exists. Probe by archive and delete by full primary key.
 CLEANUP = """
-CREATE TRIGGER IF NOT EXISTS member_delete_hot AFTER DELETE ON artifacts
-WHEN NOT EXISTS(SELECT 1 FROM prepared_cold WHERE service=OLD.service AND hash=OLD.hash)
+BEGIN IMMEDIATE;
+DROP TRIGGER IF EXISTS member_delete_hot;
+DROP TRIGGER IF EXISTS member_delete_cold;
+CREATE TRIGGER member_delete_hot AFTER DELETE ON artifacts
+WHEN EXISTS(SELECT 1 FROM bundle_members INDEXED BY bundle_members_archive
+            WHERE service=OLD.service AND archive=OLD.hash)
+  AND NOT EXISTS(SELECT 1 FROM prepared_cold WHERE service=OLD.service AND hash=OLD.hash)
 BEGIN
-    DELETE FROM bundle_members WHERE service=OLD.service AND archive=OLD.hash;
+    DELETE FROM bundle_members WHERE service=OLD.service AND archive=OLD.hash
+      AND hash IN (SELECT hash FROM bundle_members INDEXED BY bundle_members_archive
+                   WHERE service=OLD.service AND archive=OLD.hash);
 END;
-CREATE TRIGGER IF NOT EXISTS member_delete_cold AFTER DELETE ON prepared_cold
+CREATE TRIGGER member_delete_cold AFTER DELETE ON prepared_cold
 WHEN NOT EXISTS(SELECT 1 FROM prepared_cold WHERE service=OLD.service AND hash=OLD.hash)
   AND NOT EXISTS(SELECT 1 FROM artifacts WHERE service=OLD.service AND hash=OLD.hash)
 BEGIN
-    DELETE FROM bundle_members WHERE service=OLD.service AND archive=OLD.hash;
+    DELETE FROM bundle_members WHERE service=OLD.service AND archive=OLD.hash
+      AND hash IN (SELECT hash FROM bundle_members INDEXED BY bundle_members_archive
+                   WHERE service=OLD.service AND archive=OLD.hash);
 END;
+COMMIT;
 """
 
 
@@ -147,21 +160,22 @@ def maintain(store):
     if not store.settings.prepared_artifacts_enabled or not status(store):
         return
     with store.connect() as db:
-        copies = db.execute("""SELECT c.service,c.key,c.hash,c.confirmed,b.state,b.last_used_at,b.proactive
+        copies = db.execute("""SELECT c.service,c.key,c.hash,c.confirmed,b.state,b.last_used_at,b.proactive,b.protected_until
             FROM prepared_cold c JOIN prepared_bundles b USING(service,key)""").fetchall()
         backlog = db.execute("""SELECT service,hash,size FROM prepared_bundles b
             WHERE state='ready' AND NOT EXISTS(SELECT 1 FROM prepared_cold c
               WHERE c.service=b.service AND c.key=b.key)
             ORDER BY b.updated_at DESC LIMIT 128""").fetchall()
     changes, missing, standby = [], [], []
-    for service, key, h, confirmed, state, accessed, proactive in copies:
+    now = time.time()
+    for service, key, h, confirmed, state, accessed, proactive, until in copies:
         if not archived(store, service, h):
             if not (root / f"{service}-{h}.put").exists() and (confirmed or state != "ready"):
                 missing.append((service, key, h))
         else:
             if not confirmed:
                 changes.append((service, key, h))
-            if state == "ready" and not accessed and not proactive and len(standby) < 128:
+            if state == "ready" and not accessed and not proactive and until <= now and len(standby) < 128:
                 standby.append((service, h))
     if not (changes or missing or standby or backlog):
         return

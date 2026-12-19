@@ -37,6 +37,18 @@ WHEN NEW.status IN ('completed','cancelled','failed') BEGIN
     DELETE FROM packed_job_files WHERE core_id=NEW.core_id;
 END;
 """
+BUILD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS bundle_build_files (
+    service TEXT NOT NULL, key TEXT NOT NULL, backing TEXT NOT NULL,
+    PRIMARY KEY(service,key,backing),
+    FOREIGN KEY(service,key) REFERENCES prepared_bundles(service,key) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS bundle_build_backing ON bundle_build_files(service,backing);
+CREATE TRIGGER IF NOT EXISTS release_build_files AFTER UPDATE OF state ON prepared_bundles
+WHEN NEW.state NOT IN ('pending','building') BEGIN
+    DELETE FROM bundle_build_files WHERE service=NEW.service AND key=NEW.key;
+END;
+"""
 # Keep newly uploaded files briefly while related jobs are being registered.
 STAGING_SECONDS = 600
 
@@ -86,6 +98,17 @@ def pin(store, db, service, core_id, hashes):
                    ((core_id, service, h) for h, (_, archive) in files.items() if not archive))
     db.executemany("INSERT OR IGNORE INTO packed_job_files VALUES(?,?,?,?)",
                    ((core_id, service, h, archive) for h, (_, archive) in files.items() if archive))
+
+
+def reserve_build(store, db, service, key, hashes):
+    """Preparation can outlive the originating job or have no job at all."""
+    from .store import JudgeError
+    files = locate(store, db, service, hashes)
+    if len(files) != len(hashes):
+        raise JudgeError(409, 'artifact_missing')
+    backing = {archive or h for h, (_, archive) in files.items()}
+    db.executemany("INSERT OR IGNORE INTO bundle_build_files VALUES(?,?,?)",
+                   ((service, key, h) for h in backing))
 
 
 @contextmanager

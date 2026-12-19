@@ -358,13 +358,17 @@ def create_app(settings: Settings | None = None):
 
         async def maintain():
             delay = 60
+            next_archive_scan = 0
             while True:
                 await asyncio.sleep(delay)
                 delay = 60
                 try:
                     if await asyncio.to_thread(store.maintenance):
                         delay = 3
-                    else:
+                    # A sustained staging cleanup must not starve HDD confirmations.
+                    now = asyncio.get_running_loop().time()
+                    if now >= next_archive_scan:
+                        next_archive_scan = now + 60
                         await asyncio.to_thread(cold_cache.maintain, store)
                 except (OSError, sqlite3.Error):
                     LOGGER.warning("Judge retention maintenance is unavailable")

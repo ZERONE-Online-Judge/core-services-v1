@@ -344,10 +344,13 @@ class Store:
             files = packed.locate(self, db, service, hashes)
         # Verify container identities outside a writer transaction. A damaged
         # hot archive must not mask a sound HDD copy or the service original.
-        for archive in {a for _, a in files.values() if a}:
+        archives = {a for _, a in files.values() if a}
+        if archives:
             with self.connect() as db:
-                row = db.execute("SELECT size FROM artifacts WHERE service=? AND hash=?", (service, archive)).fetchone()
-            if row and not storage.verified(self, service, archive, row[0]):
+                lengths = dict(db.execute("""SELECT hash,size FROM artifacts WHERE service=?
+                    AND hash IN (SELECT value FROM json_each(?))""", (service, dump(list(archives)))))
+        for archive in archives:
+            if archive not in lengths or not storage.verified(self, service, archive, lengths[archive]):
                 with self.connect(write=True) as db:
                     db.execute("""UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL
                         WHERE service=? AND hash=? AND state='ready'""", (service, archive))
