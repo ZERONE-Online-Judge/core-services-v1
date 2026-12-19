@@ -834,7 +834,10 @@ async function refreshBrowserConfiguration(initial = false) {
   try {
     const config = await configuration({ resume: true });
     if (navigating) return;
-    if (initial) {
+    // Autofocus in an embedded login can fire the focus listener before
+    // startup. Initialize the form on the first successful response from
+    // either path, including a retry after a transient failure.
+    if (!browserConfig) {
       browserConfig = config;
       if (config.return_to || config.client) {
         returnLink.href = new URL('/', config.return_to ?? config.next).href;
@@ -855,13 +858,14 @@ async function refreshBrowserConfiguration(initial = false) {
       }
     }
   } catch (error) {
-    if (initial && !navigating) notice(error.message, true);
+    if (!browserConfig && !navigating) notice(error.message, true);
   } finally {
     checkingSession = false;
     if (pendingSessionCheck && !busy) void refreshBrowserConfiguration();
   }
 }
 
+const initialConfiguration = refreshBrowserConfiguration(true);
 window.addEventListener('focus', () => void refreshBrowserConfiguration());
 document.addEventListener('visibilitychange', () => void refreshBrowserConfiguration());
 window.addEventListener('pageshow', (event) => {
@@ -894,4 +898,4 @@ if (embedded) {
   resize();
   identifier.focus({ preventScroll: true });
 }
-await refreshBrowserConfiguration(true);
+await initialConfiguration;
