@@ -730,3 +730,114 @@ def test_cache_inventory_is_read_only_and_scoped(prepared, monkeypatch):
     with store.connect(write=True) as db:
         db.execute("DELETE FROM prepared_bundles")
         assert not db.execute("SELECT * FROM prepared_labels").fetchall()
+
+
+@pytest.mark.parametrize("mode", ["restore", "corrupt", "absent", "slow", "mismatch"])
+def test_idle_bundle_promotes_or_regenerates(prepared, monkeypatch, mode):
+    import socketserver
+    import tempfile
+    import threading
+    import time
+    from zoj_judge import cold_cache, storage, cache_inventory
+    client, store, pump = prepared
+    value = payload(client, "problems")
+    value.pop("package_files")
+    key = store.prepared.warm("problems", value)["key"]
+    pump()
+    with store.connect(write=True) as db:
+        h, size = db.execute("SELECT hash,size FROM prepared_bundles").fetchone()
+        db.execute("UPDATE prepared_bundles SET updated_at=?", (time.time() - 25*3600,))
+    hot = store.artifact_path("problems", h)
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        root = Path(tmp)
+        disk = root / "disk"
+        disk.mkdir()
+        monkeypatch.setattr(cold_cache, "bridge", lambda store: root)
+        cold_cache.maintain(store)
+        assert not list(root.glob("*.put"))
+        cold_cache.sync(root, disk, size*2)
+        cold_cache.maintain(store)
+        assert len(list(root.glob("*.put"))) == 1
+        assert hot.exists()
+        cold_cache.sync(root, disk, size*2)
+        cold_cache.maintain(store)
+        storage.retire(store)
+        assert not hot.exists()
+        listing = cache_inventory.inventory(store, view="cold")
+        assert listing["total"] == 1 and listing["items"][0]["cold_size"] == size
+        assert listing["counts"]["evicted"] == 0 and listing["ssd"]["used"] == 0
+        assert listing["hdd"] == {"used": size, "limit": 2*size}
+        assert store.prepared.status("problems", key)["state"] == "evicted"
+        if mode == "corrupt":
+            (disk / ("problems-" + h)).write_bytes(b"x" * size)
+        if mode == "absent":
+            (root / "status").unlink()
+            assert cache_inventory.inventory(store, view="cold")["total"] == 0
+
+        class Delayed(socketserver.BaseRequestHandler):
+            def handle(self):
+                time.sleep(.5)
+
+        results = []
+        restore = cold_cache.restore
+
+        def record(store, service, key, manifest, path):
+            if mode == "mismatch":
+                manifest = dict(manifest, files=[])
+            results.append(restore(store, service, key, manifest, path))
+            return results[-1]
+
+        monkeypatch.setattr(cold_cache, "restore", record)
+        with cold_cache.reader(root, disk) as server:
+            if mode == "slow":
+                server.RequestHandlerClass = Delayed
+            thread = threading.Thread(target=server.serve_forever, args=(.02,), daemon=True)
+            thread.start()
+            try:
+                assert submit(client, "problems", "normal", value).status_code == 202
+                assert store.prepared.status("problems", key)["state"] == "pending"
+                pump()
+                assert results == [mode == "restore"]
+                assert hashlib.sha256(hot.read_bytes()).hexdigest() == h
+                node = register(client, capabilities=[BUNDLE_PROTOCOL])
+                [job] = claim(client, node)
+                assert job["disk_bundle"]["sha256"] == h
+                assert submit(client, "problems", "second", value).status_code == 202
+                pump()
+                assert len(results) == 1
+                with store.connect(write=True) as db:
+                    db.execute("UPDATE prepared_bundles SET updated_at=?", (time.time() - 25*3600,))
+                cold_cache.maintain(store)
+                assert store.prepared.status("problems", key)["state"] == "ready"
+                cold_cache.sync(root, disk, size - 1)
+                cold_cache.maintain(store)
+                assert cache_inventory.inventory(store, view="cold")["total"] == 0
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+def test_missing_file_and_retry_after_transient_failure(prepared):
+    client, store, pump = prepared
+    value = payload(client, "problems")
+    value.pop("package_files")
+    key = store.prepared.warm("problems", value)["key"]
+    pump()
+    with store.connect() as db:
+        h = db.execute("SELECT hash FROM prepared_bundles").fetchone()[0]
+    hot = store.artifact_path("problems", h)
+    hot.unlink()
+    assert submit(client, "problems", "lost", value).status_code == 202
+    assert store.prepared.status("problems", key)["state"] == "pending"
+    pump()
+    assert hot.is_file()
+    with store.connect(write=True) as db:
+        db.execute("UPDATE prepared_bundles SET state='failed',error='disk headroom',hash=NULL,size=NULL")
+    assert submit(client, "problems", "recent", value).status_code == 202
+    assert store.prepared.status("problems", key)["state"] == "failed"
+    with store.connect(write=True) as db:
+        db.execute("UPDATE prepared_bundles SET updated_at=updated_at-301")
+    assert submit(client, "problems", "retry", value).status_code == 202
+    assert store.prepared.status("problems", key)["state"] == "pending"
+    pump()
+    assert store.prepared.status("problems", key)["state"] == "ready"

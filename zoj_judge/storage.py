@@ -1,6 +1,8 @@
 """Transactional quota accounting and crash-recoverable file retirement."""
 import os
 
+from zoj_judge_formats.prepared import HASH
+
 SCHEMA = """
 CREATE INDEX IF NOT EXISTS judge_expiry ON artifacts(updated_at,service,hash);
 CREATE TABLE IF NOT EXISTS judge_usage (
@@ -65,3 +67,12 @@ def retire(store, limit=500):
 def headroom(path):
     fs = os.statvfs(path)
     return fs.f_bavail * fs.f_frsize >= 2 * 1024**3 and (not fs.f_files or fs.f_favail >= 4096)
+
+
+def stored(store, service, checksum, size):
+    if not checksum or not HASH.fullmatch(checksum):
+        return False
+    try:
+        return store.artifact_path(service, checksum).stat().st_size == size
+    except OSError:
+        return False

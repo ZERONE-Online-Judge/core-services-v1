@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from . import cache_inventory
+from . import cache_inventory, cold_cache
 from .diagnostics import record_upload
 from .history import history
 from .actor_references import reference_from_headers
@@ -364,6 +364,8 @@ def create_app(settings: Settings | None = None):
                 try:
                     if await asyncio.to_thread(store.maintenance):
                         delay = 3
+                    else:
+                        await asyncio.to_thread(cold_cache.maintain, store)
                 except (OSError, sqlite3.Error):
                     LOGGER.warning("Judge retention maintenance is unavailable")
 
@@ -623,7 +625,7 @@ def create_app(settings: Settings | None = None):
     @app.get("/api/judge/v1/admin/cache")
     def cached_packages(
         request: Request, service: Service | None = None,
-        view: Literal["ready", "all", "checker", "evicted", "pending", "failed"] = "ready",
+        view: Literal["ready", "cold", "all", "checker", "evicted", "pending", "failed"] = "ready",
         q: Annotated[str, Query(max_length=128)] = "",
         page: Annotated[int, Query(ge=1, le=1000000)] = 1,
     ):

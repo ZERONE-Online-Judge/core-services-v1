@@ -4,7 +4,8 @@ import hashlib
 import json
 import re
 
-from zoj_judge_formats.prepared import HASH, artifact_hash
+from zoj_judge_formats.prepared import artifact_hash
+from . import cold_cache, storage
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS prepared_labels (
@@ -42,29 +43,22 @@ def label(db, service, key, reference="", title=""):
                   WHERE excluded.title<>'' AND title<>excluded.title""", (service, key, reference, title, project))
 
 
-def _stored(store, service, checksum, size):
-    if not checksum or not HASH.fullmatch(checksum):
-        return False
-    try:
-        return store.artifact_path(service, checksum).stat().st_size == size
-    except OSError:
-        return False
-
-
-def _summary(db, store, row):
+def _summary(db, store, row, online):
     service, key = row["service"], row["key"]
     labels = db.execute("""SELECT reference,title FROM prepared_labels WHERE service=? AND key=?
                            ORDER BY (title!='' AND reference!='') DESC, (title!='') DESC, reference LIMIT 5""",
                         (service, key)).fetchall()
+    cold = db.execute("SELECT hash,size FROM prepared_cold WHERE service=? AND key=?", (service, key)).fetchone()
+    cold_size = cold[1] if online and cold and cold_cache.archived(store, service, cold[0]) else None
     state, checker = row["state"], row["checker_state"]
-    if state == "ready" and not _stored(store, service, row["hash"], row["size"]):
+    if state == "ready" and not storage.stored(store, service, row["hash"], row["size"]):
         state = "missing"
-    if checker == "ready" and not _stored(store, row["owner"], row["compiled"], row["compiled_size"]):
+    if checker == "ready" and not storage.stored(store, row["owner"], row["compiled"], row["compiled_size"]):
         checker = "missing"
     return {
         "service": service, "key": key, "state": state, "updated_at": row["updated_at"],
         "labels": [dict(item) for item in labels],
-        "size": row["size"] if state == "ready" else None,
+        "size": row["size"] if state == "ready" else None, "cold_size": cold_size,
         "checker_state": checker, "checker_name": row["name"], "checker_key": row["checker_key"],
         "checker_size": row["compiled_size"] if checker == "ready" else None,
     }
@@ -88,17 +82,21 @@ def inventory(store, *, service=None, view="ready", q="", page=1):
         args.extend([term] * 5)
     where = " WHERE " + (" AND ".join(conditions) or "1")
     join = " FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key"
+    hdd = cold_cache.status(store)
+    join += " LEFT JOIN prepared_cold d ON d.service=b.service AND d.key=b.key"
+    on_disk = "COALESCE(d.confirmed,0)=1" if hdd else "0"
     filters = {
         "all": "1", "ready": "b.state='ready'", "checker": "c.state='ready'",
-        "evicted": "b.state='evicted'", "pending": "b.state IN ('pending','building')",
+        "cold": on_disk, "evicted": "b.state='evicted' AND NOT (" + on_disk + ")", "pending": "b.state IN ('pending','building')",
         "failed": "(b.state='failed' OR c.state='failed')",
     }
     with store.connect() as db:
         db.execute("BEGIN")
-        counts = dict(db.execute("""SELECT COUNT(*) AS 'all',
+        counts = dict(db.execute(f"""SELECT COUNT(*) AS 'all',
             COUNT(*) FILTER(WHERE b.state='ready') AS ready,
             COUNT(*) FILTER(WHERE c.state='ready') AS checker,
-            COUNT(*) FILTER(WHERE b.state='evicted') AS evicted,
+            COUNT(*) FILTER(WHERE {on_disk}) AS cold,
+            COUNT(*) FILTER(WHERE b.state='evicted' AND NOT ({on_disk})) AS evicted,
             COUNT(*) FILTER(WHERE b.state IN ('pending','building')) AS pending,
             COUNT(*) FILTER(WHERE b.state='failed' OR c.state='failed') AS failed
             """ + join + where, args).fetchone())
@@ -107,8 +105,10 @@ def inventory(store, *, service=None, view="ready", q="", page=1):
             json_extract(c.spec,'$.source_name') AS name""" + join + where + " AND " + filters[view] +
             " ORDER BY b.updated_at DESC,b.service,b.key LIMIT ? OFFSET ?",
             (*args, PAGE_SIZE, (page - 1) * PAGE_SIZE))
+        used = db.execute("SELECT COALESCE(SUM(size),0) FROM prepared_bundles WHERE state='ready'").fetchone()[0]
         return {"counts": counts, "total": counts[view], "page": page, "page_size": PAGE_SIZE,
-                "items": [_summary(db, store, row) for row in rows]}
+                "ssd": {"used": used, "limit": store.settings.prepared_cache_bytes}, "hdd": hdd,
+                "items": [_summary(db, store, row, hdd is not None) for row in rows]}
 
 
 def details(store, service, key):
@@ -128,7 +128,7 @@ def details(store, service, key):
         # Check actual files without invoking the normal touch-on-lookup cache.
         stored = {h: size for h, size in db.execute("""SELECT hash,size FROM artifacts WHERE service=?
                    AND hash IN (SELECT value FROM json_each(?))""", (service, json.dumps(sorted(hashes))))
-                  if _stored(store, service, h, size)}
+                  if storage.stored(store, service, h, size)}
         files = {}
         for name, values in groups.items():
             counts = Counter(values)

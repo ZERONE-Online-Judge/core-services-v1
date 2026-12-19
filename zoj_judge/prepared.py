@@ -17,7 +17,7 @@ from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECK
     MAX_ENTRIES, HASH, artifact_hash, canonical, identity, checker_spec, bundle_spec)
 from zoj_judge_formats.zip_safety import preflight_zip
 
-from . import cache_inventory, storage
+from . import cache_inventory, cold_cache, storage
 from .standard_checkers import execution_assignment
 from .diagnostics import record_bundle, restore_bundle_evidence
 
@@ -65,7 +65,7 @@ class Prepared:
         self.store = store
     def initialize(self):
         with self.store.connect(write=True) as db:
-            db.executescript(SCHEMA + cache_inventory.SCHEMA)
+            db.executescript(SCHEMA + cache_inventory.SCHEMA + cold_cache.SCHEMA)
             restore_bundle_evidence(db)
             # The Compose deployment has one coordinator. Its previous
             # producer has exited before this lifespan accepts requests.
@@ -154,14 +154,26 @@ class Prepared:
         # On-demand re-creation after eviction is not a new prewarm request.
         proactive = int(retry and distribute and service == "contest" and bool(original.get("testcases")))
         if self.hashes(original):
+            # Check the actual SSD file on demand. Failed attempts cool down
+            # even under steady traffic instead of blocking every submission.
+            previous = db.execute("""SELECT state,hash,size,updated_at,error FROM prepared_bundles
+                                   WHERE service=? AND key=?""", (service, key)).fetchone()
+            if previous and previous["state"] == "ready":
+                if not storage.stored(self.store, service, previous["hash"], previous["size"]):
+                    db.execute("""UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL
+                                  WHERE service=? AND key=?""", (service, key))
+            if previous and previous["state"] == "failed" and previous["updated_at"] <= now - 300:
+                if "exceeds disk capacity" not in (previous["error"] or ""):
+                    retry = True
             db.execute('''INSERT INTO prepared_bundles(service,key,assignment,checker_key,state,created_at,updated_at,proactive)
-                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(service,key) DO UPDATE SET updated_at=excluded.updated_at,
+                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(service,key) DO UPDATE SET
+                updated_at=CASE WHEN prepared_bundles.state='failed' THEN prepared_bundles.updated_at ELSE excluded.updated_at END,
                 proactive=CASE WHEN prepared_bundles.state IN ('pending','building','ready') THEN MAX(proactive,excluded.proactive)
                 ELSE excluded.proactive END''',
                 (service,key,canonical(original),checker_key,'pending',now,now,proactive))
             db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE service=? AND key=? AND state='evicted'",(service,key))
             if retry:
-                db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE service=? AND key=? AND state='failed'",(service,key))
+                db.execute("UPDATE prepared_bundles SET state='pending',error=NULL,updated_at=? WHERE service=? AND key=? AND state='failed'",(now,service,key))
         else:
             key = None
         problem = assignment.get("problem")
@@ -345,18 +357,19 @@ class Prepared:
             fd,name=tempfile.mkstemp(prefix='prepared-bundle-',dir=self.store.settings.artifact_dir/'incoming')
             os.close(fd);path=Path(name)
             manifest={'format':BUNDLE_FORMAT,'files':hashes,'sizes':sizes,'catalog_digest':CATALOG_DIGEST}
-            with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
-                # Stable bytes let nodes reuse the same cached archive after
-                # Core evicts and later regenerates an unchanged bundle.
-                manifest_entry=zipfile.ZipInfo('manifest.json',date_time=(1980,1,1,0,0,0))
-                archive.writestr(manifest_entry,canonical(manifest))
-                for h in hashes:
-                    digest=hashlib.sha256();count=0
-                    info=zipfile.ZipInfo('blobs/'+h);info.external_attr=(stat.S_IFREG|0o600)<<16
-                    with archive.open(info,'w',force_zip64=True) as out,self.store.artifact_path(row['service'],h).open('rb') as incoming:
-                        while block:=incoming.read(CHUNK):
-                            out.write(block);digest.update(block);count+=len(block)
-                    if digest.hexdigest()!=h or count!=sizes[h]:raise ValueError('bundle source checksum differs')
+            if not cold_cache.restore(self.store, row["service"], row["key"], manifest, path):
+                with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
+                    # Stable bytes let nodes reuse the same cached archive after
+                    # Core evicts and later regenerates an unchanged bundle.
+                    manifest_entry=zipfile.ZipInfo('manifest.json',date_time=(1980,1,1,0,0,0))
+                    archive.writestr(manifest_entry,canonical(manifest))
+                    for h in hashes:
+                        digest=hashlib.sha256();count=0
+                        info=zipfile.ZipInfo('blobs/'+h);info.external_attr=(stat.S_IFREG|0o600)<<16
+                        with archive.open(info,'w',force_zip64=True) as out,self.store.artifact_path(row['service'],h).open('rb') as incoming:
+                            while block:=incoming.read(CHUNK):
+                                out.write(block);digest.update(block);count+=len(block)
+                        if digest.hexdigest()!=h or count!=sizes[h]:raise ValueError('bundle source checksum differs')
             digest=hashlib.sha256()
             with path.open('rb') as incoming:
                 while block:=incoming.read(CHUNK):digest.update(block)
@@ -367,6 +380,8 @@ class Prepared:
                                    (row['service'],row['key'])).fetchone()
                 if not current or current['state'] != 'building':
                     return
+                db.execute("DELETE FROM prepared_cold WHERE service=? AND key=? AND hash<>?",
+                           (row['service'],row['key'],checksum))
                 db.execute("UPDATE prepared_bundles SET state='ready',hash=?,size=?,error=NULL,updated_at=? WHERE service=? AND key=?",
                            (checksum,size,time.time(),row['service'],row['key']))
                 if row['service']=='contest' and current['proactive'] and assignment.get('testcases'):
