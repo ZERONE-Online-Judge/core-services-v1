@@ -29,7 +29,7 @@ function fixture(options = {}) {
     message(value) { const e = new Event('message'); e.data = JSON.stringify(value); this.dispatchEvent(e); }
     send(raw) {
       const data = JSON.parse(raw); this.sent.push(data);
-      if (data.type === 'authenticate') queueMicrotask(() => this.message({ type: 'ready', ...session, ticket: undefined,
+      if (data.type === 'authenticate' && !options.waiting) queueMicrotask(() => this.message({ type: 'ready', ...session, ticket: undefined,
         authorizationExpiresAt: Date.now() / 1000 + 60, ...options.ready }));
       if (data.method === 'initialize') queueMicrotask(() => this.message({ jsonrpc: '2.0', id: data.id, result: { capabilities: { textDocumentSync: 2, positionEncoding: 'utf-16', ...options.capabilities } } }));
       if (data.type === 'renew' && options.renewAck !== false) queueMicrotask(() => this.message({ type: 'renewed', sessionId: sid,
@@ -54,7 +54,7 @@ test('authenticates in a control frame, opens once, and removes model hooks on d
   const f = fixture(), client = f.connection(); await pause();
   const socket = f.sockets[0];
   assert.equal(f.statuses.at(-1).state, 'ready');
-  assert.deepEqual(socket.sent[0], { type: 'authenticate', ticket: 'temporary-ticket' });
+  assert.deepEqual(socket.sent[0], { type: 'authenticate', ticket: 'temporary-ticket', queue: true });
   assert.equal(socket.sent.filter((m) => m.method === 'textDocument/didOpen').length, 1);
   assert.equal(socket.sent.find((m) => m.method === 'initialize').params.capabilities.general.positionEncodings[0], 'utf-16');
   client.dispose();
@@ -259,4 +259,23 @@ test('deferred completion resolves its opaque item without exposing it or duplic
     f.setSource('changed');const count=f.sockets[0].sent.length;
     await m.providers.completion.resolveCompletionItem(item);assert.equal(f.sockets[0].sent.length,count);
   } finally {service.dispose();}
+});
+
+test('queue keeps the lease but sends no code until ready, then syncs latest edit', async () => {
+  const f = fixture({ waiting: true }), client = f.connection(); await pause();
+  const socket = f.sockets[0];
+  socket.message({ ...f.session, type: 'queued', position: 2, estimateSeconds: 65, renewAfterSeconds: 0.05 });
+  f.setSource('int afterWait;'); await pause(160);
+  assert.equal(socket.readyState, 1);
+  assert.ok(socket.sent.some(m => m.type === 'renew'));
+  assert.equal(socket.sent.some(m => m.method), false);
+  socket.message({ ...f.session, type: 'queued', position: 1, estimateSeconds: 5 });
+  assert.deepEqual(f.statuses.at(-1), {state:'queued', position:1, estimateSeconds:5, retryable:false});
+  socket.message({ ...f.session, type:'ready' }); await pause();
+  assert.equal(socket.sent.find(m => m.method === 'textDocument/didOpen').params.textDocument.text, 'int afterWait;');
+  socket.message({type:'unavailable', reason:'reclaimed'});
+  assert.equal(f.statuses.at(-1).retryable, true);
+  assert.equal(f.statuses.at(-1).state, 'reclaimed');
+  client.retry(); await pause(); assert.equal(f.sockets.length, 2);
+  assert.equal(f.model.getValue(), 'int afterWait;'); client.dispose();
 });

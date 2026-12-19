@@ -37,12 +37,19 @@ export type LanguageServiceState =
   | 'unsupported'
   | 'denied'
   | 'oversized'
+  | 'queued'
+  | 'reclaimed'
+  | 'expired'
+  | 'queueTimeout'
+  | 'accountCapacity'
   | 'idle'
   | 'offline';
 
 export type LanguageServiceStatusValue = {
   state: LanguageServiceState;
   retryable: boolean;
+  position?: number;
+  estimateSeconds?: number;
 };
 
 export type WebSocketLike = Pick<

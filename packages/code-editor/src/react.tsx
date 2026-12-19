@@ -125,7 +125,12 @@ const labels: Record<LanguageServiceStatusValue['state'], string> = {
   unsupported: '이 실행 환경의 코드 도우미는 아직 준비되지 않았습니다.',
   denied: '코드 도우미 이용 권한을 확인할 수 없습니다. 편집 내용은 유지됩니다.',
   oversized: '분석 한도를 넘어 코드 도우미를 잠시 껐습니다. 원본 코드는 유지됩니다.',
-  idle: '입력하면 코드 도우미를 다시 연결합니다.',
+  queued: '코드 도우미 연결 대기',
+  reclaimed: '다른 사용자의 연결을 위해 유휴 세션을 해제했습니다. 입력하면 다시 연결합니다.',
+  expired: '세션 시간이 만료됐습니다. 입력하면 다시 연결합니다.',
+  queueTimeout: '코드 도우미 연결 대기 시간이 지났습니다.',
+  accountCapacity: '계정의 연결 한도에 도달했습니다. 다른 편집기를 닫고 다시 연결하세요.',
+  idle: '입력이 없어 연결을 해제했습니다. 입력하면 다시 연결합니다.',
   offline: '오프라인입니다. 작성 중인 코드는 유지됩니다.',
 };
 
@@ -133,9 +138,13 @@ export function LanguageServiceStatus({ status, onRetry }: { status?: LanguageSe
   if (!status) return null;
   return <div role="status" aria-live="polite" data-language-service-state={status.state}
     style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '8px 12px', color: '#a5b4cf', fontSize: 12, lineHeight: 1.5 }}>
-    <span>{labels[status.state]}</span>
+    <span>{labels[status.state]}{status.state === 'queued' && (
+      <> {status.position}번째 · {status.estimateSeconds == null ? '예상 시간 계산 중'
+        : '예상 약 ' + (status.estimateSeconds >= 60 ? Math.floor(status.estimateSeconds / 60) + '분 ' : '')
+          + (status.estimateSeconds % 60 ? (status.estimateSeconds % 60) + '초' : '')}</>
+    )}</span>
     {status.retryable && onRetry && <button type="button" onClick={onRetry}
-      style={{ color: '#c4b5fd', background: 'transparent', border: 0, padding: '2px 0', font: 'inherit', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 3 }}>다시 연결</button>}
+      style={{ color: '#c4b5fd', background: '#312e54', border: '1px solid #655f91', borderRadius: 6, padding: '6px 12px', font: 'inherit', cursor: 'pointer' }}>다시 연결</button>}
   </div>;
 }
 

@@ -90,6 +90,7 @@ export class LanguageServiceConnection {
   private renewing = false;
   private initializing = false;
   private resumeOnEdit = false;
+  private queued = false;
 
   constructor(
     readonly model: SourceModel,
@@ -140,7 +141,7 @@ export class LanguageServiceConnection {
       const socket = (this.options.createWebSocket ?? ((url) => new WebSocket(url)))(websocketAddress(session.webSocketUrl));
       this.socket = socket;
       const current = () => !this.disposed && generation === this.generation && this.socket === socket;
-      socket.addEventListener('open', () => { if (current()) this.send({ type: 'authenticate', ticket: session.ticket }); });
+      socket.addEventListener('open', () => { if (current()) this.send({ type: 'authenticate', ticket: session.ticket, queue: true }); });
       socket.addEventListener('message', (event) => { if (current()) this.message((event as MessageEvent).data); });
       socket.addEventListener('error', () => { if (current()) this.failed('unavailable', true); });
       socket.addEventListener('close', (event) => {
@@ -162,7 +163,30 @@ export class LanguageServiceConnection {
     let message: unknown;
     try { message = JSON.parse(raw); } catch { this.failed('unavailable'); return; }
     if (!record(message)) return;
-    if (message.type === 'ready') { void this.initialize(message); return; }
+    if (message.type === 'queued') {
+      if (!this.session || this.ready || this.initializing || message.sessionId !== this.session.sessionId ||
+          typeof message.position !== 'number' || !Number.isSafeInteger(message.position) || message.position < 1) {
+        this.failed('unavailable'); return;
+      }
+      if (!this.queued) {
+        clearTimeout(this.connectTimer);
+        this.queued = true;
+        this.scheduleRenew(message);
+        if (!this.queued) return;
+      }
+      this.status({ state: 'queued', retryable: false, position: message.position,
+        estimateSeconds: typeof message.estimateSeconds === 'number' && Number.isSafeInteger(message.estimateSeconds) &&
+          message.estimateSeconds >= 0 ? message.estimateSeconds : undefined });
+      return;
+    }
+    if (message.type === 'ready') {
+      if (this.queued) {
+        this.queued = false;
+        this.report('connecting');
+        this.connectTimer = setTimeout(() => this.failed('unavailable', true), this.options.connectTimeoutMs ?? 65_000);
+      }
+      void this.initialize(message); return;
+    }
     if (message.type === 'renewed') {
       if (message.sessionId !== this.session?.sessionId || !this.renewing) { this.failed('denied'); return; }
       this.renewing = false; this.scheduleRenew(message); return;
@@ -170,8 +194,16 @@ export class LanguageServiceConnection {
     if (message.type === 'error') { this.failed('unavailable'); return; }
     if (message.type === 'unavailable') {
       const reason = message.reason;
-      this.failed(reason === 'idle' || reason === 'authorization_expired' ? 'idle' : reason === 'profile_unavailable' ? 'unsupported' : 'unavailable');
-      this.resumeOnEdit = reason === 'idle' || reason === 'authorization_expired';
+      switch (reason) {
+        case 'reclaimed': this.failed('reclaimed'); break;
+        case 'session_expired': this.failed('expired'); break;
+        case 'queue_timeout': this.failed('queueTimeout'); break;
+        case 'account_capacity': this.failed('accountCapacity'); break;
+        case 'authorization_expired':
+        case 'idle': this.failed('idle'); break;
+        case 'profile_unavailable': this.failed('unsupported'); break;
+        default: this.failed('unavailable');
+      }
       return;
     }
     if (message.jsonrpc !== '2.0') return;
@@ -363,7 +395,7 @@ export class LanguageServiceConnection {
     clearTimeout(this.diagnosticTimer); this.pullDiagnostics = false; this.diagnosticRunning = false;
     clearTimeout(this.changeTimer); clearTimeout(this.renewTimer); clearTimeout(this.leaseTimer); clearTimeout(this.connectTimer);
     clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined;
-    this.ready = false; this.documentVersion = 0; this.changes = []; this.renewing = false; this.initializing = false;
+    this.queued = false; this.ready = false; this.documentVersion = 0; this.changes = []; this.renewing = false; this.initializing = false;
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.cancel?.dispose(); pending.resolve(undefined); }
     this.pending.clear();
     const socket = this.socket; this.socket = undefined;
@@ -373,8 +405,9 @@ export class LanguageServiceConnection {
 
   private failed(state: LanguageServiceStatusValue['state'], reconnect = false) {
     if (this.disposed) return;
-    this.close(); this.report(state, reconnect || state === 'offline' || state === 'idle' || state === 'unavailable');
-    this.resumeOnEdit = state === 'oversized' || state === 'offline' || state === 'idle';
+    this.close();
+    this.resumeOnEdit = ['oversized', 'offline', 'idle', 'reclaimed', 'expired'].includes(state);
+    this.report(state, reconnect || this.resumeOnEdit || ['unavailable', 'queueTimeout', 'accountCapacity'].includes(state));
     if (reconnect && this.attempts < 3 && !this.reconnectTimer && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
       this.attempts += 1;
       this.reconnectTimer = setTimeout(() => { this.reconnectTimer = undefined; this.connect(); }, (this.options.reconnectDelayMs ?? 1500) * this.attempts);
