@@ -145,12 +145,20 @@ def test_dead_analyzer_reports_service_failure_and_releases_only_confirmed_reser
             assert len(app.state.runtime.engines) == 1
 
 
+def wait_for_disconnect(client):
+    deadline = time.monotonic() + 2
+    while client.get("/health").json()["activeSessions"]:
+        assert time.monotonic() < deadline
+        time.sleep(.01)
+
+
 def test_replay_is_rejected_after_disconnect_without_allocating_a_second_engine(tmp_path):
     app = create_app(settings(tmp_path), runtime_factory=FakeRuntime, wall_clock=lambda: NOW)
     signed = token()
     with TestClient(app) as client:
         with client.websocket_connect("/lsp/ws", headers={"Origin": ORIGIN}) as websocket:
             assert auth(websocket, signed)["type"] == "ready"
+        wait_for_disconnect(client)
         with client.websocket_connect("/lsp/ws", headers={"Origin": ORIGIN}) as websocket:
             assert auth(websocket, signed) == {"type": "unavailable", "reason": "ticket_reused"}
         assert len(app.state.runtime.engines) == 1
@@ -165,6 +173,7 @@ def test_account_admission_is_reserved_before_spawn_and_released_on_disconnect(t
             with client.websocket_connect("/lsp/ws", headers={"Origin": ORIGIN}) as websocket:
                 assert auth(websocket, second) == {"type": "unavailable", "reason": "capacity"}
             assert len(app.state.runtime.engines) == 1
+        wait_for_disconnect(client)
         with client.websocket_connect("/lsp/ws", headers={"Origin": ORIGIN}) as websocket:
             assert auth(websocket, second)["type"] == "ready"
 

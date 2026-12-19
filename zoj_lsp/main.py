@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 from uuid import uuid4
 
+from anyio import CancelScope
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -324,20 +325,21 @@ def create_app(settings=None, *, runtime_factory=None, wall_clock=time.time, mon
         except (RuntimeUnavailable, asyncio.TimeoutError, OSError, RuntimeError):
             await unavailable("analysis_unavailable", 1011)
         finally:
-            for task in tasks:
-                task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
-            if engine is not None:
-                try:
-                    clean = await engine.close()
-                except Exception:
-                    clean = False
-                engines.discard(engine)
-            if lease is not None:
-                await admission.release(lease, clean)
-            connections.discard(websocket)
-            pending_auth.discard(websocket)
+            with CancelScope(shield=True):
+                for task in tasks:
+                    task.cancel()
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                if engine is not None:
+                    try:
+                        clean = await engine.close()
+                    except Exception:
+                        clean = False
+                    engines.discard(engine)
+                if lease is not None:
+                    await admission.release(lease, clean)
+                connections.discard(websocket)
+                pending_auth.discard(websocket)
             with suppress(Exception):
                 await websocket.close(code=1000)
 
