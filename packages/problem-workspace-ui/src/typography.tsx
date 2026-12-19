@@ -108,7 +108,7 @@ export function WorkspaceFontSizeControl({
   label = configuration[target].label,
   className = '',
   disabled = false,
-  showReset = true,
+  showReset = target !== 'editor',
   SelectComponent = 'select',
 }: {
   target: WorkspaceFontTarget;

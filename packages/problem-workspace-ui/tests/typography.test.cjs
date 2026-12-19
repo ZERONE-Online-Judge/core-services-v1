@@ -106,7 +106,8 @@ test('each preference restores for another problem and resets without changing t
   assert.equal(select('statement').value, '');
   assert.equal(scope().hasAttribute('data-custom-font'), false);
   assert.equal(select('editor').value, '18');
-  await act(() => document.querySelector('[aria-label="코드 글자 크기 기본값으로"]').click());
+  assert.equal(document.querySelector('[aria-label="코드 글자 크기 기본값으로"]'), null);
+  await choose('editor', 14);
   assert.equal(select('editor').value, '14');
 });
 
@@ -265,13 +266,14 @@ test('account preferences take precedence and never write to device storage', as
   assert.equal(JSON.stringify(window.localStorage), previous);
 });
 
-test('compact controls list the measured size once and omit only their own reset', async () => {
+test('compact statement and default editor controls show sizes without reset buttons', async () => {
   await act(() => root.render(h(StatementFontSizeProvider, null,
     h(WorkspaceFontSizeControl, { target: 'statement', showReset: false }),
     h(WorkspaceFontSizeControl, { target: 'editor' }),
     h(StatementFontScope, null, h('div', { className: 'zoj-statement', style: { fontSize: '16px' } })))));
   assert.equal(document.querySelector('[aria-label="지문 글자 크기 기본값으로"]'), null);
-  assert.ok(document.querySelector('[aria-label="코드 글자 크기 기본값으로"]'));
+  assert.equal(document.querySelector('[aria-label="코드 글자 크기 기본값으로"]'), null);
+  assert.equal(select('editor').selectedOptions[0].label, '14px');
   assert.equal(select('statement').value, '16');
   assert.equal([...select('statement').options].filter(o => o.label === '16px').length, 1);
   await choose('statement', 21);
