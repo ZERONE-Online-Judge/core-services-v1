@@ -96,7 +96,7 @@ class Snapshot(Strict):
     resources: list[Resource] = Field(min_length=1, max_length=100)
 
 
-def assignment_from_snapshot(source, expected_id, put_artifact, *, metadata=None):
+def assignment_from_snapshot(source, expected_id, put_artifact, *, metadata=None, resolve_cached=None):
     source.seek(0, 2)
     size = source.tell()
     if size > MAX_CONTENT:
@@ -139,10 +139,19 @@ def assignment_from_snapshot(source, expected_id, put_artifact, *, metadata=None
                 raise ValueError("Reference output requires bounded cases with full results")
             tests = {value for case in snapshot.testcases for value in (case.input_sha, case.answer_sha)}
             hashes = tests | {snapshot.source.sha256, *(item.sha256 for item in snapshot.resources)}
-            if names != {"manifest.json", *("blobs/" + sha for sha in hashes)}:
+            expected = {"manifest.json", *("blobs/" + sha for sha in hashes)}
+            if names - expected or "blobs/" + snapshot.source.sha256 not in names or len(expected) > MAX_ENTRIES:
                 raise ValueError("Snapshot files do not match its manifest")
+            omitted = {name[6:] for name in expected - names}
+            if omitted:
+                if resolve_cached is None:
+                    raise ValueError("Snapshot files do not match its manifest")
+                sizes = resolve_cached(omitted)
+                if (set(sizes) != omitted or any(not 0 <= n <= MAX_DATA_FILE for n in sizes.values())
+                        or sum(sizes.values()) + sum(entry.file_size for entry in entries) > MAX_CONTENT):
+                    raise ValueError("Invalid referenced snapshot files")
             code = ""
-            for sha in sorted(hashes):
+            for sha in sorted(hashes - omitted):
                 entry = archive.getinfo("blobs/" + sha)
                 limit = MAX_SOURCE if sha == snapshot.source.sha256 else MAX_DATA_FILE
                 if entry.file_size > limit:

@@ -71,6 +71,10 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class ArtifactLookup(StrictModel):
+    hashes: list[Annotated[str, Field(pattern=DIGEST_PATTERN)]] = Field(min_length=1, max_length=2102)
+
+
 class JobSubmission(StrictModel):
     id: str = Field(pattern=NAME_PATTERN)
     assignment: dict
@@ -352,10 +356,13 @@ def create_app(settings: Settings | None = None):
         await asyncio.to_thread(store.initialize)
 
         async def maintain():
+            delay = 60
             while True:
-                await asyncio.sleep(60)
+                await asyncio.sleep(delay)
+                delay = 60
                 try:
-                    await asyncio.to_thread(store.maintenance)
+                    if await asyncio.to_thread(store.maintenance):
+                        delay = 3
                 except (OSError, sqlite3.Error):
                     LOGGER.warning("Judge retention maintenance is unavailable")
 
@@ -453,14 +460,14 @@ def create_app(settings: Settings | None = None):
         return envelope(store.status(service, job_id))
 
     @app.post('/api/judge/v1/{service}/prepared',status_code=202)
-    async def warm_prepared(service: Service,request: Request):
+    async def warm_prepared(service: Service,request: Request,distribute: bool=True):
         client(request,service)
         try:
             value=JobSubmission.model_validate(validate_json(await read_bytes(request,settings.max_assignment_bytes)))
         except (ValueError,ValidationError):
             raise JudgeError(422,'invalid_assignment') from None
         assignment_artifacts(service,value,settings)
-        return envelope(await asyncio.to_thread(store.prepared.warm,service,value.assignment))
+        return envelope(await asyncio.to_thread(store.prepared.warm,service,value.assignment,distribute=distribute))
 
     @app.get('/api/judge/v1/{service}/prepared/{key}')
     def prepared_status(service: Service,key: Digest,request: Request):
@@ -508,6 +515,17 @@ def create_app(settings: Settings | None = None):
         client(request, service)
         return envelope(store.queue_status(service))
 
+    @app.post("/api/judge/v1/{service}/artifacts/lookup")
+    async def lookup_artifacts(service: Service, request: Request):
+        client(request, service)
+        async with prepare_limit[service]:
+            try:
+                data = ArtifactLookup.model_validate_json(await read_bytes(request, 160 * 1024))
+            except ValidationError:
+                raise JudgeError(422, "invalid_artifact_list") from None
+            found = await asyncio.to_thread(store.cached_artifacts, service, data.hashes)
+            return envelope({"present": sorted(found), "snapshot_refs": service == "problems"})
+
     @app.put("/api/judge/v1/{service}/artifacts/{checksum}")
     async def upload_artifact(service: Service, checksum: Digest, request: Request):
         client(request, service)
@@ -532,6 +550,14 @@ def create_app(settings: Settings | None = None):
 
         actor_reference = reference_from_headers(service, request.headers)
 
+        compact = service == "problems" and request.headers.get("X-ZOJ-Snapshot-Refs") == "1"
+
+        def resolve_cached(hashes):
+            present = store.cached_artifacts(service, hashes)
+            if len(present) != len(hashes):
+                raise JudgeError(409, "artifact_missing")
+            return present
+
         def create_snapshot(path):
             cancelled = store.cancellation_status(service, job_id)
             if cancelled:
@@ -553,7 +579,10 @@ def create_app(settings: Settings | None = None):
             try:
                 with path.open("rb") as source:
                     metadata = {}
-                    assignment, required = assignment_from_snapshot(source, job_id, put_artifact, metadata=metadata)
+                    assignment, required = assignment_from_snapshot(
+                        source, job_id, put_artifact, metadata=metadata,
+                        resolve_cached=resolve_cached if compact else None,
+                    )
                 value = JobSubmission(id=job_id, assignment=assignment, required_capabilities=required)
             except (BadZipFile, ValueError, UnicodeError, RecursionError):
                 raise JudgeError(422, "invalid_snapshot") from None

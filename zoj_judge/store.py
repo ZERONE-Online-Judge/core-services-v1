@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import median
 from uuid import uuid4
 
-from . import diagnostics, history
+from . import diagnostics, history, storage
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
 from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, assert_assignment_profile
@@ -213,6 +213,7 @@ class Store:
         self.settings = settings
         from .prepared import Prepared
         self.prepared = Prepared(self)
+        self._audit_due = time.monotonic() + 3600
 
     @contextmanager
     def connect(self, *, write=False):
@@ -240,7 +241,7 @@ class Store:
             (self.settings.artifact_dir / folder).mkdir(mode=0o700, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA + ACTOR_SCHEMA + history.SCHEMA + diagnostics.SCHEMA)
+            db.executescript(SCHEMA + storage.SCHEMA + ACTOR_SCHEMA + history.SCHEMA + diagnostics.SCHEMA)
             db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
                           SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
@@ -261,6 +262,8 @@ class Store:
             for column in ("catalog_id", "catalog_digest", "runtime_profile_id"):
                 if column not in job_columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+        storage.reconcile(self, initialize=True)
+        storage.retire(self)
         self.prepared.initialize()
 
     def node(self, db, node_id, secret):
@@ -331,14 +334,46 @@ class Store:
         if not entry or not self.artifact_path(service, checksum).is_file():
             raise JudgeError(404, "artifact_not_available")
 
+    def cached_artifacts(self, service, hashes):
+        """Return only registered, intact-length files belonging to this service."""
+        hashes = sorted(set(hashes))
+        if not hashes:
+            return {}
+        with self.connect() as db:
+            rows = db.execute("""SELECT hash,size,updated_at FROM artifacts WHERE service=?
+                AND hash IN (SELECT value FROM json_each(?))""", (service, dump(hashes))).fetchall()
+        present = {}
+        now = time.time()
+        stale = []
+        for checksum, size, updated_at in rows:
+            try:
+                if self.artifact_path(service, checksum).stat().st_size != size:
+                    continue
+            except FileNotFoundError:
+                continue
+            present[checksum] = size
+            if updated_at < now - min(3600, self.settings.artifact_retention_seconds // 2):
+                stale.append(checksum)
+        if stale:
+            with self.connect(write=True) as db:
+                db.execute("""UPDATE artifacts SET updated_at=? WHERE service=?
+                    AND hash IN (SELECT value FROM json_each(?)) AND updated_at<?""",
+                    (now, service, dump(stale), now))
+        return present
+
     def store_artifact(self, service, checksum, source: Path, size):
         with self.connect(write=True) as db:
             entry = db.execute("SELECT size FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
             if not entry:
-                used = db.execute("SELECT COALESCE(SUM(size),0) FROM artifacts WHERE service=?", (service,)).fetchone()[0]
+                used = db.execute("SELECT artifacts FROM judge_usage WHERE service=?", (service,)).fetchone()[0]
                 if used + size > self.settings.artifact_capacity(service):
                     raise JudgeError(507, "artifact_quota_exceeded")
-            if not entry or not self.artifact_path(service, checksum).is_file():
+            target = self.artifact_path(service, checksum)
+            if entry and entry['size'] != size:
+                raise JudgeError(409, "artifact_size_conflict")
+            if not entry or not target.is_file() or target.stat().st_size != size:
+                if not storage.headroom(self.settings.artifact_dir):
+                    raise JudgeError(507, "artifact_storage_low")
                 os.replace(source, self.artifact_path(service, checksum))
             db.execute("""
                 INSERT INTO artifacts(service, hash, size, updated_at) VALUES(?,?,?,?)
@@ -656,7 +691,7 @@ class Store:
             result_file = None
             if raw_file is not None:
                 result_file = core_id + "-" + fingerprint + ".json"
-                used = db.execute("SELECT COALESCE(SUM(result_size),0) FROM jobs WHERE service=?", (row["service"],)).fetchone()[0]
+                used = db.execute("SELECT results FROM judge_usage WHERE service=?", (row["service"],)).fetchone()[0]
                 if used + raw_size > self.settings.artifact_capacity(row["service"]):
                     raise JudgeError(507, "result_quota_exceeded")
                 os.replace(raw_file, self.settings.artifact_dir / "results" / result_file)
@@ -931,6 +966,9 @@ class Store:
     def maintenance(self):
         now = time.time()
         retired = []
+        if time.monotonic() >= self._audit_due:
+            storage.reconcile(self)
+            self._audit_due = time.monotonic() + 3600
         with self.connect(write=True) as db:
             self.recover(db, now)
             self.prepared.expire(db,now)
@@ -940,19 +978,18 @@ class Store:
             db.executemany("DELETE FROM jobs WHERE core_id=?", [(row["core_id"],) for row in jobs])
             retired += [self.settings.artifact_dir / "results" / row["result_file"] for row in jobs if row["result_file"]]
             artifacts = db.execute("""
-                SELECT service,hash FROM artifacts WHERE updated_at < ? AND NOT EXISTS (
+                SELECT service,hash FROM artifacts INDEXED BY judge_expiry WHERE updated_at < ? AND NOT EXISTS (
                    SELECT 1 FROM job_artifacts WHERE service=artifacts.service AND hash=artifacts.hash
                 )
             """+self.prepared.retain_sql()+" LIMIT 500", (now - self.settings.artifact_retention_seconds,)).fetchall()
-            for row in artifacts:
-                path = self.artifact_path(row["service"], row["hash"])
-                if path.is_file():
-                    quarantine = self.settings.artifact_dir / "incoming" / uuid4().hex
-                    os.replace(path, quarantine)
-                    retired.append(quarantine)
-                db.execute("DELETE FROM artifacts WHERE service=? AND hash=?", (row["service"], row["hash"]))
+            db.executemany("DELETE FROM artifacts WHERE service=? AND hash=?", artifacts)
+        more = storage.retire(self)
         for path in retired:
             path.unlink(missing_ok=True)
         for path in (self.settings.artifact_dir / "incoming").iterdir():
-            if path.stat().st_mtime < now - self.settings.artifact_retention_seconds:
-                path.unlink(missing_ok=True)
+            try:
+                if path.stat().st_mtime < now - self.settings.artifact_retention_seconds:
+                    path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
+        return more or len(jobs) == 500 or len(artifacts) == 500

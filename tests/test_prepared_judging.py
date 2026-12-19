@@ -444,3 +444,123 @@ def test_cache_uses_current_content_and_keeps_active_assignment(prepared, servic
     fresh = store.prepared.warm(service, modified)
     assert fresh["key"] != different["key"] and fresh["checker_state"] == "pending"
     assert store.artifact_path(service, previous).is_file()
+
+
+def test_problem_warm_is_on_demand_even_for_old_proactive_rows(prepared):
+    client, store, pump = prepared
+    value = payload(client, "problems")
+    state = store.prepared.warm("problems", value)
+    with store.connect(write=True) as db:
+        assert db.execute("SELECT proactive FROM prepared_bundles").fetchone()[0] == 0
+        db.execute("UPDATE prepared_bundles SET proactive=1")
+    node = register(client, slots=1, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client, build, result_archive(value)).status_code == 200
+    pump()
+    assert not claim(client, node)
+    assert submit(client, "problems", "on-demand", value).status_code == 202
+    [job] = claim(client, node)
+    assert job["disk_bundle"]["size"] > 0
+    assert job["compiled_checker"]["key"] == state["checker_key"]
+    assert final(client, job).status_code == 200
+    assert not claim(client, node)
+
+
+def test_contest_prewarm_coalesces_pending_downloads_and_respects_overrides(prepared):
+    client, store, pump = prepared
+    value = payload(client, "contest")
+    store.prepared.warm("contest", value)
+    node = register(client, slots=1, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client, build, result_archive(value)).status_code == 200
+    pump()
+    with store.connect(write=True) as db:
+        row = db.execute("SELECT * FROM prepared_bundles").fetchone()
+        store.prepared.distribute(db, dict(value), row["hash"], row["size"])
+        assert db.execute("SELECT COUNT(*) FROM prepared_targets").fetchone()[0] == 1
+        db.execute("UPDATE nodes SET services_override='[\"problems\"]'")
+        store.prepared.distribute(db, dict(value), "0"*64, row["size"])
+        assert db.execute("SELECT COUNT(*) FROM prepared_targets").fetchone()[0] == 1
+
+
+def test_missing_blobs_require_opt_in_and_same_service_and_keep_job_identity(prepared):
+    from test_reference_batch_snapshot import snapshot
+    client, store, _ = prepared
+    full = snapshot(60, False, False)
+    slim = io.BytesIO()
+    ids = []
+    with zipfile.ZipFile(full) as z, zipfile.ZipFile(slim, "w") as out:
+        for name in z.namelist():
+            if name == "manifest.json" or z.read(name) == b'int main(){}':
+                out.writestr(name, z.read(name))
+            else:
+                ids.append(blob(client, "editor", z.read(name)))
+    def probe(service, items):
+        return client.post(f"{PREFIX}/{service}/artifacts/lookup", json={"hashes": items}, headers=headers(service))
+    assert probe("editor", ids).json()["data"]["present"] == sorted(ids)
+    assert probe("problems", ids).json()["data"]["present"] == []
+    assert probe("problems", ["bad"]).status_code == 422
+    assert probe("problems", [ids[0]] * 2103).status_code == 422
+    url = PREFIX + "/problems/snapshots/" + "a"*32
+    option = {**headers("problems"), "X-ZOJ-Snapshot-Refs": "1"}
+    assert client.post(url, content=slim.getvalue(), headers=headers("problems")).status_code == 422
+    assert client.post(url, content=slim.getvalue(), headers=option).status_code == 409
+    with zipfile.ZipFile(full) as z:
+        for sha in ids:
+            blob(client, "problems", z.read("blobs/" + sha))
+    assert probe("problems", ids*2).json()["data"]["present"] == sorted(ids)
+    assert client.post(url, content=slim.getvalue(), headers=option).status_code == 202
+    assert client.post(url, content=full.getvalue(), headers=headers("problems")).status_code == 202
+    with store.connect() as db:
+        assert db.execute("SELECT count(*) FROM jobs WHERE kind='judge'").fetchone()[0] == 1
+
+
+def test_quota_rollback_restart_expiration_and_reupload(prepared):
+    from zoj_judge import storage
+    client, store, _ = prepared
+    sha = blob(client, "problems", b"new")
+    blob(client, "problems", b"new")
+    def used():
+        with store.connect() as db:
+            return db.execute("SELECT artifacts FROM judge_usage WHERE service='problems'").fetchone()[0]
+    assert used() == 3
+    with pytest.raises(ValueError), store.connect(write=True) as db:
+        db.execute("DELETE FROM artifacts")
+        raise ValueError()
+    assert used() == 3
+    with store.connect(write=True) as db:
+        db.execute("DELETE FROM artifacts")
+    assert used() == 0
+    blob(client, "problems", b"new")
+    store.initialize()
+    assert used() == 3 and store.artifact_path("problems", sha).read_bytes() == b"new"
+    with store.connect(write=True) as db:
+        db.executemany("INSERT INTO artifacts VALUES('problems',?,1,0)", [(f"{n:064x}",) for n in range(10000)])
+        db.execute("UPDATE judge_usage SET artifacts=0")
+    assert storage.reconcile(store)
+    assert used() == 10003
+    for _ in range(20):
+        assert store.maintenance()
+    assert not store.maintenance()
+    assert not storage.reconcile(store)
+    assert used() == 3
+
+
+def test_scheduled_prewarm_promotes_ready_bundle_only_once(prepared):
+    client,store,pump=prepared
+    value = payload(client, "contest")
+    store.prepared.warm("contest",value,distribute=False)
+    node = register(client, slots=1, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client,build,result_archive(value)).status_code==200
+    pump()
+    assert not claim(client,node)
+    for _ in range(2):
+        assert store.prepared.warm("contest",value)["state"]=="ready"
+    [warm] = claim(client,node)
+    assert warm["task_type"] == BUNDLE_PROTOCOL
+    response=client.post(f"{AGENT}/prepared-bundles/{warm['judge_job_id']}/result",
+                         json={"node_secret":NODE_SECRET,"lease_token":warm["lease_token"],"ready":True})
+    assert response.status_code==200
+    store.prepared.warm("contest",value)
+    assert not claim(client,node)
