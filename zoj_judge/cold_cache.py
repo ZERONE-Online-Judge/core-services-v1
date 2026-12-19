@@ -19,7 +19,7 @@ import zipfile
 
 from zoj_judge_formats.catalog import CATALOG_DIGEST
 from zoj_judge_formats.prepared import BUNDLE_FORMAT
-from . import storage
+from . import cache_timing, storage
 
 promotion_locks = [threading.Lock() for _ in range(16)]
 
@@ -207,15 +207,15 @@ def maintain(store):
                 store.prepared.demote(db, service, h)
 
 
-def promote(store, service, hashes, *, exact=None):
+def promote(store, service, hashes, *, exact=None, job_id=None):
     """A bridge failure is a cache miss. Service uploads remain available."""
     try:
-        _promote(store, service, hashes, exact)
+        _promote(store, service, hashes, exact, job_id)
     except OSError:
         logging.getLogger(__name__).warning("HDD promotion deferred")
 
 
-def _promote(store, service, hashes, exact):
+def _promote(store, service, hashes, exact, job_id):
     from .store import JudgeError
     if not (hashes or exact) or not status(store):
         return
@@ -230,6 +230,7 @@ def _promote(store, service, hashes, exact):
         if not archived(store, service, h):
             continue
         # A lookup with common blobs must not warm an arbitrary number of packages.
+        start = time.time()
         with promotion_locks[int(h[:2], 16) % len(promotion_locks)]:
             with store.connect() as db:
                 row = db.execute("""SELECT key,size FROM prepared_cold WHERE service=? AND hash=? LIMIT 1""",
@@ -243,6 +244,7 @@ def _promote(store, service, hashes, exact):
             if not sizes or (not exact and not wanted.intersection(sizes)):
                 continue
             if active and storage.verified(store, service, h, row["size"]):
+                cache_timing.record_lookup(store, service, job_id, start, time.time(), "wait", 0)
                 return
             manifest = {"files": sorted(sizes), "sizes": sizes,
                         "catalog_digest": CATALOG_DIGEST, "format": BUNDLE_FORMAT}
@@ -257,14 +259,18 @@ def _promote(store, service, hashes, exact):
             with tempfile.NamedTemporaryFile(dir=store.settings.artifact_dir / "incoming",
                                              prefix="prepared-bundle-", delete=False) as tmp:
                 path = Path(tmp.name)
+            outcome = "failed"
             try:
                 if not restore(store, service, row["key"], manifest, path):
                     return
                 store.store_artifact(service, h, path, row["size"], bundle=True, activate=activate)
+                outcome = "restored"
             except (ValueError, JudgeError):
                 return
             finally:
                 path.unlink(missing_ok=True)
+                cache_timing.record_lookup(store, service, job_id, start, time.time(), outcome,
+                                           row["size"] if outcome == "restored" else 0)
             return
 
 

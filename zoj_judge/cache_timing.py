@@ -48,3 +48,36 @@ for table, pending, match in (
             (SELECT core_id FROM judge_cache_gate WHERE {match} AND NOT blocked);
     END;
     """
+
+# Artifact lookups can precede job creation. Correlate by the producer's
+# immutable operation ID, never by time proximity or a shared blob hash.
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS judge_restores (
+    service TEXT NOT NULL, job_id TEXT NOT NULL, started_at REAL NOT NULL,
+    finished_at REAL NOT NULL, outcome TEXT NOT NULL, size INTEGER NOT NULL,
+    PRIMARY KEY(service,job_id,started_at)
+);
+CREATE INDEX IF NOT EXISTS judge_restore_expiry ON judge_restores(finished_at);
+CREATE TRIGGER IF NOT EXISTS judge_restore_delete AFTER DELETE ON jobs BEGIN
+    DELETE FROM judge_restores WHERE service=OLD.service AND job_id=OLD.id;
+END;
+"""
+
+
+def record_lookup(store, service, job_id, start, end, outcome, size):
+    if not job_id:
+        return
+    with store.connect(write=True) as db:
+        db.execute("""INSERT OR IGNORE INTO judge_restores
+            SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE service=? AND id=?)""",
+            (service, job_id, start, end, outcome, size, service, job_id))
+
+
+def record_build(db, service, key, start, end, size):
+    # A later submission waiting on the same producer gets only its own wait.
+    db.execute("""INSERT OR IGNORE INTO judge_restores
+        SELECT j.service,j.id,MAX(j.created_at,?),?,CASE WHEN j.created_at>? THEN 'wait' ELSE 'restored' END,?
+        FROM prepared_dependencies d JOIN jobs j USING(core_id)
+        JOIN judge_cache_wait w USING(core_id)
+        WHERE d.service=? AND d.bundle_key=? AND w.finished_at IS NULL AND j.created_at<=?""",
+        (start, end, start, size, service, key, end))

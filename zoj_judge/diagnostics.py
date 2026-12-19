@@ -56,7 +56,9 @@ BUNDLE_CODES = {
 
 def classify(message):
     text = message[:4096] if isinstance(message, str) else ""
-    if text.startswith("checker compile failed:"):
+    if text == "Core checker unavailable":
+        return {"code": "core_checker_unavailable"}
+    if text == "checker compile failed" or text.startswith("checker compile failed:"):
         return {"code": "checker_compile_failed"}
     if re.match(r"checker execution failed on testcase [0-9]+:", text):
         return {"code": "checker_execution_failed"}

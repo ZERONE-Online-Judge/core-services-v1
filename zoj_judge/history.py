@@ -103,7 +103,7 @@ def contest_metadata(problem):
     return labels
 
 
-def remember(db, uid, assignment, solution_name, *, service=None):
+def remember(db, uid, assignment, solution_name, *, service=None, problem_label=None):
     # Assignment and progress evidence are deliberately discarded on completion.
     info = {}
     problem = assignment.get("problem")
@@ -116,6 +116,15 @@ def remember(db, uid, assignment, solution_name, *, service=None):
             r"[A-Za-z0-9_.:-]{1,80}", str(identifier)
         ):
             info["problem_id"] = str(identifier)
+        if service == "problems":
+            if not problem_label and "problem_id" in info:
+                problem_label = db.execute("""SELECT l.reference,l.title FROM prepared_labels l
+                    JOIN prepared_bundles b ON b.service=l.service AND b.key=l.key
+                    WHERE l.service='problems' AND l.project=? AND l.title!=''
+                    ORDER BY b.updated_at DESC LIMIT 1""", (info["problem_id"],)).fetchone()
+            if problem_label:
+                info["problem_code"] = str(problem_label[0])
+                info["problem_title"] = " ".join(problem_label[1].split())[:255]
         if len(limits) == 2:
             try:
                 language = assignment["submission"]["language"]

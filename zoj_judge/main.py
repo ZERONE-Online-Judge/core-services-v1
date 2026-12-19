@@ -381,13 +381,23 @@ def create_app(settings: Settings | None = None):
                     await asyncio.to_thread(store.prepared.pump)
                 except Exception:
                     LOGGER.exception('Prepared artifact worker is unavailable')
-        prepared_task = asyncio.create_task(prepare())
+        # Separate Core bundle I/O from both agent leases and compiler slots.
+        # Each pump reserves a different pending row under BEGIN IMMEDIATE.
+        prepared_tasks = [asyncio.create_task(prepare()) for _ in range(2)]
+        compiler = None
+        if settings.core_checker_slots:
+            from . import core_compiler
+            compiler = asyncio.create_task(core_compiler.run(store))
         try:
             yield
         finally:
-            prepared_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await prepared_task
+            if compiler:
+                compiler.cancel()
+                with suppress(asyncio.CancelledError):
+                    await compiler
+            for worker in prepared_tasks:
+                worker.cancel()
+            await asyncio.gather(*prepared_tasks, return_exceptions=True)
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -531,6 +541,10 @@ def create_app(settings: Settings | None = None):
         client(request, service)
         return envelope(store.queue_status(service))
 
+    def cache_operation(request):
+        value = request.headers.get("X-ZOJ-Judge-Job-Id", "")
+        return value if re.fullmatch(NAME_PATTERN, value) else None
+
     @app.post("/api/judge/v1/{service}/artifacts/lookup")
     async def lookup_artifacts(service: Service, request: Request):
         client(request, service)
@@ -539,7 +553,7 @@ def create_app(settings: Settings | None = None):
                 data = ArtifactLookup.model_validate_json(await read_bytes(request, 160 * 1024))
             except ValidationError:
                 raise JudgeError(422, "invalid_artifact_list") from None
-            found = await asyncio.to_thread(store.cached_artifacts, service, data.hashes)
+            found = await asyncio.to_thread(store.cached_artifacts, service, data.hashes, job_id=cache_operation(request))
             return envelope({"present": sorted(found), "snapshot_refs": service == "problems"})
 
     @app.put("/api/judge/v1/{service}/artifacts/{checksum}")
@@ -553,7 +567,7 @@ def create_app(settings: Settings | None = None):
     @app.head("/api/judge/v1/{service}/artifacts/{checksum}")
     def check_artifact(service: Service, checksum: Digest, request: Request):
         client(request, service)
-        store.artifact_exists(service, checksum)
+        store.artifact_exists(service, checksum, job_id=cache_operation(request))
         return Response(status_code=204)
 
     @app.post("/api/judge/v1/{service}/snapshots/{job_id}", status_code=202)
@@ -569,7 +583,7 @@ def create_app(settings: Settings | None = None):
         compact = service == "problems" and request.headers.get("X-ZOJ-Snapshot-Refs") == "1"
 
         def resolve_cached(hashes):
-            present = store.cached_artifacts(service, hashes)
+            present = store.cached_artifacts(service, hashes, job_id=job_id)
             if len(present) != len(hashes):
                 raise JudgeError(409, "artifact_missing")
             return present
@@ -599,6 +613,17 @@ def create_app(settings: Settings | None = None):
                         source, job_id, put_artifact, metadata=metadata,
                         resolve_cached=resolve_cached if compact else None,
                     )
+                if service == "problems":
+                    # Keep log labels out of agent payloads and submission fingerprints.
+                    number = request.headers.get("X-ZOJ-Problem-Number", "")
+                    title = request.headers.get("X-ZOJ-Problem-Title", "")
+                    if re.fullmatch(r"[1-9][0-9]{0,18}", number) and 0 < len(title) <= 1360:
+                        project = hashlib.sha256(f"problems:{number}".encode()).hexdigest()[:32]
+                        if project == assignment["problem"]["problem_id"]:
+                            with suppress(ValueError, UnicodeError):
+                                text = base64.b64decode(title, validate=True).decode("utf-8").strip()
+                                if text:
+                                    metadata["problem_label"] = (number, text[:255])
                 value = JobSubmission(id=job_id, assignment=assignment, required_capabilities=required)
             except (BadZipFile, ValueError, UnicodeError, RecursionError):
                 raise JudgeError(422, "invalid_snapshot") from None

@@ -12,7 +12,7 @@ from uuid import uuid4
 import zipfile
 
 from zoj_judge_formats.catalog import CATALOG_ID, CATALOG_DIGEST, CATALOG_CAPABILITY, runtime_profile_id
-from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECKER_FORMAT,
+from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, CHECKER_FORMAT,
     BUNDLE_FORMAT, MAX_MEMBER, MAX_CHECKER_BYTES, MAX_BUNDLE_BYTES, MAX_MANIFEST,
     MAX_ENTRIES, HASH, artifact_hash, canonical, identity, checker_spec, bundle_spec)
 from zoj_judge_formats.zip_safety import preflight_zip
@@ -89,13 +89,19 @@ class Prepared:
                 SELECT j.core_id,j.created_at FROM jobs j JOIN judge_cache_gate g ON g.core_id=j.core_id
                 WHERE j.status='waiting' AND j.first_assigned_at IS NULL AND g.blocked""")
             restore_bundle_evidence(db)
+            # Old versions fanned scheduled warm-ups out to every agent.
+            # Leave completed history and outstanding leases intact.
+            db.execute("""UPDATE jobs SET status='cancelled',finished_at=?,updated_at=?,assignment='{}'
+                WHERE kind='judge-disk-bundle-v1' AND status='waiting'""", (time.time(), time.time()))
+            db.execute("""DELETE FROM job_artifacts WHERE core_id IN
+                (SELECT core_id FROM jobs WHERE kind='judge-disk-bundle-v1' AND status='cancelled')""")
             # The Compose deployment has one coordinator. Its previous
             # producer has exited before this lifespan accepts requests.
             db.execute("UPDATE prepared_bundles SET state='pending' WHERE state='building'")
         for path in (self.store.settings.artifact_dir/'incoming').glob('prepared-bundle-*'):
             path.unlink(missing_ok=True)
 
-    def internal_job(self, db, service, assignment, capabilities, *, target=None):
+    def internal_job(self, db, service, assignment, capabilities):
         core_id = uuid4().hex
         now = time.time()
         job_id = 'zoj-internal-'+core_id
@@ -105,8 +111,6 @@ class Prepared:
             (core_id,service,job_id,identity(assignment),canonical(assignment),canonical(capabilities),'bulk',
              assignment['task_type'],CATALOG_ID,CATALOG_DIGEST,assignment['runtime_profile_id'],now,now))
         packed.pin(self.store, db, service, core_id, self.hashes(assignment))
-        if target:
-            db.execute('INSERT INTO prepared_targets(core_id,node_id) VALUES(?,?)', (core_id,target))
         return core_id
 
     @staticmethod
@@ -157,7 +161,7 @@ class Prepared:
                     'submission':{'submission_id':checker_key,'submission_kind':'checker_build',
                                   'language':spec['language'],'source_code':''}}
                 job = self.internal_job(db,service,build,[CATALOG_CAPABILITY,CHECKER_PROTOCOL])
-                if service == "contest":
+                if service in ("contest", "problems"):
                     history.remember(db, job, {"problem": assignment.get("problem")}, None, service=service)
                 db.execute('''INSERT INTO prepared_checkers(key,spec,service,job_id,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?)
                     ON CONFLICT(key) DO UPDATE SET spec=excluded.spec,service=excluded.service,job_id=excluded.job_id,
@@ -174,7 +178,7 @@ class Prepared:
         original['submission']={'submission_id':'prepared','submission_kind':'bundle_warm','language':'cpp17','source_code':''}
         original['runtime_profile_id']=runtime_profile_id('cpp17')
         key = identity(bundle_spec(original,checker_key))
-        # Only explicit Contest preparations distribute files ahead of use.
+        # Legacy distribute flag now prioritizes scheduled Core SSD preparation.
         # On-demand re-creation after eviction is not a new prewarm request.
         proactive = int(retry and distribute and service == "contest" and bool(original.get("testcases")))
         if self.hashes(original):
@@ -229,18 +233,6 @@ class Prepared:
                     cold_cache.pin(self.store,service,hot["hash"],hot["protected_until"])
             if title:
                 cache_inventory.label(db, service, key, title=title)
-            if service == 'contest' and key and distribute and assignment.get('testcases'):
-                # A scheduled contest may have a ready bundle from earlier authoring.
-                row = db.execute("""SELECT assignment,hash,size FROM prepared_bundles
-                    WHERE service='contest' AND key=? AND state='ready'""", (key,)).fetchone()
-                if row and self.store.artifact_path(service, row['hash']).is_file():
-                    cached = json.loads(row['assignment'])
-                    compiled = db.execute("SELECT hash,size FROM prepared_checkers WHERE key=? AND state='ready'",
-                                          (checker,)).fetchone()
-                    if compiled:
-                        cached['compiled_checker'] = {'key':checker, 'sha256':compiled['hash'],
-                            'size':compiled['size'], 'url':'artifact://'+compiled['hash']}
-                    self.distribute(db, cached, row['hash'], row['size'])
         return self.status(service,key,checker)
 
     def status(self, service, key, checker=None):
@@ -278,8 +270,13 @@ class Prepared:
 
     def complete_checker(self, core_id, secret, lease, *, path=None, size=None, checksum=None, error=None):
         from .store import JudgeError, digest, dump
+        def authorized(db):
+            if secret is None:
+                from .core_compiler import leased
+                return leased(db, core_id, lease)
+            return self.store.leased(db, core_id, secret, lease, finished=True)
         with self.store.connect() as db:
-            job=self.store.leased(db,core_id,secret,lease,finished=True)
+            job=authorized(db)
             if job['kind']!=CHECKER_PROTOCOL:raise JudgeError(409,'job_kind_conflict')
             build=db.execute('SELECT * FROM prepared_checkers WHERE job_id=?',(core_id,)).fetchone()
             if not build:raise JudgeError(409,'checker_build_missing')
@@ -301,7 +298,7 @@ class Prepared:
         value={'key':build['key'],'sha256':checksum,'size':size} if path else None
         fingerprint=digest(dump({'result':value,'error':error}))
         with self.store.connect(write=True) as db:
-            job=self.store.leased(db,core_id,secret,lease,finished=True)
+            job=authorized(db)
             if job['result_fingerprint']:
                 if job['result_fingerprint']!=fingerprint:raise JudgeError(409,'lease_conflict')
                 return {'accepted':True}
@@ -470,7 +467,7 @@ class Prepared:
                 WHERE b.state='pending' AND (c.key IS NULL OR c.state IN ('ready','failed'))
                 ORDER BY EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
                     WHERE d.service=b.service AND d.bundle_key=b.key AND j.status='waiting') DESC,
-                    b.created_at LIMIT 1''').fetchone()
+                    b.proactive DESC, b.created_at LIMIT 1''').fetchone()
             if not row:return
             db.execute("UPDATE prepared_bundles SET state='building',updated_at=? WHERE service=? AND key=?",
                        (now,row['service'],row['key']))
@@ -494,7 +491,9 @@ class Prepared:
                 fd,name=tempfile.mkstemp(prefix='prepared-bundle-',dir=self.store.settings.artifact_dir/'incoming')
                 os.close(fd);path=Path(name)
                 manifest={'format':BUNDLE_FORMAT,'files':hashes,'sizes':sizes,'catalog_digest':CATALOG_DIGEST}
-                if not cold_cache.restore(self.store, row["service"], row["key"], manifest, path):
+                restore_start = time.time()
+                restored = cold_cache.restore(self.store, row["service"], row["key"], manifest, path)
+                if not restored:
                     with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
                         # Stable bytes let nodes reuse the same cached archive after
                         # Core evicts and later regenerates an unchanged bundle.
@@ -512,10 +511,12 @@ class Prepared:
                 while block:=incoming.read(CHUNK):digest.update(block)
             checksum,size=digest.hexdigest(),path.stat().st_size
             def activate(db):
-                current=db.execute("SELECT state,proactive,protected_until FROM prepared_bundles WHERE service=? AND key=?",
+                current=db.execute("SELECT state,protected_until FROM prepared_bundles WHERE service=? AND key=?",
                                    (row['service'],row['key'])).fetchone()
                 if not current or current['state'] != 'building':
                     return
+                if restored:
+                    cache_timing.record_build(db, row["service"], row["key"], restore_start, time.time(), size)
                 packed.index(db, row["service"], checksum, sizes)
                 db.execute("DELETE FROM prepared_cold WHERE service=? AND key=? AND hash<>?",
                            (row['service'],row['key'],checksum))
@@ -526,9 +527,6 @@ class Prepared:
                 enqueue = cold_cache.handoff(self.store)
                 if enqueue:
                     enqueue(db,row['service'],checksum,size)
-                if row['service']=='contest' and current['proactive'] and assignment.get('testcases'):
-                    self.distribute(db, assignment, checksum, size)
-
             self.store.store_artifact(row['service'],checksum,path,size,bundle=True,activate=activate)
         except Exception as error:
             with self.store.connect(write=True) as db:
@@ -540,27 +538,6 @@ class Prepared:
                     record_bundle(db, row['service'], checker['job_id'], message, failed_at)
         finally:
             if path:path.unlink(missing_ok=True)
-
-    def distribute(self, db, assignment, checksum, size):
-        assignment['disk_bundle']={'format':BUNDLE_FORMAT,'sha256':checksum,'size':size,'url':'artifact://'+checksum}
-        assignment['task_type']=BUNDLE_PROTOCOL
-        nodes=db.execute("SELECT * FROM nodes WHERE enabled=1 AND catalog_digest=? AND last_seen_at>?",
-                         (CATALOG_DIGEST,time.time()-self.store.settings.node_online_seconds)).fetchall()
-        busy = {r[0] for r in db.execute("""SELECT t.node_id FROM job_artifacts a
-            JOIN prepared_targets t ON t.core_id=a.core_id JOIN jobs j ON j.core_id=a.core_id
-            WHERE a.service='contest' AND a.hash=? AND j.kind=?
-              AND j.status IN ('waiting','preparing','judging','running')""", (checksum,BUNDLE_PROTOCOL))}
-        busy.update(r[0] for r in db.execute('''SELECT t.node_id FROM prepared_downloads d
-            JOIN prepared_targets t ON t.core_id=d.core_id JOIN jobs j ON j.core_id=d.core_id
-            WHERE d.checksum=? AND j.status='completed' AND j.finished_at>?
-              AND json_extract(j.result,'$.ready')=1''', (checksum,time.time()-1800)))
-        for node in nodes:
-            if node['id'] in busy or 'contest' not in self.store.node_services(node):
-                continue
-            if BUNDLE_PROTOCOL in json.loads(node['capabilities']):
-                core_id = self.internal_job(db,'contest',assignment,[CATALOG_CAPABILITY,BUNDLE_PROTOCOL],target=node['id'])
-                history.remember(db, core_id, {"problem": assignment.get("problem")}, None, service="contest")
-                db.execute('INSERT INTO prepared_downloads VALUES(?,?)', (core_id,checksum))
 
     def warm_package(self,path,parsed):
         if not self.store.settings.prepared_artifacts_enabled:return None

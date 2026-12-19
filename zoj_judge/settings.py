@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="JUDGE_", env_file=".env", extra="ignore")
 
     database_path: Path = Path("data/judge.sqlite3")
+    core_checker_slots: int = Field(default=0, ge=0, le=8)
     prepared_artifacts_enabled: bool = False
     prepared_cache_bytes: int = Field(default=4 * 1024**3, ge=1024, le=64 * 1024**3)
     artifact_dir: Path = Path("data/judge-artifacts")
@@ -39,8 +40,6 @@ class Settings(BaseSettings):
     artifact_origins: list[str] = Field(default_factory=list)
     concurrent_limits: dict[Service, int] = Field(default_factory=lambda: {"contest": 1024, "editor": 16, "problems": 16})
     editor_pending_limit: int | None = Field(default=None, ge=1, le=100_000)
-    problems_artifact_quota_bytes: int | None = Field(default=None, ge=1024, le=1024**4)
-    editor_artifact_quota_bytes: int | None = Field(default=None, ge=1024, le=1024**4)
     pending_limit: int = Field(default=1500, ge=1, le=100_000)
     contest_reserved_slots: int = Field(default=1, ge=0, le=1024)
     lease_seconds: int = Field(default=180, ge=1, le=3600)
@@ -50,7 +49,7 @@ class Settings(BaseSettings):
     long_poll_limit_seconds: int = Field(default=20, ge=0, le=60)
     max_assignment_bytes: int = Field(default=16 * 1024**2, ge=1024, le=64 * 1024**2)
     max_artifact_bytes: int = Field(default=768 * 1024**2, ge=1024, le=1024**3)
-    artifact_quota_bytes: int = Field(default=16 * 1024**3, ge=1024, le=1024**4)
+    shared_storage_bytes: int = Field(default=128 * 1024**3, ge=1024, le=1024**4)
     max_result_bytes: int = Field(default=768 * 1024**2, ge=1024, le=1024**3)
     inline_result_bytes: int = Field(default=1024**2, ge=1024, le=16 * 1024**2)
     terminal_retention_seconds: int = Field(default=7 * 86400, ge=3600, le=90 * 86400)
@@ -58,11 +57,6 @@ class Settings(BaseSettings):
 
     def pending_capacity(self, service: Service) -> int:
         return (self.editor_pending_limit or self.pending_limit) if service == "editor" else self.pending_limit
-
-    def artifact_capacity(self, service: Service) -> int:
-        if service == "problems":
-            return self.problems_artifact_quota_bytes or self.artifact_quota_bytes
-        return (self.editor_artifact_quota_bytes or self.artifact_quota_bytes) if service == "editor" else self.artifact_quota_bytes
 
     @model_validator(mode="after")
     def configuration(self):

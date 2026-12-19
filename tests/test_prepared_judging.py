@@ -47,7 +47,7 @@ def payload(client, service, data=b'hello\n'):
 
 def result_archive(value):
     spec=checker_spec(value);content=b'compiled-binary'
-    manifest={'format':CHECKER_FORMAT,'key':identity(spec),'spec':spec,'source_name':'checker.cpp','entrypoint':'checker',
+    manifest={'format':CHECKER_FORMAT,'key':identity(spec),'spec':spec,'source_name':spec['source_name'],'entrypoint':'checker',
         'files':[{'path':'checker','sha256':hashlib.sha256(content).hexdigest(),'size':len(content),'executable':True}]}
     stream=io.BytesIO()
     with zipfile.ZipFile(stream,'w')as out:
@@ -202,7 +202,7 @@ def test_proactive_builds_and_node_warming_yield_to_real_normal_jobs(prepared):
     assert submit(client,'editor','foreground2',assignment()).status_code==202
     [second]=claim(client,node,count=1);assert not second.get('task_type')
     assert final(client,second).status_code==200
-    [warm]=claim(client,node,count=1);assert warm['task_type']==BUNDLE_PROTOCOL
+    assert not claim(client,node,count=1)
 
 
 def test_checker_build_needed_by_real_submission_can_run_while_it_waits(prepared):
@@ -317,15 +317,11 @@ def test_internal_warming_does_not_take_submission_capacity(prepared, queue):
     assert claim(client, node, count=1) == []
 
 
-def test_editor_quota_is_independent_of_submission_and_contest_limits(prepared):
+def test_editor_queue_limit_is_independent_of_storage(prepared):
     client, store, _ = prepared
     settings = store.settings
     settings.pending_limit = 1
     settings.editor_pending_limit = 2
-    settings.editor_artifact_quota_bytes = 48 * 1024**3
-    assert settings.artifact_capacity("editor") == 48 * 1024**3
-    assert settings.artifact_capacity("contest") == settings.artifact_quota_bytes
-    assert settings.artifact_capacity("problems") == settings.artifact_quota_bytes
     for service, limit in (("editor", 2), ("contest", 1), ("problems", 1)):
         for i in range(limit):
             assert submit(client, service, f"queued-{i}").status_code == 202
@@ -366,9 +362,7 @@ def test_problem_quota_diagnostics_are_scoped_and_survive_retry(prepared, full_b
     node = register(client, capabilities=[CHECKER_PROTOCOL])
     [build] = claim(client, node)
     uid = build["judge_job_id"]
-    store.settings.problems_artifact_quota_bytes = 1024
-    assert store.settings.artifact_capacity("contest") == 16 * 1024**3
-    assert store.settings.artifact_capacity("editor") == 16 * 1024**3
+    store.settings.shared_storage_bytes = 1024
     archive = result_archive(value)
     assert complete(client, dict(build, lease_token="bad"), archive).status_code == 409
     for _ in range(2):
@@ -403,7 +397,7 @@ def test_problem_quota_diagnostics_are_scoped_and_survive_retry(prepared, full_b
     [log] = store.list_node_logs(node, 10)
     assert log["issue"] == job["issue"]
     assert log.get("related_issue") == job.get("related_issue")
-    store.settings.problems_artifact_quota_bytes = 64 * 1024**3
+    store.settings.shared_storage_bytes = 64 * 1024**3
     store.prepared.warm("problems", value)
     [retry] = claim(client, node)
     assert complete(client, retry, archive).status_code == 200
@@ -479,7 +473,7 @@ def test_problem_warm_is_on_demand_even_for_old_proactive_rows(prepared):
     assert not claim(client, node)
 
 
-def test_contest_prewarm_coalesces_pending_downloads_and_respects_overrides(prepared):
+def test_contest_prewarm_stops_at_core(prepared):
     client, store, pump = prepared
     value = payload(client, "contest")
     store.prepared.warm("contest", value)
@@ -487,13 +481,10 @@ def test_contest_prewarm_coalesces_pending_downloads_and_respects_overrides(prep
     [build] = claim(client, node)
     assert complete(client, build, result_archive(value)).status_code == 200
     pump()
-    with store.connect(write=True) as db:
-        row = db.execute("SELECT * FROM prepared_bundles").fetchone()
-        store.prepared.distribute(db, dict(value), row["hash"], row["size"])
-        assert db.execute("SELECT COUNT(*) FROM prepared_targets").fetchone()[0] == 1
-        db.execute("UPDATE nodes SET services_override='[\"problems\"]'")
-        store.prepared.distribute(db, dict(value), "0"*64, row["size"])
-        assert db.execute("SELECT COUNT(*) FROM prepared_targets").fetchone()[0] == 1
+    assert not claim(client, node)
+    with store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM prepared_targets").fetchone()[0] == 0
+        assert db.execute("SELECT state FROM prepared_bundles").fetchone()[0] == "ready"
 
 
 def test_missing_blobs_require_opt_in_and_same_service_and_keep_job_identity(prepared):
@@ -559,7 +550,7 @@ def test_quota_rollback_restart_expiration_and_reupload(prepared):
     assert used() == 3
 
 
-def test_scheduled_prewarm_promotes_ready_bundle_only_once(prepared):
+def test_scheduled_prewarm_never_fans_out_ready_bundle(prepared):
     client,store,pump=prepared
     value = payload(client, "contest")
     store.prepared.warm("contest",value,distribute=False)
@@ -570,11 +561,7 @@ def test_scheduled_prewarm_promotes_ready_bundle_only_once(prepared):
     assert not claim(client,node)
     for _ in range(2):
         assert store.prepared.warm("contest",value)["state"]=="ready"
-    [warm] = claim(client,node)
-    assert warm["task_type"] == BUNDLE_PROTOCOL
-    response=client.post(f"{AGENT}/prepared-bundles/{warm['judge_job_id']}/result",
-                         json={"node_secret":NODE_SECRET,"lease_token":warm["lease_token"],"ready":True})
-    assert response.status_code==200
+    assert not claim(client,node)
     store.prepared.warm("contest",value)
     assert not claim(client,node)
 
@@ -667,7 +654,7 @@ def test_admin_separates_workload_and_per_store_capacity(prepared):
     assert summary["workload"]["judge"]["waiting"] == 1
     assert summary["storage"] == {
         "artifact_bytes": len(b"int main(){return 0;}hello\n"), "bundle_bytes": 0, "result_bytes": 0,
-        "limit_per_store": store.settings.artifact_capacity("contest"), "prepared_enabled": True,
+        "prepared_enabled": True,
     }
     [build] = claim(client, node)
     assert store.stats()["services"]["contest"]["workload"]["checker"] == {"active": 1, "waiting": 0}
@@ -676,7 +663,7 @@ def test_admin_separates_workload_and_per_store_capacity(prepared):
     [job] = claim(client, node)
     assert not job.get("task_type")
     services = store.stats()["services"]
-    assert services["contest"]["workload"]["prefetch"]["waiting"] == 1
+    assert services["contest"]["workload"]["prefetch"]["waiting"] == 0
     assert services["contest"]["workload"]["judge"]["active"] == 1
     assert services["contest"]["workload"]["checker"]["active"] == 0
     assert services["problems"]["storage"]["artifact_bytes"] == 0
@@ -907,18 +894,18 @@ def test_compaction_and_output_edit_preserve_lease(prepared, service):
 
 
 @pytest.mark.parametrize("service", ["contest", "problems"])
-def test_shared_bundle_exempt_from_service_quota(prepared, service):
+def test_shared_bundle_exempt_from_file_pool(prepared, service):
     from zoj_judge import cache_inventory, storage
     client, store, pump = prepared
-    store.settings.artifact_quota_bytes = 1024
-    store.settings.problems_artifact_quota_bytes = 1024
+    store.settings.shared_storage_bytes = 1024
     _, row = plain_bundle(prepared, service, b"x" * 700)
     assert row["size"] > 1024
     remaining = 1024 - 700 - len(b"int main(){return 0;}")
     blob(client, service, b"y" * remaining)
-    # Even a full service cannot force eviction of a reusable bundle.
+    # Another service shares the same cap, but reusable bundles never count twice.
+    assert cache_inventory.inventory(store)["shared"] == {"used": 1024, "limit": 1024}
     h = hashlib.sha256(b"z").hexdigest()
-    r = client.put(f"{PREFIX}/{service}/artifacts/{h}", headers=headers(service), content=b"z")
+    r = client.put(f"{PREFIX}/editor/artifacts/{h}", headers=headers("editor"), content=b"z")
     assert r.status_code == 507 and "artifact_quota_exceeded" in r.text
     assert not storage.reconcile(store)
     summary = store.stats()["services"][service]["storage"]
@@ -1002,7 +989,7 @@ def test_cold_only_after_compaction_and_two_simultaneous_hits(prepared, archive_
     assert not hot.exists()
     before = store.stats()["services"]["problems"]["storage"]
     assert before["bundle_bytes"] == 0
-    store.settings.problems_artifact_quota_bytes = 1024
+    store.settings.shared_storage_bytes = 1024
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(lambda _: store.cached_artifacts("problems", [digest]), range(2))) == [{digest: 9}]*2
     assert hot.read_bytes() == (disk / ("problems-" + row["hash"])).read_bytes()
@@ -1292,3 +1279,92 @@ def test_cache_clock_covers_only_the_shared_gate_and_preserves_contest_labels(pr
         [entry] = inventory(store, q=q)["items"]
         assert entry["labels"] == [{"reference": "p1", "title": "러닝 칼로리",
                                     "contest_title": "2026 ZOAC", "problem_code": "A"}]
+
+
+def test_dedicated_compiler_slots_never_lease_to_normal_nodes(prepared, monkeypatch):
+    from zoj_judge import core_compiler
+    from zoj_judge.history import history
+    from zoj_judge.store import JudgeError
+    client, store, pump = prepared
+    store.settings.core_checker_slots = 8
+    node = register(client, slots=12, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    for index in range(9):
+        value = payload(client, "contest")
+        value["package_files"][0]["original_filename"] = f"checker{index}.cpp"
+        assert submit(client, "contest", str(index), value).status_code == 202
+    assert claim(client, node) == []
+    store.pause("contest", True)
+    assert core_compiler.claim(store, 8) == []
+    store.pause("contest", False)
+    slots = core_compiler.claim(store, 20)
+    assert len(slots) == 8 and not core_compiler.claim(store, 1)
+    assert store.queue_status("contest")["active_count"] == 0
+    assert claim(client, node) == []
+    row, token = slots[0]
+    with pytest.raises(JudgeError, match="lease_conflict"):
+        store.prepared.complete_checker(row["core_id"], None, "bad", error="denied")
+
+    def fake(store, service, job, out):
+        archive = result_archive(job)
+        out.write(archive)
+        return len(archive), hashlib.sha256(archive).hexdigest()
+
+    monkeypatch.setattr(core_compiler, "compile_archive", fake)
+    core_compiler.execute(store, row, token)
+    assert len(core_compiler.claim(store, 8)) == 1
+    pump()
+    [solution] = claim(client, node)
+    assert solution["compiled_checker"] and solution["disk_bundle"]
+    assert final(client, solution).status_code == 200
+    builds = history(store, kind="checker")["items"]
+    assert len(builds) == 9 and all(job["node_name"] == core_compiler.NAME for job in builds)
+    assert sum(job["status"] == "completed" for job in builds) == 1
+    assert len(store.stats()["nodes"]) == 1
+
+
+def test_ssd_lookup_timing_is_scoped_to_operation(prepared, archive_disk):
+    from zoj_judge import cold_cache, history
+    client, store, _ = prepared
+    root, disk = archive_disk
+    value, row = plain_bundle(prepared, "problems", b"restore me")
+    h = hashlib.sha256(b"restore me").hexdigest()
+    cold_cache.sync(root, disk, 1024**2)
+    cold_cache.maintain(store)
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=updated_at-610")
+    store.maintenance()
+    for op in ("cold", "hit"):
+        response = client.post(f"{PREFIX}/problems/artifacts/lookup", json={"hashes": [h]},
+            headers={**headers("problems"), "X-ZOJ-Judge-Job-Id": op})
+        assert response.status_code == 200
+        assert submit(client, "problems", op, value).status_code == 202
+    jobs = {r["id"]: r for r in history.history(store)["items"]}
+    [event] = jobs["cold"]["restores"]
+    assert event["outcome"] == "restored" and event["size"] == row["size"]
+    assert event["started_at"] <= event["finished_at"] <= jobs["cold"]["created_at"]
+    assert not jobs["hit"].get("restores")
+
+
+def test_problems_snapshot_log_label_requires_matching_project(prepared):
+    from test_reference_batch_snapshot import snapshot
+    from zoj_judge import history
+    client, store, _ = prepared
+    for index, number in enumerate(("41", "99")):
+        op = str(index) * 32
+        archive = io.BytesIO()
+        with zipfile.ZipFile(snapshot(1, flag=False, reference=False)) as src, zipfile.ZipFile(archive, "w") as out:
+            for file in src.namelist():
+                raw = src.read(file)
+                if file == "manifest.json":
+                    doc = json.loads(raw)
+                    project = hashlib.sha256(b"problems:41").hexdigest()[:32]
+                    doc.update(project_id=project, operation_id=op)
+                    raw = json.dumps(doc)
+                out.writestr(file, raw)
+        title = "서로 낯선 정수" if index == 0 else "다른 문제"
+        response = client.post(f"{PREFIX}/problems/snapshots/{op}", content=archive.getvalue(),
+            headers={**headers("problems"), "X-ZOJ-Problem-Number": number,
+                     "X-ZOJ-Problem-Title": base64.b64encode(title.encode()).decode()})
+        assert response.status_code == 202
+        job = next(r for r in history.history(store)["items"] if r["id"] == op)
+        assert (job["problem_code"], job["problem_title"]) == ("41", "서로 낯선 정수")

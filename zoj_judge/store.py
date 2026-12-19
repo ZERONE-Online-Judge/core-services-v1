@@ -200,6 +200,9 @@ ADMIN_BASE_COLUMNS = """core_id, node_id, id, service, kind, queue, status, curr
     judging_started_at, updated_at, jobs.finished_at, attempts,
     result_file IS NOT NULL AS result_file, result IS NOT NULL AS result,
     (SELECT details FROM judge_job_info WHERE core_id=jobs.core_id) AS info,
+    (SELECT json_group_array(json_object('started_at',r.started_at,'finished_at',r.finished_at,
+        'outcome',r.outcome,'size',r.size)) FROM judge_restores r
+        WHERE r.service=jobs.service AND r.job_id=jobs.id) AS restores,
     w.started_at AS cache_start,w.finished_at AS cache_end,w.outcome AS cache_outcome"""
 ADMIN_JOB_COLUMNS = ADMIN_BASE_COLUMNS + """,
     json_extract(assignment,'$.reference_output') AS reference_output,
@@ -212,6 +215,7 @@ def admin_job(row):
     return {**public(row, include_result=False), "agent_job_id": row["core_id"], "node_id": row["node_id"],
             "first_assigned_at": row["first_assigned_at"], "assigned_at": row["assigned_at"],
             "judging_started_at": row["judging_started_at"],
+            **({"restores": json.loads(row["restores"])} if row["restores"] != "[]" else {}),
             **(json.loads(row["info"]) if row["info"] else {}),
             **({"cache_timing": {"started_at": row["cache_start"], "finished_at": row["cache_end"],
                                  "outcome": row["cache_outcome"]}} if row["cache_start"] is not None else {})}
@@ -337,11 +341,11 @@ class Store:
     def artifact_path(self, service, checksum):
         return self.settings.artifact_dir / service / checksum
 
-    def artifact_exists(self, service, checksum):
-        if checksum not in self.cached_artifacts(service, [checksum]):
+    def artifact_exists(self, service, checksum, *, job_id=None):
+        if checksum not in self.cached_artifacts(service, [checksum], job_id=job_id):
             raise JudgeError(404, "artifact_not_available")
 
-    def cached_artifacts(self, service, hashes):
+    def cached_artifacts(self, service, hashes, *, job_id=None):
         """Report intact standalone files and indexed members of local bundles."""
         if not hashes:
             return {}
@@ -363,7 +367,7 @@ class Store:
                 files = {h: f for h, f in files.items() if f[1] != archive}
         missing = set(hashes) - files.keys()
         if missing and self.settings.prepared_artifacts_enabled:
-            cold_cache.promote(self, service, missing)
+            cold_cache.promote(self, service, missing, job_id=job_id)
             with self.connect() as db:
                 files.update(packed.locate(self, db, service, missing))
         with self.connect() as db:
@@ -380,6 +384,18 @@ class Store:
                     (now, service, dump(stale), now))
         return {h: size for h, (size, _) in files.items()}
 
+    def shared_usage(self, db, *, bundles=None):
+        gross = db.execute("SELECT COALESCE(SUM(artifacts+results),0) FROM judge_usage").fetchone()[0]
+        return max(0, gross - (self.prepared.usage(db) if bundles is None else bundles))
+
+    def check_capacity(self, db, size, kind):
+        # Shared SSD bundles already have their own LRU budget. Resolve their
+        # size only when the unadjusted counter might reject the upload.
+        limit = self.settings.shared_storage_bytes
+        gross = db.execute("SELECT SUM(artifacts+results) FROM judge_usage").fetchone()[0]
+        if gross + size > limit and self.shared_usage(db) + size > limit:
+            raise JudgeError(507, kind + "_quota_exceeded")
+
     def store_artifact(self, service, checksum, source: Path, size, *, bundle=False, replace=False, activate=None):
         retired = False
         with self.connect(write=True) as db:
@@ -387,12 +403,7 @@ class Store:
             if bundle:
                 retired = self.prepared.make_room(db, size, service=service, checksum=checksum)
             elif not entry:
-                # The physical counter includes SSD bundles. Consult the hot
-                # index only if the gross total would exceed the service limit.
-                used = db.execute("SELECT artifacts FROM judge_usage WHERE service=?", (service,)).fetchone()[0]
-                limit = self.settings.artifact_capacity(service)
-                if used + size > limit and max(0, used - self.prepared.usage(db, service)) + size > limit:
-                    raise JudgeError(507, "artifact_quota_exceeded")
+                self.check_capacity(db, size, "artifact")
             target = self.artifact_path(service, checksum)
             if entry and entry['size'] != size:
                 raise JudgeError(409, "artifact_size_conflict")
@@ -412,7 +423,7 @@ class Store:
             storage.retire(self)
         return {"sha256": checksum, "size": size}
 
-    def create(self, service, data, hashes, actor_reference=None, *, solution_name=None):
+    def create(self, service, data, hashes, actor_reference=None, *, solution_name=None, problem_label=None):
         try:
             assert_assignment_profile(data.assignment)
         except (ValueError, TypeError, KeyError) as error:
@@ -456,7 +467,10 @@ class Store:
             if checker_key or bundle_key:
                 db.execute('INSERT INTO prepared_dependencies(core_id,service,checker_key,bundle_key) VALUES(?,?,?,?)',
                            (core_id,service,checker_key,bundle_key))
-            history.remember(db, core_id, data.assignment, solution_name, service=service)
+            if service == "problems" and problem_label:
+                from .cache_inventory import label
+                label(db, service, bundle_key, *problem_label)
+            history.remember(db, core_id, data.assignment, solution_name, service=service, problem_label=problem_label)
             remember_reference(db, core_id, actor_reference)
             return public(row)
 
@@ -573,11 +587,13 @@ class Store:
             self.recover(db, now)
             assigned = set(self.node_services(node))
             eligible = assigned - {row["service"] for row in db.execute("SELECT service FROM queues WHERE paused=1")}
+            if self.settings.core_checker_slots:
+                job_filter += " AND kind!='judge-checker-build-v1'"
             actual = {row["service"]: row["n"] for row in db.execute(f"""
                 SELECT service,COUNT(*) AS n FROM jobs WHERE node_id=? AND status IN {ACTIVE_SQL} GROUP BY service
             """, (node_id,))}
             total = {row["service"]: row["n"] for row in db.execute(f"""
-                SELECT service,COUNT(*) AS n FROM jobs WHERE status IN {ACTIVE_SQL} GROUP BY service
+                SELECT service,COUNT(*) AS n FROM jobs WHERE status IN {ACTIVE_SQL} AND node_id IS NOT NULL GROUP BY service
             """)}
             # The claim reports current local capacity after completed work is
             # harvested; the previous heartbeat can still report zero slots.
@@ -721,9 +737,7 @@ class Store:
             result_file = None
             if raw_file is not None:
                 result_file = core_id + "-" + fingerprint + ".json"
-                used = db.execute("SELECT results FROM judge_usage WHERE service=?", (row["service"],)).fetchone()[0]
-                if used + raw_size > self.settings.artifact_capacity(row["service"]):
-                    raise JudgeError(507, "result_quota_exceeded")
+                self.check_capacity(db, raw_size, "result")
                 os.replace(raw_file, self.settings.artifact_dir / "results" / result_file)
             if payload and len(payload.encode()) > self.settings.inline_result_bytes and raw_file is not None:
                 payload = None
@@ -810,7 +824,7 @@ class Store:
             active_counts = {}
             for row in db.execute(f"""
                 SELECT node_id,service,COUNT(*) AS count FROM jobs
-                WHERE status IN {ACTIVE_SQL} AND lease_until>? GROUP BY node_id,service
+                WHERE status IN {ACTIVE_SQL} AND node_id IS NOT NULL AND lease_until>? GROUP BY node_id,service
             """, (now,)):
                 active_by_node.setdefault(row["node_id"], {})[row["service"]] = row["count"]
                 active_counts[row["service"]] = active_counts.get(row["service"], 0) + row["count"]
@@ -955,7 +969,6 @@ class Store:
                 services[service]["storage"] = {
                     "artifact_bytes": max(0, artifacts - bundles), "bundle_bytes": bundles,
                     "result_bytes": results,
-                    "limit_per_store": self.settings.artifact_capacity(service),
                     "prepared_enabled": self.settings.prepared_artifacts_enabled,
                 }
             categories = {"judge": "judge", CHECKER_PROTOCOL: "checker", BUNDLE_PROTOCOL: "prefetch"}
@@ -971,6 +984,12 @@ class Store:
                 phase = "waiting" if status == "waiting" else "active"
                 services[service]["workload"][bucket][phase] += count
             for service in SERVICES:
+                summary = services[service]
+                summary["core_checker_slots"] = self.settings.core_checker_slots
+                pending, building = db.execute("""SELECT COUNT(*) FILTER(WHERE state='pending'),
+                    COUNT(*) FILTER(WHERE state='building') FROM prepared_bundles
+                    WHERE service=? AND state IN ('pending','building')""", (service,)).fetchone()
+                summary["bundle_preparation"] = {"active":building,"waiting":pending}
                 recent = db.execute(f"""
                     SELECT {ADMIN_JOB_COLUMNS}
                     FROM {ADMIN_TABLES} WHERE service=? ORDER BY created_at DESC LIMIT 20
@@ -1025,6 +1044,9 @@ class Store:
         with self.connect(write=True) as db:
             self.recover(db, now)
             self.prepared.expire(db,now)
+            db.execute("""DELETE FROM judge_restores WHERE finished_at<? AND NOT EXISTS
+                (SELECT 1 FROM jobs j WHERE j.service=judge_restores.service AND j.id=judge_restores.job_id)""",
+                       (now - 3600,))
             jobs = db.execute("""
                 SELECT core_id,result_file FROM jobs WHERE finished_at < ? LIMIT 500
             """, (now - self.settings.terminal_retention_seconds,)).fetchall()

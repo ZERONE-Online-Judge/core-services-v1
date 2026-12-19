@@ -118,6 +118,7 @@ def inventory(store, *, service=None, view="ready", q="", page=1):
             (*args, PAGE_SIZE, (page - 1) * PAGE_SIZE))
         used = store.prepared.usage(db)
         return {"counts": counts, "total": counts[view], "page": page, "page_size": PAGE_SIZE,
+                "shared": {"used": store.shared_usage(db, bundles=used), "limit": store.settings.shared_storage_bytes},
                 "ssd": {"used": used, "limit": store.settings.prepared_cache_bytes}, "hdd": hdd,
                 "items": [_summary(db, store, row, hdd is not None) for row in rows]}
 
