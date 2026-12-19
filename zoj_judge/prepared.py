@@ -17,7 +17,7 @@ from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECK
     MAX_ENTRIES, HASH, artifact_hash, canonical, identity, checker_spec, bundle_spec)
 from zoj_judge_formats.zip_safety import preflight_zip
 
-from . import cache_inventory, cold_cache, storage
+from . import cache_inventory, cold_cache, packed, storage
 from .standard_checkers import execution_assignment
 from .diagnostics import record_bundle, restore_bundle_evidence
 
@@ -66,6 +66,15 @@ class Prepared:
     def initialize(self):
         with self.store.connect(write=True) as db:
             db.executescript(SCHEMA + cache_inventory.SCHEMA + cold_cache.SCHEMA)
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(prepared_bundles)")}
+            if "protected_until" not in columns:
+                db.execute("ALTER TABLE prepared_bundles ADD COLUMN protected_until REAL NOT NULL DEFAULT 0")
+            if "last_used_at" not in columns:
+                db.execute("ALTER TABLE prepared_bundles ADD COLUMN last_used_at REAL")
+                db.execute("""UPDATE prepared_bundles SET last_used_at=updated_at WHERE EXISTS
+                  (SELECT 1 FROM prepared_dependencies d WHERE d.service=prepared_bundles.service
+                   AND d.bundle_key=prepared_bundles.key)""")
+            db.executescript(cold_cache.CLEANUP)
             restore_bundle_evidence(db)
             # The Compose deployment has one coordinator. Its previous
             # producer has exited before this lifespan accepts requests.
@@ -82,8 +91,7 @@ class Prepared:
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (core_id,service,job_id,identity(assignment),canonical(assignment),canonical(capabilities),'bulk',
              assignment['task_type'],CATALOG_ID,CATALOG_DIGEST,assignment['runtime_profile_id'],now,now))
-        for checksum in self.hashes(assignment):
-            db.execute('INSERT INTO job_artifacts(core_id,service,hash) VALUES(?,?,?)', (core_id,service,checksum))
+        packed.pin(self.store, db, service, core_id, self.hashes(assignment))
         if target:
             db.execute('INSERT INTO prepared_targets(core_id,node_id) VALUES(?,?)', (core_id,target))
         return core_id
@@ -106,6 +114,7 @@ class Prepared:
     def register(self, db, service, assignment, *, retry=False, distribute=True):
         if not self.store.settings.prepared_artifacts_enabled or assignment.get('task_type') or assignment.get('reference_output'):
             return None,None
+        requested = not retry
         try:
             spec = checker_spec(assignment)
         except (ValueError, TypeError, KeyError):
@@ -142,7 +151,7 @@ class Prepared:
                 if existing:
                     # A bundle built after a failed compilation lacks the
                     # checker package. Regenerate it after a successful retry.
-                    db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE checker_key=?",(checker_key,))
+                    db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE checker_key=? AND state='ready'",(checker_key,))
             else:
                 db.execute('UPDATE prepared_checkers SET updated_at=? WHERE key=?',(now,checker_key))
         original = {k:v for k,v in assignment.items() if k not in {'compiled_checker','disk_bundle','bundle_url'}}
@@ -176,12 +185,14 @@ class Prepared:
                 db.execute("UPDATE prepared_bundles SET state='pending',error=NULL,updated_at=? WHERE service=? AND key=? AND state='failed'",(now,service,key))
         else:
             key = None
+        if key and requested:
+            db.execute("UPDATE prepared_bundles SET last_used_at=? WHERE service=? AND key=?", (now,service,key))
         problem = assignment.get("problem")
         if key and isinstance(problem, dict):
             cache_inventory.label(db, service, key, problem.get("problem_id"))
         return checker_key,key
 
-    def warm(self, service, assignment, *, distribute=True, title=""):
+    def warm(self, service, assignment, *, distribute=True, title="", protect_until=None):
         from .store import JudgeError
         hashes = self.hashes(assignment)
         if len(self.store.cached_artifacts(service, hashes)) != len(hashes):
@@ -190,6 +201,12 @@ class Prepared:
             assignment = execution_assignment(service, assignment)
         with self.store.connect(write=True) as db:
             checker,key = self.register(db,service,assignment,retry=True,distribute=distribute)
+            if key and service == 'contest' and protect_until:
+                db.execute("UPDATE prepared_bundles SET protected_until=MAX(protected_until,?) WHERE service=? AND key=?",
+                           (protect_until,service,key))
+                hot = db.execute("SELECT hash,protected_until FROM prepared_bundles WHERE service=? AND key=?", (service,key)).fetchone()
+                if hot["hash"]:
+                    cold_cache.pin(self.store,service,hot["hash"],hot["protected_until"])
             if title:
                 cache_inventory.label(db, service, key, title=title)
             if service == 'contest' and key and distribute and assignment.get('testcases'):
@@ -232,9 +249,11 @@ class Prepared:
             assignment.pop('bundle_url',None)
             assignment['disk_bundle']={'format':BUNDLE_FORMAT,'sha256':bundle['hash'],'size':bundle['size'],
                                        'url':'artifact://'+bundle['hash']}
-        for checksum in self.hashes(assignment):
-            db.execute('INSERT OR IGNORE INTO job_artifacts(core_id,service,hash) VALUES(?,?,?)',
-                       (row['core_id'],row['service'],checksum))
+            now = time.time()
+            db.execute("UPDATE prepared_bundles SET updated_at=?,last_used_at=? WHERE service=? AND key=?",
+                       (now, now, row['service'], dependency['bundle_key']))
+            cold_cache.touch(self.store, row['service'], bundle['hash'])
+        packed.pin(self.store, db, row['service'], row['core_id'], self.hashes(assignment))
         return assignment
 
     def complete_checker(self, core_id, secret, lease, *, path=None, size=None, checksum=None, error=None):
@@ -258,7 +277,7 @@ class Prepared:
                 members=archive.infolist()
                 if sum(i.file_size for i in members)>MAX_CHECKER_BYTES or any(i.file_size>MAX_MEMBER for i in members):
                     raise JudgeError(413,'checker_package_too_large')
-            self.store.store_artifact(service,checksum,path,size)
+            self.store.store_artifact(service,checksum,path,size,replace=True)
         value={'key':build['key'],'sha256':checksum,'size':size} if path else None
         fingerprint=digest(dump({'result':value,'error':error}))
         with self.store.connect(write=True) as db:
@@ -292,36 +311,140 @@ class Prepared:
         finally:
             Path(name).unlink(missing_ok=True)
 
-    def reserve(self, amount):
-        """Evict only idle reusable archives; never an active lease's files."""
-        limit=self.store.settings.prepared_cache_bytes
-        if amount>limit:raise ValueError('bundle exceeds reusable disk cache capacity')
-        removed=[]
-        with self.store.connect(write=True)as db:
-            used=db.execute("SELECT COALESCE(SUM(size),0) FROM prepared_bundles WHERE state='ready'").fetchone()[0]
-            if used+amount<=limit and shutil.disk_usage(self.store.settings.artifact_dir).free>=amount+2*1024**3:
-                return
-            candidates=db.execute('''SELECT b.service,b.key,b.hash,b.size FROM prepared_bundles b WHERE b.state='ready'
-                AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
-                WHERE d.service=b.service AND d.bundle_key=b.key AND j.status IN ('waiting','preparing','judging','running'))
-                ORDER BY (b.service='contest' AND b.updated_at>?) ASC, b.updated_at''',
-                (time.time()-3*3600,)).fetchall()
-            for row in candidates:
-                if used+amount<=limit and shutil.disk_usage(self.store.settings.artifact_dir).free>=amount+2*1024**3:break
-                referenced=db.execute('SELECT 1 FROM job_artifacts WHERE service=? AND hash=? LIMIT 1',
-                    (row['service'],row['hash'])).fetchone()
-                if referenced:continue
-                db.execute("UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL WHERE service=? AND key=?",
-                    (row['service'],row['key']))
-                shared=db.execute("SELECT 1 FROM prepared_bundles WHERE service=? AND hash=? AND state='ready' LIMIT 1",
-                    (row['service'],row['hash'])).fetchone()
-                if not shared:
-                    removed.append((row['service'],row['hash']))
-                    db.execute('DELETE FROM artifacts WHERE service=? AND hash=?',(row['service'],row['hash']))
-                used-=row['size']
-        if removed:
-            storage.retire(self.store, max(500, len(removed)))
-        if used+amount>limit:raise ValueError('reusable disk cache is busy')
+    def protect(self, key, until):
+        """Renew the contest lease and flag missing files for the schedule worker."""
+        with self.store.connect(write=True) as db:
+            row = db.execute("""SELECT b.state,b.hash,b.size,b.updated_at,b.checker_key,b.protected_until,
+                       c.state checker_state,c.hash compiled,c.size compiled_size,c.service owner
+                       FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key
+                       WHERE b.service='contest' AND b.key=?""", (key,)).fetchone()
+            if not row:
+                return {"healthy": False, "state": "missing"}
+            until = max(until, row["protected_until"])
+            db.execute("""UPDATE prepared_bundles SET protected_until=?
+                WHERE service='contest' AND key=? AND protected_until<?""", (until, key, until))
+            if row["hash"]:
+                cold_cache.pin(self.store, "contest", row["hash"], until)
+        if row["state"] in ("pending", "building"):
+            return {"healthy": time.time() - row["updated_at"] < 1800, "state": row["state"]}
+        # Hash only once per file identity and never under the queue write lock.
+        checker_ok = not row["checker_key"] or (
+            row["checker_state"] == "ready" and storage.verified(self.store, row["owner"], row["compiled"], row["compiled_size"]))
+        hot = row["state"] == "ready" and storage.verified(self.store, "contest", row["hash"], row["size"])
+        if not hot or not checker_ok:
+            with self.store.connect(write=True) as db:
+                if not checker_ok and row["checker_state"] == "ready":
+                    db.execute("""UPDATE prepared_checkers SET state='failed',error='checker_missing'
+                        WHERE key=? AND hash=? AND state='ready'""", (row["checker_key"], row["compiled"]))
+                if not hot and row["state"] == "ready":
+                    db.execute("""UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL
+                        WHERE service='contest' AND key=? AND hash=?""", (key, row["hash"]))
+                    db.execute("DELETE FROM bundle_members WHERE service='contest' AND archive=? AND NOT EXISTS (SELECT 1 FROM prepared_cold WHERE service='contest' AND hash=?)",
+                               (row["hash"], row["hash"]))
+            if not hot and checker_ok:
+                with self.store.connect() as db:
+                    cold = db.execute("SELECT hash FROM prepared_cold WHERE service='contest' AND key=?", (key,)).fetchone()
+                if cold:
+                    cold_cache.pin(self.store, "contest", cold[0], until)
+                    cold_cache.promote(self.store, "contest", (), exact=cold[0])
+                    with self.store.connect() as db:
+                        current = db.execute("SELECT state,hash,size FROM prepared_bundles WHERE service='contest' AND key=?", (key,)).fetchone()
+                    if current and current["state"] == "ready" and storage.verified(self.store, "contest", current["hash"], current["size"]):
+                        return {"healthy": True, "state": "ready", "protected_until": until}
+        elif cold_cache.status(self.store) and not cold_cache.archived(self.store, "contest", row["hash"]):
+            enqueue = cold_cache.handoff(self.store)
+            if enqueue:
+                with self.store.connect(write=True) as db:
+                    enqueue(db, "contest", row["hash"], row["size"])
+        return {"healthy": hot and checker_ok, "state": row["state"], "protected_until": until}
+
+    def demote(self, db, service, h):
+        """Release only a complete, unleased file. Keys may share one archive."""
+        if db.execute("""SELECT 1 FROM prepared_bundles b WHERE b.service=? AND b.hash=? AND (
+                b.protected_until>? OR EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j
+                 ON j.core_id=d.core_id WHERE d.service=b.service AND d.bundle_key=b.key
+                 AND j.status IN ('waiting','preparing','judging','running')))
+              UNION ALL SELECT 1 FROM job_artifacts WHERE service=? AND hash=?
+              UNION ALL SELECT 1 FROM packed_job_files WHERE service=? AND archive=?
+              UNION ALL SELECT 1 FROM prepared_checkers WHERE service=? AND hash=? AND state='ready'
+              LIMIT 1""", (service, h, time.time(), service,h, service,h, service,h)).fetchone():
+            return False
+        changed = db.execute("""UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL
+            WHERE service=? AND hash=? AND state='ready'""", (service, h)).rowcount
+        if changed:
+            db.execute("DELETE FROM artifacts WHERE service=? AND hash=?", (service, h))
+        return bool(changed)
+
+    @staticmethod
+    def usage(db):
+        return db.execute("""SELECT COALESCE(SUM(size),0) FROM (
+            SELECT service,hash,MAX(size) size FROM prepared_bundles
+            WHERE state='ready' GROUP BY service,hash)""").fetchone()[0]
+
+    def make_room(self, db, amount, service=None, excess=0, checksum=None, *, disk_shortage=0):
+        """Plan the smallest LRU prefix before retiring anything under the writer lock."""
+        from .store import JudgeError
+        limit = self.store.settings.prepared_cache_bytes
+        if amount > limit:
+            raise ValueError('bundle exceeds reusable disk cache capacity')
+        if amount and checksum and db.execute("""SELECT 1 FROM prepared_bundles WHERE
+                service=? AND hash=? AND state='ready'""", (service, checksum)).fetchone():
+            amount = 0
+        needed = disk_shortage
+        if amount:
+            needed = max(needed, self.usage(db) + amount - limit)
+        if max(needed, excess) <= 0:
+            return False
+        rows = db.execute("""SELECT b.service,b.hash,MAX(b.size) size,MAX(COALESCE(b.last_used_at,b.updated_at)) touched
+            FROM prepared_bundles b WHERE b.state='ready'
+              AND NOT (b.service IS ? AND b.hash IS ?)
+              AND NOT EXISTS (SELECT 1 FROM job_artifacts a WHERE a.service=b.service AND a.hash=b.hash)
+              AND NOT EXISTS (SELECT 1 FROM packed_job_files f WHERE f.service=b.service AND f.archive=b.hash)
+              AND NOT EXISTS (SELECT 1 FROM prepared_checkers c WHERE c.state='ready'
+                              AND c.service=b.service AND c.hash=b.hash)
+            GROUP BY b.service,b.hash
+            HAVING MAX(b.protected_until)<=? AND MAX(EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
+              WHERE d.service=b.service AND d.bundle_key=b.key
+              AND j.status IN ('waiting','preparing','judging','running')))=0
+            ORDER BY touched,b.service,b.hash""", (service, checksum, time.time())).fetchall()
+        selected = {}
+        # First satisfy the caller's quota. These bytes also count against
+        # the global SSD pool. Never evict a neighbour for a service-only limit.
+        for owner, h, size, touched in rows:
+            if excess <= 0:
+                break
+            if owner == service:
+                selected[owner, h] = (size, touched)
+                excess -= size
+                needed -= size
+        if excess > 0:
+            raise JudgeError(507, "artifact_quota_exceeded")
+        for owner, h, size, touched in rows:
+            if needed <= 0:
+                break
+            if (owner, h) not in selected:
+                selected[owner, h] = (size, touched)
+                needed -= size
+        if needed > 0:
+            raise ValueError('reusable disk cache is busy')
+        handoff = cold_cache.handoff(self.store) if not disk_shortage else None
+        for (owner, h), (size, _) in selected.items():
+            if handoff and not cold_cache.archived(self.store, owner, h):
+                handoff(db, owner, h, size)
+            if not self.demote(db, owner, h):
+                raise ValueError('reusable disk cache is busy')
+        return True
+
+    def reserve(self, amount, *, disk_only=False):
+        """Guard physical headroom before staging, then charge actual ZIP bytes at admission."""
+        free = shutil.disk_usage(self.store.settings.artifact_dir).free
+        shortage = max(0, amount + 2*1024**3 - free)
+        if disk_only and not shortage:
+            return
+        with self.store.connect(write=True) as db:
+            retired = self.make_room(db, 0 if disk_only else amount, disk_shortage=shortage)
+        if retired:
+            storage.retire(self.store)
 
     def pump(self):
         if not self.store.settings.prepared_artifacts_enabled:
@@ -348,44 +471,53 @@ class Prepared:
                 assignment['compiled_checker']={'key':checker['key'],'sha256':checker['hash'],'size':checker['size'],
                                                'url':'artifact://'+checker['hash']}
             hashes=self.hashes(assignment)
-            sizes={h:self.store.artifact_path(row['service'],h).stat().st_size for h in hashes}
-            total=sum(sizes.values())
-            if total>MAX_BUNDLE_BYTES-32*1024**2:raise ValueError('bundle exceeds disk capacity')
-            self.reserve(total+32*1024**2)
-            if shutil.disk_usage(self.store.settings.artifact_dir).free<total+2*1024**3:
-                raise OSError('insufficient bundle disk headroom')
-            fd,name=tempfile.mkstemp(prefix='prepared-bundle-',dir=self.store.settings.artifact_dir/'incoming')
-            os.close(fd);path=Path(name)
-            manifest={'format':BUNDLE_FORMAT,'files':hashes,'sizes':sizes,'catalog_digest':CATALOG_DIGEST}
-            if not cold_cache.restore(self.store, row["service"], row["key"], manifest, path):
-                with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
-                    # Stable bytes let nodes reuse the same cached archive after
-                    # Core evicts and later regenerates an unchanged bundle.
-                    manifest_entry=zipfile.ZipInfo('manifest.json',date_time=(1980,1,1,0,0,0))
-                    archive.writestr(manifest_entry,canonical(manifest))
-                    for h in hashes:
-                        digest=hashlib.sha256();count=0
-                        info=zipfile.ZipInfo('blobs/'+h);info.external_attr=(stat.S_IFREG|0o600)<<16
-                        with archive.open(info,'w',force_zip64=True) as out,self.store.artifact_path(row['service'],h).open('rb') as incoming:
-                            while block:=incoming.read(CHUNK):
-                                out.write(block);digest.update(block);count+=len(block)
-                        if digest.hexdigest()!=h or count!=sizes[h]:raise ValueError('bundle source checksum differs')
+            with packed.inputs(self.store, row['service'], hashes) as (sizes, member):
+                total=sum(sizes.values())
+                if total>MAX_BUNDLE_BYTES-32*1024**2:raise ValueError('bundle exceeds disk capacity')
+                if total > self.store.settings.prepared_cache_bytes:
+                    raise ValueError('bundle exceeds reusable disk cache capacity')
+                self.reserve(total + 32*1024**2, disk_only=True)
+                if shutil.disk_usage(self.store.settings.artifact_dir).free<total+2*1024**3:
+                    raise OSError('insufficient bundle disk headroom')
+                fd,name=tempfile.mkstemp(prefix='prepared-bundle-',dir=self.store.settings.artifact_dir/'incoming')
+                os.close(fd);path=Path(name)
+                manifest={'format':BUNDLE_FORMAT,'files':hashes,'sizes':sizes,'catalog_digest':CATALOG_DIGEST}
+                if not cold_cache.restore(self.store, row["service"], row["key"], manifest, path):
+                    with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
+                        # Stable bytes let nodes reuse the same cached archive after
+                        # Core evicts and later regenerates an unchanged bundle.
+                        manifest_entry=zipfile.ZipInfo('manifest.json',date_time=(1980,1,1,0,0,0))
+                        archive.writestr(manifest_entry,canonical(manifest))
+                        for h in hashes:
+                            digest=hashlib.sha256();count=0
+                            info=zipfile.ZipInfo('blobs/'+h);info.external_attr=(stat.S_IFREG|0o600)<<16
+                            with archive.open(info,'w',force_zip64=True) as out,member(h) as incoming:
+                                while block:=incoming.read(CHUNK):
+                                    out.write(block);digest.update(block);count+=len(block)
+                            if digest.hexdigest()!=h or count!=sizes[h]:raise ValueError('bundle source checksum differs')
             digest=hashlib.sha256()
             with path.open('rb') as incoming:
                 while block:=incoming.read(CHUNK):digest.update(block)
             checksum,size=digest.hexdigest(),path.stat().st_size
-            self.store.store_artifact(row['service'],checksum,path,size)
-            with self.store.connect(write=True) as db:
-                current=db.execute("SELECT state,proactive FROM prepared_bundles WHERE service=? AND key=?",
+            def activate(db):
+                current=db.execute("SELECT state,proactive,protected_until FROM prepared_bundles WHERE service=? AND key=?",
                                    (row['service'],row['key'])).fetchone()
                 if not current or current['state'] != 'building':
                     return
+                packed.index(db, row["service"], checksum, sizes)
                 db.execute("DELETE FROM prepared_cold WHERE service=? AND key=? AND hash<>?",
                            (row['service'],row['key'],checksum))
                 db.execute("UPDATE prepared_bundles SET state='ready',hash=?,size=?,error=NULL,updated_at=? WHERE service=? AND key=?",
                            (checksum,size,time.time(),row['service'],row['key']))
+                if current['protected_until'] > time.time():
+                    cold_cache.pin(self.store,row['service'],checksum,current['protected_until'])
+                enqueue = cold_cache.handoff(self.store)
+                if enqueue:
+                    enqueue(db,row['service'],checksum,size)
                 if row['service']=='contest' and current['proactive'] and assignment.get('testcases'):
                     self.distribute(db, assignment, checksum, size)
+
+            self.store.store_artifact(row['service'],checksum,path,size,bundle=True,activate=activate)
         except Exception as error:
             with self.store.connect(write=True) as db:
                 message = type(error).__name__+': '+str(error)[:256]
@@ -461,18 +593,22 @@ class Prepared:
         return self.warm('problems',assignment, title=parsed.get('document', {}).get('title', ''))
 
     def retain_sql(self):
-        return ''' AND NOT EXISTS(SELECT 1 FROM prepared_checkers c WHERE c.service=artifacts.service
+        return """ AND NOT EXISTS(SELECT 1 FROM packed_job_files f
+            WHERE f.service=artifacts.service AND f.archive=artifacts.hash)
+            AND NOT EXISTS(SELECT 1 FROM prepared_checkers c WHERE c.service=artifacts.service
             AND c.hash=artifacts.hash AND c.state='ready')
             AND NOT EXISTS(SELECT 1 FROM prepared_bundles b
             WHERE b.service=artifacts.service AND b.state='ready' AND b.hash=artifacts.hash)
             AND NOT EXISTS(SELECT 1 FROM prepared_checkers c JOIN prepared_bundles b ON c.key=b.checker_key
-            WHERE c.hash=artifacts.hash AND c.state='ready' AND b.service=artifacts.service AND b.state='ready')'''
+            WHERE c.hash=artifacts.hash AND c.state='ready' AND b.service=artifacts.service AND b.state='ready')"""
 
     def expire(self, db, now):
-        db.execute('''DELETE FROM prepared_bundles WHERE updated_at<? AND state NOT IN ('pending','building') AND NOT EXISTS(
+        db.execute('''DELETE FROM prepared_bundles WHERE updated_at<? AND protected_until<=? AND state IN ('evicted','failed')
+            AND NOT EXISTS(SELECT 1 FROM prepared_cold c WHERE c.service=prepared_bundles.service AND c.key=prepared_bundles.key)
+            AND NOT EXISTS(
             SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
             WHERE d.service=prepared_bundles.service AND d.bundle_key=prepared_bundles.key
-              AND j.status IN ('waiting','preparing','judging','running'))''',(now-7*86400,))
+              AND j.status IN ('waiting','preparing','judging','running'))''',(now-7*86400,now))
         db.execute('''DELETE FROM prepared_checkers WHERE updated_at<? AND state IN ('ready','failed')
             AND NOT EXISTS(SELECT 1 FROM prepared_bundles b WHERE b.checker_key=prepared_checkers.key)''',(now-7*86400,))
 

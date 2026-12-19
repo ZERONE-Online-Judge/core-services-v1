@@ -758,6 +758,7 @@ def test_idle_bundle_promotes_or_regenerates(prepared, monkeypatch, mode):
         cold_cache.sync(root, disk, size*2)
         cold_cache.maintain(store)
         assert len(list(root.glob("*.put"))) == 1
+        # Unused prewarmed files may leave SSD only after HDD confirmation.
         assert hot.exists()
         cold_cache.sync(root, disk, size*2)
         cold_cache.maintain(store)
@@ -841,3 +842,295 @@ def test_missing_file_and_retry_after_transient_failure(prepared):
     assert store.prepared.status("problems", key)["state"] == "pending"
     pump()
     assert store.prepared.status("problems", key)["state"] == "ready"
+
+
+def plain_bundle(prepared, service, data, until=None):
+    client, store, pump = prepared
+    value = payload(client, service, data)
+    value.pop("package_files")
+    entry = store.prepared.warm(service, value, distribute=False, protect_until=until)
+    pump()
+    with store.connect() as db:
+        row = db.execute("SELECT * FROM prepared_bundles WHERE key=? AND service=?",
+                         (entry["key"], service)).fetchone()
+    assert row["state"] == "ready", row["error"]
+    return value, row
+
+
+@pytest.mark.parametrize("service", ["contest", "problems"])
+def test_compaction_and_output_edit_preserve_lease(prepared, service):
+    from copy import deepcopy
+    client, store, pump = prepared
+    value, old = plain_bundle(prepared, service, b"original")
+    digest = hashlib.sha256(b"original").hexdigest()
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=updated_at-601")
+        db.execute("UPDATE prepared_bundles SET updated_at=0,last_used_at=1")
+    store.maintenance()
+    assert not store.artifact_path(service, digest).exists()
+    assert store.cached_artifacts(service, [digest]) == {digest: 8}
+    assert not store.cached_artifacts("editor", [digest])
+    assert submit(client, service, "original", value).status_code == 202
+    node = register(client, capabilities=[BUNDLE_PROTOCOL])
+    [job] = claim(client, node)
+    assert job["disk_bundle"]["sha256"] == old["hash"]
+    url = job["testcases"][0]["output_url"]
+    assert client.get(url).content == b"original"
+    revised = deepcopy(value)
+    replacement = blob(client, service, b"replacement")
+    revised["testcases"][0]["output_url"] = "artifact://" + replacement
+    assert submit(client, service, "update", revised).status_code == 202
+    pump()
+    [second] = claim(client, node)
+    assert second["disk_bundle"]["sha256"] != old["hash"]
+    assert client.get(second["testcases"][0]["output_url"]).content == b"replacement"
+    assert client.get(second["testcases"][0]["input_url"]).content == b"original"
+    assert client.get(url).content == b"original"
+    assert final(client, job).status_code == 200
+    assert client.get(url).status_code == 404
+    assert final(client, second).status_code == 200
+    with store.connect() as db:
+        assert not db.execute("SELECT 1 FROM packed_job_files").fetchone()
+
+
+def test_ssd_admission_combines_service_and_global_lru(prepared):
+    import time
+    from zoj_judge.store import JudgeError
+    client, store, _ = prepared
+    packages = [plain_bundle(prepared, "problems", data) for data in (b"one", b"two", b"tri")]
+    size = packages[0][1]["size"]
+    store.settings.prepared_cache_bytes = 3*size
+    with store.connect(write=True) as db:
+        for i, (_, row) in enumerate(packages):
+            db.execute("UPDATE prepared_bundles SET updated_at=?,last_used_at=? WHERE key=?", (i, i, row["key"]))
+    store.maintenance()
+    # Oldest package is reused. It must survive the next insertion.
+    assert submit(client, "problems", "touch", packages[0][0]).status_code == 202
+    node = register(client, capabilities=[BUNDLE_PROTOCOL])
+    [job] = claim(client, node)
+    assert final(client, job).status_code == 200
+    _, contest = plain_bundle(prepared, "contest", b"pin", int(time.time()) + 90000)
+    assert contest["size"] == size
+    def ready():
+        with store.connect() as db:
+            return {r[0] for r in db.execute("SELECT hash FROM prepared_bundles WHERE state='ready'")}
+    survivor = packages[0][1]["hash"]
+    assert ready() == {survivor, packages[2][1]["hash"], contest["hash"]}
+    with store.connect(write=True) as db:
+        with pytest.raises(JudgeError, match="artifact_quota_exceeded"):
+            store.prepared.make_room(db, 0, "contest", 1)
+        with pytest.raises(ValueError, match="busy"):
+            store.prepared.make_room(db, 3*size)
+    assert len(ready()) == 3
+    with store.connect(write=True) as db:
+        store.prepared.make_room(db, size, "problems", 1)
+    assert ready() == {survivor, contest["hash"]}
+    with store.connect(write=True) as db:
+        db.execute("UPDATE prepared_bundles SET protected_until=1")
+        store.prepared.make_room(db, 3*size)
+    assert not ready()
+
+
+@pytest.fixture
+def archive_disk(prepared, monkeypatch):
+    import tempfile
+    import threading
+    from zoj_judge import cold_cache
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        root = Path(tmp)
+        disk = root / "disk"
+        disk.mkdir()
+        monkeypatch.setattr(cold_cache, "bridge", lambda store: root)
+        cold_cache.sync(root, disk, 1024**2)
+        with cold_cache.reader(root, disk) as server:
+            thread = threading.Thread(target=server.serve_forever, args=(.01,), daemon=True)
+            thread.start()
+            try:
+                yield root, disk
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+def test_cold_only_after_compaction_and_two_simultaneous_hits(prepared, archive_disk):
+    from concurrent.futures import ThreadPoolExecutor
+    from zoj_judge import cold_cache, cache_inventory
+    client, store, _ = prepared
+    root, disk = archive_disk
+    value, row = plain_bundle(prepared, "problems", b"cold only")
+    digest = hashlib.sha256(b"cold only").hexdigest()
+    cold_cache.sync(root, disk, 1024**2)
+    cold_cache.maintain(store)
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=updated_at-610")
+    store.maintenance()
+    assert not store.artifact_path("problems", digest).exists()
+    hot = store.artifact_path("problems", row["hash"])
+    assert not hot.exists()
+    assert cache_inventory.details(store, "problems", row["key"])["unique_bytes"] == 9
+    assert not hot.exists()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(lambda _: store.cached_artifacts("problems", [digest]), range(2))) == [{digest: 9}]*2
+    assert hot.read_bytes() == (disk / ("problems-" + row["hash"])).read_bytes()
+    cold_cache.maintain(store)
+    assert hot.exists()
+    assert submit(client, "problems", "hot", value).status_code == 202
+
+
+def test_contest_pin_deadline_and_self_repair(prepared, archive_disk):
+    import time
+    from zoj_judge import cold_cache
+    client, store, pump = prepared
+    root, disk = archive_disk
+    until = int(time.time()) + 86400
+    value, row = plain_bundle(prepared, "contest", b"protected", until)
+    name = "contest-" + row["hash"]
+    hot = store.artifact_path("contest", row["hash"])
+    cold_cache.sync(root, disk, 1024**2)
+    cold_cache.maintain(store)
+    path = f"{PREFIX}/contest/prepared/{row['key']}/protect"
+    assert client.post(path, params={"until": until}, headers=headers("problems")).status_code in (401, 403)
+    def check(deadline):
+        return client.post(path, params={"until": deadline}, headers=headers("contest")).json()["data"]
+    assert check(until + 300)["healthy"]
+    assert check(until)["protected_until"] == until + 300
+    assert (root / (name + ".pin")).stat().st_mtime == until + 300
+    cold_cache.sync(root, disk, 1)
+    assert (disk / name).is_file()
+    cold_cache.sync(root, disk, 1024**2)
+    old = hot.read_bytes()
+    hot.write_bytes(b"!" * len(old))
+    assert check(until)["healthy"]
+    assert hot.read_bytes() == old
+    (disk / name).write_bytes(b"?" * len(old))
+    cold_cache.sync(root, disk, 1024**2)
+    assert check(until)["healthy"]
+    cold_cache.sync(root, disk, 1024**2)
+    assert (disk / name).read_bytes() == old
+    hot.unlink()
+    (disk / name).unlink()
+    cold_cache.sync(root, disk, 1024**2)
+    assert not check(until)["healthy"]
+    store.prepared.warm("contest", value, distribute=False, protect_until=until)
+    pump()
+    assert check(until)["healthy"]
+    assert hot.read_bytes() == old
+
+
+def test_retirement_failure_isolated_retry_and_reupload(prepared, monkeypatch):
+    from zoj_judge import storage
+    client, store, _ = prepared
+    digests = [blob(client, "problems", data) for data in (b"retry", b"replace", b"other")]
+    files = [store.artifact_path("problems", h) for h in digests]
+    original = Path.unlink
+    def locked(path, **kw):
+        if path in files[:2]:
+            raise PermissionError("busy")
+        return original(path, **kw)
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=0")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", locked)
+        store.maintenance()
+    assert [p.exists() for p in files] == [True, True, False]
+    with store.connect() as db:
+        assert db.execute("SELECT count(*) FROM retired_artifacts").fetchone()[0] == 2
+    blob(client, "problems", b"replace")
+    storage.retire(Store(store.settings))
+    assert [p.exists() for p in files] == [False, True, False]
+    assert not storage.reconcile(store)
+    with store.connect() as db:
+        assert not db.execute("SELECT 1 FROM retired_artifacts").fetchone()
+
+
+def test_hdd_lru_limits_bad_upload_and_cleanup_errors(archive_disk, monkeypatch):
+    import os
+    import time
+    from zoj_judge import cold_cache
+    root, disk = archive_disk
+    def queue(data, service="problems"):
+        name = service + "-" + hashlib.sha256(data).hexdigest()
+        (root / (name + ".put")).write_bytes(data)
+        return name
+    def sync():
+        cold_cache.sync(root, disk, 12)
+    pin, a, b = queue(b"keep", "contest"), queue(b"cold"), queue(b"warm")
+    sync()
+    until = time.time() + 86400
+    (root / (pin + ".pin")).touch()
+    os.utime(root / (pin + ".pin"), (until, until))
+    for i, name in enumerate([pin, a, b]):
+        os.utime(root / (name + ".ok"), (i, i))
+    queue(b"larger than limit")
+    queue(b"need-nine")
+    bad = queue(b"damaged")
+    (root / (bad + ".put")).write_bytes(b"invalid")
+    sync()
+    assert {f.name for f in disk.iterdir()} == {pin, a, b}
+    new = queue(b"next")
+    original = Path.unlink
+    def busy(path, **kw):
+        if path == disk / a:
+            raise PermissionError("busy")
+        return original(path, **kw)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", busy)
+        sync()
+    assert (root / (new + ".put")).exists()
+    assert {f.name for f in disk.iterdir()} == {pin, a, b}
+    sync()
+    assert {f.name for f in disk.iterdir()} == {pin, new, b}
+    assert not (root / (a + ".ok")).exists()
+    (root / (b + ".ok")).unlink()
+    (disk / ".copy-interrupted").write_bytes(b"leftover")
+    sync()
+    assert (root / (b + ".ok")).is_file()
+    assert not (disk / ".copy-interrupted").exists()
+    os.utime(root / (pin + ".pin"), (0, 0))
+    both = queue(b"12345678")
+    sync()
+    assert {f.name for f in disk.iterdir()} == {b, both}
+    assert not list(root.glob("*.pin"))
+    assert not list(root.glob("*.put"))
+
+
+def test_cold_eviction_cleans_index_and_accepts_fresh_source(prepared, archive_disk):
+    from zoj_judge import cold_cache
+    client, store, pump = prepared
+    root, disk = archive_disk
+    value, row = plain_bundle(prepared, "problems", b"new upload")
+    digest = hashlib.sha256(b"new upload").hexdigest()
+    cold_cache.sync(root, disk, 1024**2)
+    cold_cache.maintain(store)
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=0")
+    store.maintenance()
+    cold_cache.sync(root, disk, 1)
+    cold_cache.maintain(store)
+    assert not store.cached_artifacts("problems", [digest])
+    with store.connect() as db:
+        for table in ("bundle_members", "prepared_cold", "bundle_staging", "retired_artifacts"):
+            assert not db.execute(f"SELECT 1 FROM {table}").fetchone()
+    assert submit(client, "problems", "miss", value).status_code == 409
+    cold_cache.sync(root, disk, 1024**2)
+    blob(client, "problems", b"new upload")
+    assert submit(client, "problems", "restored", value).status_code == 202
+    pump()
+    assert store.artifact_path("problems", row["hash"]).is_file()
+
+
+def test_damaged_hot_cache_misses_after_compaction(prepared):
+    client, store, pump = prepared
+    value, row = plain_bundle(prepared, "problems", b"repair")
+    hot = store.artifact_path("problems", row["hash"])
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=updated_at-601")
+    store.maintenance()
+    original = hot.read_bytes()
+    hot.write_bytes(b"x" * len(original))
+    digest = hashlib.sha256(b"repair").hexdigest()
+    assert not store.cached_artifacts("problems", [digest])
+    assert blob(client, "problems", b"repair") == digest
+    assert submit(client, "problems", "after-loss", value).status_code == 202
+    pump()
+    assert hot.read_bytes() == original

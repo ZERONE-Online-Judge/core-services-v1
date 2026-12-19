@@ -1,4 +1,7 @@
 """Transactional quota accounting and crash-recoverable file retirement."""
+from functools import lru_cache
+import hashlib
+import logging
 import os
 
 from zoj_judge_formats.prepared import HASH
@@ -56,12 +59,23 @@ def retire(store, limit=500):
     # Deleting before commit loses files on rollback. Unlinking without the
     # writer fence after commit races a PUT for the same content.
     with store.connect(write=True) as db:
-        rows = db.execute("SELECT service,hash FROM retired_artifacts LIMIT ?", (limit,)).fetchall()
+        rows = db.execute("SELECT service,hash FROM retired_artifacts ORDER BY rowid LIMIT ?", (limit,)).fetchall()
+        failed = 0
         for service, checksum in rows:
             if not db.execute("SELECT 1 FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone():
-                store.artifact_path(service, checksum).unlink(missing_ok=True)
+                try:
+                    store.artifact_path(service, checksum).unlink(missing_ok=True)
+                except OSError:
+                    # Rotate failed deletions to the end of the durable queue.
+                    # A new PUT cancels a pending deletion in judge_file_insert.
+                    db.execute("DELETE FROM retired_artifacts WHERE service=? AND hash=?", (service, checksum))
+                    db.execute("INSERT INTO retired_artifacts VALUES(?,?)", (service, checksum))
+                    failed += 1
+                    continue
             db.execute("DELETE FROM retired_artifacts WHERE service=? AND hash=?", (service, checksum))
-    return len(rows) == limit
+    if failed:
+        logging.getLogger(__name__).warning("Deferred %d failed cache deletions", failed)
+    return len(rows) == limit and failed < limit
 
 
 def headroom(path):
@@ -76,3 +90,21 @@ def stored(store, service, checksum, size):
         return store.artifact_path(service, checksum).stat().st_size == size
     except OSError:
         return False
+
+
+def verified(store, service, checksum, size):
+    """A cache hit can skip hashing only while file identity stays unchanged."""
+    if not stored(store, service, checksum, size):
+        return False
+    path = store.artifact_path(service, checksum)
+    try:
+        info = path.stat()
+        return _digest(path, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) == checksum
+    except OSError:
+        return False
+
+
+@lru_cache(maxsize=4096)
+def _digest(path, inode, size, mtime, ctime):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()

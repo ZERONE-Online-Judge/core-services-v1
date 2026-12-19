@@ -5,7 +5,7 @@ import json
 import re
 
 from zoj_judge_formats.prepared import artifact_hash
-from . import cold_cache, storage
+from . import cold_cache, packed, storage
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS prepared_labels (
@@ -57,6 +57,7 @@ def _summary(db, store, row, online):
         checker = "missing"
     return {
         "service": service, "key": key, "state": state, "updated_at": row["updated_at"],
+        "protected_until": row["protected_until"] or None,
         "labels": [dict(item) for item in labels],
         "size": row["size"] if state == "ready" else None, "cold_size": cold_size,
         "checker_state": checker, "checker_name": row["name"], "checker_key": row["checker_key"],
@@ -100,12 +101,12 @@ def inventory(store, *, service=None, view="ready", q="", page=1):
             COUNT(*) FILTER(WHERE b.state IN ('pending','building')) AS pending,
             COUNT(*) FILTER(WHERE b.state='failed' OR c.state='failed') AS failed
             """ + join + where, args).fetchone())
-        rows = db.execute("""SELECT b.service,b.key,b.state,b.updated_at,b.size,b.hash,b.checker_key,
+        rows = db.execute("""SELECT b.service,b.key,b.state,b.updated_at,b.protected_until,b.size,b.hash,b.checker_key,
             c.service AS owner,c.state AS checker_state,c.hash AS compiled,c.size AS compiled_size,
             json_extract(c.spec,'$.source_name') AS name""" + join + where + " AND " + filters[view] +
             " ORDER BY b.updated_at DESC,b.service,b.key LIMIT ? OFFSET ?",
             (*args, PAGE_SIZE, (page - 1) * PAGE_SIZE))
-        used = db.execute("SELECT COALESCE(SUM(size),0) FROM prepared_bundles WHERE state='ready'").fetchone()[0]
+        used = store.prepared.usage(db)
         return {"counts": counts, "total": counts[view], "page": page, "page_size": PAGE_SIZE,
                 "ssd": {"used": used, "limit": store.settings.prepared_cache_bytes}, "hdd": hdd,
                 "items": [_summary(db, store, row, hdd is not None) for row in rows]}
@@ -126,9 +127,15 @@ def details(store, service, key):
         groups["resources"] = [artifact_hash(f.get("url")) for f in assignment.get("package_files") or []]
         hashes = set().union(*groups.values()) - {None}
         # Check actual files without invoking the normal touch-on-lookup cache.
-        stored = {h: size for h, size in db.execute("""SELECT hash,size FROM artifacts WHERE service=?
-                   AND hash IN (SELECT value FROM json_each(?))""", (service, json.dumps(sorted(hashes))))
-                  if storage.stored(store, service, h, size)}
+        located = packed.locate(store, db, service, hashes)
+        stored = {h: size for h, (size, _) in located.items()}
+        if cold_cache.status(store):
+            cold = db.execute("SELECT hash FROM prepared_cold WHERE service=? AND key=? AND confirmed=1",
+                              (service, key)).fetchone()
+            if cold and cold_cache.archived(store, service, cold[0]):
+                stored.update((h, size) for h, size in db.execute(
+                    "SELECT hash,size FROM bundle_members WHERE service=? AND archive=?", (service, cold[0]))
+                    if h in hashes)
         files = {}
         for name, values in groups.items():
             counts = Counter(values)

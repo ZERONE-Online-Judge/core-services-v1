@@ -16,10 +16,10 @@ from zipfile import BadZipFile
 import httpx
 from fastapi import FastAPI, HTTPException, Path as RoutePath, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from . import cache_inventory, cold_cache
+from . import cache_inventory, cold_cache, packed
 from .diagnostics import record_upload
 from .history import history
 from .actor_references import reference_from_headers
@@ -463,14 +463,23 @@ def create_app(settings: Settings | None = None):
         return envelope(store.status(service, job_id))
 
     @app.post('/api/judge/v1/{service}/prepared',status_code=202)
-    async def warm_prepared(service: Service,request: Request,distribute: bool=True):
+    async def warm_prepared(service: Service,request: Request,distribute: bool=True,
+                            protect_until: int | None = Query(None, ge=0, le=4102444800)):
         client(request,service)
         try:
             value=JobSubmission.model_validate(validate_json(await read_bytes(request,settings.max_assignment_bytes)))
         except (ValueError,ValidationError):
             raise JudgeError(422,'invalid_assignment') from None
         assignment_artifacts(service,value,settings)
-        return envelope(await asyncio.to_thread(store.prepared.warm,service,value.assignment,distribute=distribute))
+        if service != "contest" and protect_until is not None:
+            raise JudgeError(403, "contest_only")
+        return envelope(await asyncio.to_thread(store.prepared.warm,service,value.assignment,
+                                               distribute=distribute,protect_until=protect_until))
+
+    @app.post("/api/judge/v1/contest/prepared/{key}/protect")
+    def protect_contest(key: Digest, request: Request, until: int = Query(..., ge=0, le=4102444800)):
+        client(request, "contest")
+        return envelope(store.prepared.protect(key, until))
 
     @app.get('/api/judge/v1/{service}/prepared/{key}')
     def prepared_status(service: Service,key: Digest,request: Request):
@@ -709,7 +718,10 @@ def create_app(settings: Settings | None = None):
 
     @app.get("/api/internal/judge/jobs/{job_id}/artifacts/{checksum}")
     def download(job_id: ID, checksum: Digest, ticket: Annotated[str, Query(pattern=DIGEST_PATTERN)]):
-        return FileResponse(store.download(job_id, checksum, ticket), media_type="application/octet-stream")
+        source = store.download(job_id, checksum, ticket)
+        if isinstance(source, packed.Member):
+            return StreamingResponse(source.chunks(), media_type="application/octet-stream")
+        return FileResponse(source, media_type="application/octet-stream")
 
     @app.post("/api/internal/judge/jobs/{job_id}/lease:renew")
     def renew(job_id: ID, data: LeaseRequest):

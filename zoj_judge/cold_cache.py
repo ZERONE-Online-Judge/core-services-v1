@@ -5,6 +5,7 @@ Only Core creates hard links there. A stalled disk cannot block SSD eviction.
 """
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -16,9 +17,14 @@ import threading
 import time
 import zipfile
 
+from zoj_judge_formats.catalog import CATALOG_DIGEST
+from zoj_judge_formats.prepared import BUNDLE_FORMAT
+from . import storage
+
+promotion_locks = [threading.Lock() for _ in range(16)]
+
 GIB = 1024**3
 CHUNK = 1024**2
-MAX_AGE = 7 * 86400
 NAME = re.compile(r"(contest|problems|editor)-[a-f0-9]{64}")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS prepared_cold (
@@ -27,7 +33,44 @@ CREATE TABLE IF NOT EXISTS prepared_cold (
     PRIMARY KEY(service,key),
     FOREIGN KEY(service,key) REFERENCES prepared_bundles(service,key) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS prepared_cold_hash ON prepared_cold(service,hash);
 """
+
+
+CLEANUP = """
+CREATE TRIGGER IF NOT EXISTS member_delete_hot AFTER DELETE ON artifacts
+WHEN NOT EXISTS(SELECT 1 FROM prepared_cold WHERE service=OLD.service AND hash=OLD.hash)
+BEGIN
+    DELETE FROM bundle_members WHERE service=OLD.service AND archive=OLD.hash;
+END;
+CREATE TRIGGER IF NOT EXISTS member_delete_cold AFTER DELETE ON prepared_cold
+WHEN NOT EXISTS(SELECT 1 FROM prepared_cold WHERE service=OLD.service AND hash=OLD.hash)
+  AND NOT EXISTS(SELECT 1 FROM artifacts WHERE service=OLD.service AND hash=OLD.hash)
+BEGIN
+    DELETE FROM bundle_members WHERE service=OLD.service AND archive=OLD.hash;
+END;
+"""
+
+
+def pin(store, service, h, until):
+    try:
+        _pin(store, service, h, until)
+    except OSError:
+        # SSD protection is authoritative even if the optional bridge fails.
+        logging.getLogger(__name__).warning("HDD pin deferred")
+
+
+def _pin(store, service, h, until):
+    """Only Core writes expiration markers. A shared blob uses the latest end time."""
+    root = bridge(store)
+    if not root.is_dir():
+        return
+    marker = root / f"{service}-{h}.pin"
+    if not marker.exists() or marker.stat().st_mtime < until:
+        temporary = marker.with_suffix(".pin-new")
+        temporary.touch()
+        os.utime(temporary, (until, until))
+        temporary.replace(marker)
 
 
 def bridge(store):
@@ -48,72 +91,167 @@ def archived(store, service, checksum):
     return bool(checksum and (bridge(store) / (service + "-" + checksum + ".ok")).is_file())
 
 
+def touch(store, service, h):
+    """A real SSD hit also renews the HDD copy, without a disk RPC."""
+    try:
+        os.utime(bridge(store) / f"{service}-{h}.ok", None)
+    except OSError:
+        pass
+
+
+def handoff(store):
+    """Offer verified immutable bundles to the HDD worker without blocking on disk I/O."""
+    root = bridge(store)
+    hdd = status(store)
+    if not hdd:
+        return None
+    try:
+        return _handoff(store, root, hdd)
+    except OSError:
+        return None
+
+
+def _handoff(store, root, hdd):
+    pending = {}
+    for path in root.glob("*.put"):
+        try:
+            pending[path] = path.stat().st_size
+        except FileNotFoundError:
+            continue
+
+    def enqueue(db, service, h, size):
+        target = root / f"{service}-{h}.put"
+        if size > hdd["limit"]:
+            return
+        present = archived(store, service, h)
+        if not present and target not in pending:
+            if len(pending) >= 128 or sum(pending.values()) + size > 8*GIB:
+                return
+            try:
+                os.link(store.artifact_path(service, h), target)
+                pending[target] = size
+            except OSError:
+                return
+        db.execute("""INSERT INTO prepared_cold
+            SELECT service,key,hash,size,? FROM prepared_bundles
+            WHERE service=? AND hash=? AND state='ready'
+            ON CONFLICT(service,key) DO UPDATE SET hash=excluded.hash,
+                size=excluded.size,confirmed=excluded.confirmed""", (int(present), service, h))
+
+    return enqueue
+
+
 def maintain(store):
-    """Stage only idle bundles. Keep hot data available during the copy."""
+    """Keep warm-only packages on HDD. A used SSD copy survives until pressure."""
     root = bridge(store)
     if not store.settings.prepared_artifacts_enabled or not status(store):
         return
-    now = time.time()
     with store.connect() as db:
-        rows = db.execute("""SELECT b.service,b.key,b.hash,b.size,b.updated_at FROM prepared_bundles b
-            WHERE b.state='ready' AND b.updated_at<? AND b.updated_at>?
-            AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
-              WHERE d.service=b.service AND d.bundle_key=b.key AND j.status IN ('waiting','preparing','judging','running'))
-            ORDER BY b.updated_at""", (now - 6*3600, now - MAX_AGE)).fetchall()
-        copies = db.execute("SELECT service,key,hash,confirmed FROM prepared_cold").fetchall()
-    changed_copies = []
-    for service, key, h, confirmed in copies:
-        present = archived(store, service, h)
-        if present != confirmed:
-            changed_copies.append((int(present), service, key, h))
-    queued = pending_bytes = 0
-    for path in root.glob("*.put"):
-        try:
-            pending_bytes += path.stat().st_size
-            queued += 1
-        except FileNotFoundError:
-            continue
-    retire = []
-    staged = []
-    known = {(service, key, h) for service, key, h, _ in copies}
-    for service, key, h, size, updated in rows:
-        if archived(store, service, h):
-            if (service, key, h) not in known:
-                staged.append((service, key, h, size))
-            if updated < now - 86400 and len(retire) < 50:
-                retire.append((service, key, h, size, updated))
-            continue
-        if queued >= 32 or pending_bytes + size > GIB:
-            continue
-        target = root / f"{service}-{h}.put"
-        try:
-            os.link(store.artifact_path(service, h), target)
-        except (FileExistsError, FileNotFoundError):
-            continue
-        queued += 1
-        pending_bytes += size
-        staged.append((service, key, h, size))
-    if not staged and not retire and not changed_copies:
+        copies = db.execute("""SELECT c.service,c.key,c.hash,c.confirmed,b.state,b.last_used_at,b.proactive
+            FROM prepared_cold c JOIN prepared_bundles b USING(service,key)""").fetchall()
+        backlog = db.execute("""SELECT service,hash,size FROM prepared_bundles b
+            WHERE state='ready' AND NOT EXISTS(SELECT 1 FROM prepared_cold c
+              WHERE c.service=b.service AND c.key=b.key)
+            ORDER BY b.updated_at DESC LIMIT 128""").fetchall()
+    changes, missing, standby = [], [], []
+    for service, key, h, confirmed, state, accessed, proactive in copies:
+        if not archived(store, service, h):
+            if not (root / f"{service}-{h}.put").exists() and (confirmed or state != "ready"):
+                missing.append((service, key, h))
+        else:
+            if not confirmed:
+                changes.append((service, key, h))
+            if state == "ready" and not accessed and not proactive and len(standby) < 128:
+                standby.append((service, h))
+    if not (changes or missing or standby or backlog):
         return
+    enqueue = handoff(store) if backlog else None
     with store.connect(write=True) as db:
-        db.executemany("UPDATE prepared_cold SET confirmed=? WHERE service=? AND key=? AND hash=?", changed_copies)
-        for service, key, h, size in staged + [r[:4] for r in retire]:
-            db.execute("""INSERT OR REPLACE INTO prepared_cold SELECT service,key,hash,size,?
-                FROM prepared_bundles WHERE service=? AND key=? AND hash=? AND state='ready'""",
-                (int(archived(store, service, h)), service, key, h))
-        for service, key, h, size, updated in retire:
+        if enqueue:
+            for service, h, size in backlog:
+                enqueue(db, service, h, size)
+        db.executemany("UPDATE prepared_cold SET confirmed=1 WHERE service=? AND key=? AND hash=?", changes)
+        for service, key, h in missing:
+            if not (root / f"{service}-{h}.put").exists() and not archived(store, service, h):
+                # Do not immediately refill an HDD victim from a still-hot SSD copy.
+                db.execute("""UPDATE prepared_cold SET confirmed=0 WHERE service=? AND key=? AND hash=?""",
+                           (service, key, h))
+                db.execute("""DELETE FROM prepared_cold WHERE service=? AND key=? AND hash=?
+                    AND NOT EXISTS(SELECT 1 FROM prepared_bundles WHERE service=? AND key=? AND state='ready')""",
+                    (service, key, h, service, key))
+        for service, h in standby:
             if not archived(store, service, h):
                 continue
-            changed = db.execute("""UPDATE prepared_bundles SET state='evicted',hash=NULL,size=NULL
-                WHERE service=? AND key=? AND hash=? AND state='ready' AND updated_at=?
-                AND NOT EXISTS(SELECT 1 FROM job_artifacts WHERE service=? AND hash=?)
-                AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d JOIN jobs j ON j.core_id=d.core_id
-                  WHERE d.service=? AND d.bundle_key=? AND j.status IN ('waiting','preparing','judging','running'))""",
-                (service, key, h, updated, service, h, service, key)).rowcount
-            if changed:
-                db.execute("""DELETE FROM artifacts WHERE service=? AND hash=?
-                    AND NOT EXISTS(SELECT 1 FROM prepared_bundles WHERE service=? AND hash=? AND state='ready')""",
-                    (service, h, service, h))
+            if not db.execute("SELECT 1 FROM bundle_members WHERE service=? AND archive=? LIMIT 1",
+                              (service, h)).fetchone():
+                # Legacy bundles must be indexed before removing the SSD copy.
+                continue
+            # Never evict a working set because an upload or a second key
+            # shares its archive. Check again under the same writer lock.
+            if not db.execute("""SELECT 1 FROM prepared_bundles WHERE service=? AND hash=? AND state='ready'
+                  AND (last_used_at IS NOT NULL OR proactive=1)""", (service, h)).fetchone():
+                store.prepared.demote(db, service, h)
+
+
+def promote(store, service, hashes, *, exact=None):
+    """A bridge failure is a cache miss. Service uploads remain available."""
+    try:
+        _promote(store, service, hashes, exact)
+    except OSError:
+        logging.getLogger(__name__).warning("HDD promotion deferred")
+
+
+def _promote(store, service, hashes, exact):
+    from .store import JudgeError
+    if not (hashes or exact) or not status(store):
+        return
+    wanted = set(hashes)
+    with store.connect() as db:
+        candidates = [(exact, 1)] if exact else db.execute("""SELECT m.archive,COUNT(*) hits FROM json_each(?) wanted
+            CROSS JOIN bundle_members m ON m.service=? AND m.hash=wanted.value
+            WHERE EXISTS(SELECT 1 FROM prepared_cold c WHERE c.service=m.service AND c.hash=m.archive)
+            GROUP BY m.archive ORDER BY hits DESC LIMIT 8""",
+            (json.dumps(list(wanted)), service)).fetchall()
+    for h, _ in candidates:
+        if not archived(store, service, h):
+            continue
+        # A lookup with common blobs must not warm an arbitrary number of packages.
+        with promotion_locks[int(h[:2], 16) % len(promotion_locks)]:
+            with store.connect() as db:
+                row = db.execute("""SELECT key,size FROM prepared_cold WHERE service=? AND hash=? LIMIT 1""",
+                                 (service, h)).fetchone()
+                if not row:
+                    continue
+                sizes = dict(db.execute("SELECT hash,size FROM bundle_members WHERE service=? AND archive=?",
+                                        (service, h)))
+                active = db.execute("""SELECT 1 FROM prepared_bundles WHERE service=?
+                    AND state='ready' AND hash=?""", (service, h)).fetchone()
+            if not sizes or (not exact and not wanted.intersection(sizes)):
+                continue
+            if active and storage.verified(store, service, h, row["size"]):
+                return
+            manifest = {"files": sorted(sizes), "sizes": sizes,
+                        "catalog_digest": CATALOG_DIGEST, "format": BUNDLE_FORMAT}
+
+            def activate(db):
+                now = time.time()
+                db.execute("""UPDATE prepared_bundles SET state='ready',hash=?,size=?,updated_at=?,last_used_at=?
+                    WHERE service=? AND state='evicted' AND key IN (
+                      SELECT key FROM prepared_cold WHERE service=? AND hash=?)""",
+                    (h, row["size"], now, now, service, service, h))
+
+            with tempfile.NamedTemporaryFile(dir=store.settings.artifact_dir / "incoming",
+                                             prefix="prepared-bundle-", delete=False) as tmp:
+                path = Path(tmp.name)
+            try:
+                if not restore(store, service, row["key"], manifest, path):
+                    return
+                store.store_artifact(service, h, path, row["size"], bundle=True, activate=activate)
+            except (ValueError, JudgeError):
+                return
+            finally:
+                path.unlink(missing_ok=True)
+            return
 
 
 def restore(store, service, key, manifest, path):
@@ -151,7 +289,7 @@ def restore(store, service, key, manifest, path):
         return False
 
 
-def write_archive(source, dest):
+def write_archive(source, dest, admit=lambda: True):
     fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".copy-")
     try:
         digest = hashlib.sha256()
@@ -163,43 +301,104 @@ def write_archive(source, dest):
             os.fsync(out.fileno())
         if digest.hexdigest() != dest.name.split("-")[-1]:
             raise ValueError("invalid bundle digest")
+        if not admit():
+            return False
         os.replace(tmp, dest)
+        return True
     finally:
         Path(tmp).unlink(missing_ok=True)
 
 
 def sync(root, disk, limit):
-    now = time.time()
-    items = []
-    for f in disk.iterdir():
-        if NAME.fullmatch(f.name):
-            info = f.stat()
-            items.append((info.st_mtime, info.st_size, f))
-    items.sort()
-    used = sum(size for _, size, _ in items)
-    pending = [p for p in root.glob("*.put") if NAME.fullmatch(p.stem)]
-    needed = sum(p.stat().st_size for p in pending)
-    for stamp, size, dest in items:
-        if stamp >= now - MAX_AGE and used + needed <= limit:
-            break
-        (root / (dest.name + ".ok")).unlink(missing_ok=True)
-        dest.unlink(missing_ok=True)
-        used -= size
-    for source in pending:
-        size = source.stat().st_size
-        if size + used > limit or shutil.disk_usage(disk).free < size + 2*GIB:
-            source.unlink(missing_ok=True)
-            continue
-        dest = disk / source.stem
+    def inventory():
+        return {f: f.stat().st_size for f in disk.iterdir() if NAME.fullmatch(f.name)}
+
+    items = inventory()
+    # Recover after a crash between rename and confirmation. Recheck bytes
+    # on external modifications, even when the file length is unchanged.
+    for path in list(items):
+        marker = root / (path.name + ".ok")
         try:
-            previous = dest.stat().st_size if dest.exists() else 0
-            write_archive(source, dest)
-            (root / (dest.name + ".ok")).touch()
-            used += size - previous
+            if marker.exists() and path.stat().st_ctime_ns <= marker.stat().st_ctime_ns:
+                continue
+            with path.open("rb") as source:
+                valid = hashlib.file_digest(source, "sha256").hexdigest() == path.name.split("-")[-1]
+            if valid:
+                marker.touch()
+            else:
+                marker.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
+                del items[path]
+        except FileNotFoundError:
+            items.pop(path, None)
+    used = sum(items.values())
+
+    def last_use(f):
+        try:
+            return (root / (f.name + ".ok")).stat().st_mtime_ns
+        except FileNotFoundError:
+            return 0
+
+    def protected(dest):
+        try:
+            return (root / (dest.name + ".pin")).stat().st_mtime > time.time()
+        except FileNotFoundError:
+            return False
+
+    def admit(incoming=None, extra=0):
+        nonlocal used
+        required = used + extra - limit
+        if required <= 0:
+            return True
+        victims = []
+        for dest in sorted(items, key=lambda f: (last_use(f), f.name)):
+            if dest == incoming or protected(dest):
+                continue
+            victims.append(dest)
+            required -= items[dest]
+            if required <= 0:
+                break
+        if required > 0:
+            return False
+        for dest in victims:
+            if protected(dest):
+                return False
+            dest.unlink(missing_ok=True)
+            (root / (dest.name + ".ok")).unlink(missing_ok=True)
+            used -= items.pop(dest)
+        return True
+
+    for leftover in disk.glob(".copy-*"):
+        leftover.unlink(missing_ok=True)
+    admit()
+    for source in sorted(root.glob("*.put")):
+        if not NAME.fullmatch(source.stem):
+            continue
+        try:
+            size = source.stat().st_size
+            dest = disk / source.stem
+            if size > limit or shutil.disk_usage(disk).free < size + 2*GIB:
+                source.unlink(missing_ok=True)
+                continue
+            # Never trim for an oversized, corrupt or unadmittable handoff.
+            extra = size - items.get(dest, 0)
+            if write_archive(source, dest, lambda: admit(dest, extra)):
+                (root / (dest.name + ".ok")).touch()
+                used += extra
+                items[dest] = size
         except ValueError:
-            pass
-        finally:
-            source.unlink(missing_ok=True)
+            logging.getLogger(__name__).warning("Rejected damaged bundle handoff")
+        except OSError as error:
+            # Keep the hardlink for the next cycle. Do not stall other writes.
+            logging.getLogger(__name__).warning("HDD copy deferred (errno %s)", error.errno)
+            continue
+        source.unlink(missing_ok=True)
+    for marker in root.glob("*.pin"):
+        if marker.stat().st_mtime <= time.time():
+            marker.unlink(missing_ok=True)
+    for marker in root.glob("*.ok"):
+        if disk / marker.stem not in items:
+            marker.unlink(missing_ok=True)
     stage = root / "status.tmp"
     stage.write_text(json.dumps({"at": time.time(), "used": used, "limit": limit}))
     stage.replace(root / "status")
@@ -214,6 +413,7 @@ def reader(root, disk):
                 if NAME.fullmatch(name):
                     with (disk / name).open("rb") as source:
                         self.connection.sendfile(source)
+                        os.utime(root / (name + ".ok"), None)
             except (OSError, UnicodeError):
                 return
 
@@ -231,8 +431,14 @@ def serve(root, disk, limit):
     with reader(root, disk) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         while True:
-            sync(root, disk, limit)
-            time.sleep(10)
+            try:
+                sync(root, disk, limit)
+            except OSError as error:
+                print("HDD cache maintenance deferred:", type(error).__name__, error.errno, flush=True)
+            for _ in range(10):
+                time.sleep(1)
+                if next(root.glob("*.put"), None):
+                    break
 
 
 if __name__ == "__main__":
