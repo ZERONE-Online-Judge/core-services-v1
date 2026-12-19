@@ -701,6 +701,8 @@ def test_cache_inventory_is_read_only_and_scoped(prepared, monkeypatch):
     assert complete(client, build, result_archive(value)).status_code == 200
     pump()
     assert query(q="371")["total"] == 1
+    assert query(q="#371")["total"] == 1
+    assert query(q="37")["total"] == 0
     row = query(view="checker", q="checker.cpp")["items"][0]
     assert row["checker_state"] == "ready" and row["size"] > 0
     assert query(page=2)["items"] == []
@@ -718,6 +720,13 @@ def test_cache_inventory_is_read_only_and_scoped(prepared, monkeypatch):
         h = db.execute("SELECT hash FROM prepared_bundles WHERE key=?", (key,)).fetchone()[0]
     store.artifact_path("problems", h).unlink()
     assert query()["items"][0]["state"] == "missing"
+    with store.connect(write=True) as db:
+        db.execute("UPDATE prepared_bundles SET state='failed',error='OperationalError: database is locked'")
+    assert client.get(details, headers=ADMIN).json()["data"]["bundle_failure"] == "db_busy"
+    with store.connect(write=True) as db:
+        db.execute("UPDATE prepared_bundles SET error='secret file path'")
+    response = client.get(details, headers=ADMIN)
+    assert "secret" not in response.text and response.json()["data"]["bundle_failure"] == "other"
     with store.connect(write=True) as db:
         db.execute("DELETE FROM prepared_bundles")
         assert not db.execute("SELECT * FROM prepared_labels").fetchall()

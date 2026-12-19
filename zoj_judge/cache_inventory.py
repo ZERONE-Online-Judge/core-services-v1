@@ -75,7 +75,11 @@ def inventory(store, *, service=None, view="ready", q="", page=1):
     if service:
         conditions.append("b.service=?")
         args.append(service)
-    if q.strip():
+    if re.fullmatch(r"#?[0-9]{1,12}", q.strip()):
+        conditions.append("""EXISTS(SELECT 1 FROM prepared_labels l WHERE l.service=b.service
+                              AND l.key=b.key AND l.reference=?)""")
+        args.append(q.strip().lstrip("#"))
+    elif q.strip():
         term = q.strip().lower()
         conditions.append("""(instr(b.key,?) OR instr(b.checker_key,?) OR EXISTS(
             SELECT 1 FROM prepared_labels l WHERE l.service=b.service AND l.key=b.key
@@ -111,7 +115,7 @@ def details(store, service, key):
     from .store import JudgeError
     with store.connect() as db:
         db.execute("BEGIN")
-        row = db.execute("SELECT assignment,hash FROM prepared_bundles WHERE service=? AND key=?",
+        row = db.execute("SELECT assignment,hash,state,error FROM prepared_bundles WHERE service=? AND key=?",
                          (service, key)).fetchone()
         if row is None:
             raise JudgeError(404, "cache_record_missing")
@@ -137,4 +141,16 @@ def details(store, service, key):
                 WHERE d.checksum=? AND j.service=? AND j.status='completed'
                 AND json_extract(j.result,'$.ready')=1 GROUP BY j.node_name ORDER BY at DESC LIMIT 100""",
                 (row["hash"], service))]
-        return {"files": files, "unique_bytes": sum(stored.values()), "downloads": downloads}
+        # Never expose arbitrary storage paths or program diagnostics.
+        failure = None
+        if row["state"] == "failed":
+            failure = {
+                "OperationalError: database is locked": "db_busy",
+                "OSError: insufficient bundle disk headroom": "disk_space",
+                "ValueError: bundle exceeds reusable disk cache capacity": "bundle_limit",
+                "ValueError: reusable disk cache is busy": "busy",
+                "JudgeError: artifact_quota_exceeded": "quota",
+                "JudgeError: artifact_storage_low": "disk_space",
+            }.get(row["error"], "other")
+        return {"files": files, "unique_bytes": sum(stored.values()), "downloads": downloads,
+                "bundle_failure": failure}
