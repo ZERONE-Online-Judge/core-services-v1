@@ -10,6 +10,8 @@ from zoj_judge_formats.catalog import effective_limits
 from .actor_references import attach_admin_references
 
 SCHEMA = """
+CREATE INDEX IF NOT EXISTS judge_job_kind ON jobs(kind);
+CREATE INDEX IF NOT EXISTS judge_job_service_kind ON jobs(service,kind);
 CREATE TABLE IF NOT EXISTS judge_job_info (
     core_id TEXT PRIMARY KEY REFERENCES jobs(core_id) ON DELETE CASCADE,
     details TEXT NOT NULL
@@ -67,6 +69,12 @@ METRICS = (
     "max_score",
 )
 PAGE_SIZE = 100
+KINDS = {
+    "judge": ("judge",),
+    "tools": ("editor-execute-v1", "editor-tool-batch-v1"),
+    "checker": ("judge-checker-build-v1",),
+    "bundle": ("judge-disk-bundle-v1",),
+}
 
 
 def numeric(obj, keys):
@@ -206,7 +214,7 @@ def read_result(store, uid, detail):
         if (
             name
             and re.fullmatch(r"[0-9a-f]{32}-[0-9a-f]{64}\.json", name)
-            and row["result_size"] <= 16 * 1024 * 1024
+            and row["result_size"] <= 32 * 1024 * 1024
         ):
             with (store.settings.artifact_dir / "results" / name).open("rb") as source:
                 data = json.load(source)
@@ -231,7 +239,9 @@ def describe(job):
             return "인터랙티브 채점"
         if job.get("scoring_mode") == "ioi":
             return "부분 점수 채점"
-        return "풀이 검증" if job["service"] == "editor" else "제출 채점"
+        if job["service"] == "editor":
+            return "풀이 검증" if job.get("test_count") else "풀이 실행"
+        return "제출 채점"
     if kind == "editor-tool-batch-v1":
         return (
             " · ".join(dict.fromkeys(t["name"] for t in job.get("tools", [])))
@@ -249,7 +259,7 @@ def describe(job):
     }.get(kind, kind)
 
 
-def select_page(db, service, view, node_id, q, cursor, job_id):
+def select_page(db, service, view, node_id, q, cursor, job_id, kind):
     if job_id:
         return [
             r[0]
@@ -266,6 +276,9 @@ def select_page(db, service, view, node_id, q, cursor, job_id):
             "(core_id GLOB ? OR (service IN ('editor','contest','problems') AND id GLOB ?))"
         )
         params.extend([q + "*", q + "*"])
+    if kind != "all":
+        terms.append("kind IN (" + ",".join("?" for _ in KINDS[kind]) + ")")
+        params.extend(KINDS[kind])
     if view != "all":
         terms.append("status IN (" + ",".join("?" for _ in PHASES[view]) + ")")
         params.extend(PHASES[view])
@@ -305,13 +318,21 @@ def select_page(db, service, view, node_id, q, cursor, job_id):
 
 
 def history(
-    store, *, service=None, view="all", node_id=None, q="", cursor=None, job_id=None
+    store,
+    *,
+    service=None,
+    view="all",
+    node_id=None,
+    q="",
+    cursor=None,
+    job_id=None,
+    kind="all",
 ):
     from .store import ADMIN_BASE_COLUMNS, admin_job
 
     with store.connect() as db:
         db.execute("BEGIN")
-        ids, after = select_page(db, service, view, node_id, q, cursor, job_id)
+        ids, after = select_page(db, service, view, node_id, q, cursor, job_id, kind)
         if not ids:
             return {"items": [], "next_cursor": None}
         # Keep the jobs scan narrow, especially for multi-megabyte assignments.
@@ -327,6 +348,7 @@ def history(
         for seq in ids:
             row = by_seq[seq]
             item = admin_job(row)
+            item.pop("execution_revision", None)
             if row["info"]:
                 item.update(json.loads(row["info"]))
             if row["live"]:

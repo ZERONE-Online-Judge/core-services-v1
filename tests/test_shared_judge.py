@@ -981,6 +981,10 @@ def test_admin_history_keeps_active_pins_and_all_pages(client, settings, admin_p
             assert "cases" not in row
     filtered = client.get(url, headers=ADMIN, params={"view":"failed", "service":"editor"}).json()["data"]
     assert len(filtered["items"]) == 31
+    for kind, count in (("judge", 1), ("tools", 0), ("checker", 63), ("bundle", 62)):
+        page = client.get(url, headers=ADMIN, params={"kind":kind}).json()["data"]
+        assert len(page["items"]) == count
+        assert all("execution_revision" not in job for job in page["items"])
     admin_permissions.remove("judge.queue.view")
     assert client.get(url, headers=ADMIN).status_code == 403
 

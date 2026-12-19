@@ -587,6 +587,7 @@ def create_app(settings: Settings | None = None):
     @app.get("/api/judge/v1/admin/history")
     def admin_history(
         request: Request, service: Service | None = None,
+        kind: Literal["all", "judge", "tools", "checker", "bundle"] = "all",
         view: Literal["all", "active", "waiting", "completed", "failed", "cancelled"] = "all",
         node_id: Annotated[str, Query(pattern=NAME_PATTERN)] | None = None,
         job_id: Annotated[str, Query(pattern=r"^[0-9a-f]{32}$")] | None = None,
@@ -594,7 +595,7 @@ def create_app(settings: Settings | None = None):
         cursor: Annotated[str, Query(pattern=r"^[0-9]{1,18}(,[0-9]{1,18}){0,99}$", max_length=1900)] | None = None,
     ):
         administrator(request, "judge.queue.view")
-        return envelope(history(store, service=service, view=view, node_id=node_id, q=q, cursor=cursor, job_id=job_id))
+        return envelope(history(store, service=service, kind=kind, view=view, node_id=node_id, q=q, cursor=cursor, job_id=job_id))
 
     @app.get("/api/judge/v1/admin/actions/lookup")
     def admin_action_targets(
