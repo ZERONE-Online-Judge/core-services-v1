@@ -193,11 +193,14 @@ def cancellation_receipt(service, job_id, cancelled_at):
             "cancelled_before_create": True}
 
 
+ADMIN_TABLES = "jobs LEFT JOIN judge_cache_wait AS w USING(core_id)"
 ADMIN_BASE_COLUMNS = """core_id, node_id, id, service, kind, queue, status, current, total, phase,
     node_name, agent_version, execution_revision, catalog_id,catalog_digest,runtime_profile_id,
     created_at, first_assigned_at, assigned_at,
-    judging_started_at, updated_at, finished_at, attempts,
-    result_file IS NOT NULL AS result_file, result IS NOT NULL AS result"""
+    judging_started_at, updated_at, jobs.finished_at, attempts,
+    result_file IS NOT NULL AS result_file, result IS NOT NULL AS result,
+    (SELECT details FROM judge_job_info WHERE core_id=jobs.core_id) AS info,
+    w.started_at AS cache_start,w.finished_at AS cache_end,w.outcome AS cache_outcome"""
 ADMIN_JOB_COLUMNS = ADMIN_BASE_COLUMNS + """,
     json_extract(assignment,'$.reference_output') AS reference_output,
     CASE WHEN kind='editor-tool-batch-v1' THEN json_extract(assignment,'$.command_count')
@@ -208,7 +211,10 @@ ADMIN_JOB_COLUMNS = ADMIN_BASE_COLUMNS + """,
 def admin_job(row):
     return {**public(row, include_result=False), "agent_job_id": row["core_id"], "node_id": row["node_id"],
             "first_assigned_at": row["first_assigned_at"], "assigned_at": row["assigned_at"],
-            "judging_started_at": row["judging_started_at"]}
+            "judging_started_at": row["judging_started_at"],
+            **(json.loads(row["info"]) if row["info"] else {}),
+            **({"cache_timing": {"started_at": row["cache_start"], "finished_at": row["cache_end"],
+                                 "outcome": row["cache_outcome"]}} if row["cache_start"] is not None else {})}
 
 
 class Store:
@@ -450,7 +456,7 @@ class Store:
             if checker_key or bundle_key:
                 db.execute('INSERT INTO prepared_dependencies(core_id,service,checker_key,bundle_key) VALUES(?,?,?,?)',
                            (core_id,service,checker_key,bundle_key))
-            history.remember(db, core_id, data.assignment, solution_name)
+            history.remember(db, core_id, data.assignment, solution_name, service=service)
             remember_reference(db, core_id, actor_reference)
             return public(row)
 
@@ -600,10 +606,7 @@ class Store:
                             OR NOT EXISTS(SELECT 1 FROM jobs foreground JOIN queues fq ON fq.service=foreground.service
                               WHERE foreground.status='waiting' AND foreground.queue='normal' AND fq.paused=0
                                 AND foreground.kind NOT IN ('judge-checker-build-v1','judge-disk-bundle-v1')))
-                          AND NOT EXISTS(SELECT 1 FROM prepared_dependencies d
-                              LEFT JOIN prepared_checkers c ON c.key=d.checker_key
-                              LEFT JOIN prepared_bundles b ON b.service=d.service AND b.key=d.bundle_key
-                              WHERE d.core_id=jobs.core_id AND (c.state='pending' OR b.state IN ('pending','building')))
+                          AND NOT EXISTS(SELECT 1 FROM judge_cache_gate g WHERE g.core_id=jobs.core_id AND g.blocked)
                           AND (?=1 OR (kind!='editor-tool-batch-v1'
                                AND COALESCE(json_extract(assignment,'$.reference_output_batch'),0)!=1))
                           AND catalog_id=? AND catalog_digest=?
@@ -643,6 +646,8 @@ class Store:
                     return f"{url}?ticket={artifact_link(row['core_id'], checksum, lease_hash)}"
 
                 assignment = self.prepared.attach(db,row,json.loads(row['assignment']))
+                if row["service"] == "contest" and isinstance(assignment.get("problem"), dict):
+                    assignment["problem"].pop("contest_title", None)
                 claimed.append({**rewrite_urls(assignment, resolve), "judge_job_id": row["core_id"], "lease_token": token})
             if claimed:
                 db.execute("UPDATE nodes SET next_background=? WHERE id=?", (next_background, node_id))
@@ -968,10 +973,10 @@ class Store:
             for service in SERVICES:
                 recent = db.execute(f"""
                     SELECT {ADMIN_JOB_COLUMNS}
-                    FROM jobs WHERE service=? ORDER BY created_at DESC LIMIT 20
+                    FROM {ADMIN_TABLES} WHERE service=? ORDER BY created_at DESC LIMIT 20
                 """, (service,))
                 active = db.execute(f"""
-                    SELECT {ADMIN_JOB_COLUMNS} FROM jobs
+                    SELECT {ADMIN_JOB_COLUMNS} FROM {ADMIN_TABLES}
                     WHERE service=? AND (status IN {ACTIVE_SQL} OR status='waiting')
                     ORDER BY (status='waiting'), created_at DESC, core_id DESC LIMIT 20
                 """, (service,))

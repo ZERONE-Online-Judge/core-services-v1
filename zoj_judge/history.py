@@ -93,11 +93,23 @@ def known(value, choices):
     return value if isinstance(value, str) and value in choices else None
 
 
-def remember(db, uid, assignment, solution_name):
+def contest_metadata(problem):
+    labels = {}
+    for field, name, limit in (("title", "problem_title", 255), ("contest_title", "contest_title", 255),
+                               ("problem_code", "problem_code", 32)):
+        value = problem.get(field)
+        if isinstance(value, str) and value.strip():
+            labels[name] = " ".join(value.split())[:limit]
+    return labels
+
+
+def remember(db, uid, assignment, solution_name, *, service=None):
     # Assignment and progress evidence are deliberately discarded on completion.
     info = {}
     problem = assignment.get("problem")
     if isinstance(problem, dict):
+        if service == "contest":
+            info.update(contest_metadata(problem))
         limits = numeric(problem, ("time_limit_ms", "memory_limit_mb"))
         identifier = problem.get("problem_id")
         if isinstance(identifier, (int, str)) and re.fullmatch(
@@ -334,7 +346,7 @@ def history(
     job_id=None,
     kind="all",
 ):
-    from .store import ADMIN_BASE_COLUMNS, admin_job
+    from .store import ADMIN_BASE_COLUMNS, ADMIN_TABLES, admin_job
 
     with store.connect() as db:
         db.execute("BEGIN")
@@ -343,10 +355,9 @@ def history(
             return {"items": [], "next_cursor": None}
         # Keep the jobs scan narrow, especially for multi-megabyte assignments.
         rows = db.execute(
-            f"""SELECT rowid AS seq,{ADMIN_BASE_COLUMNS},
-            (SELECT details FROM judge_job_info WHERE core_id=jobs.core_id) AS info,
+            f"""SELECT jobs.rowid AS seq,{ADMIN_BASE_COLUMNS},
             CASE WHEN status IN ('preparing','judging','running') THEN evidence END AS live
-            FROM jobs WHERE rowid IN ({",".join("?" for _ in ids)})""",
+            FROM {ADMIN_TABLES} WHERE jobs.rowid IN ({",".join("?" for _ in ids)})""",
             ids,
         )
         by_seq = {r["seq"]: r for r in rows}
@@ -359,8 +370,6 @@ def history(
             if job_id and row["kind"] == "judge":
                 item["progress_points"] = progress_history.read(db, row["core_id"])
             item.pop("execution_revision", None)
-            if row["info"]:
-                item.update(json.loads(row["info"]))
             if row["live"]:
                 item.update(
                     project({"testcase_results": json.loads(row["live"])}, bool(job_id))

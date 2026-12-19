@@ -94,6 +94,10 @@ def test_failed_build_does_not_turn_participant_result_into_system_error(prepare
     assert not normal.get('task_type') and 'compiled_checker'not in normal
     assert normal['disk_bundle']
     assert final(client,normal).status_code==200
+    from zoj_judge.history import history
+    [row] = history(store, job_id=normal["judge_job_id"])["items"]
+    assert row["cache_timing"]["outcome"] == "failed"
+    assert row["cache_timing"]["finished_at"] <= row["first_assigned_at"]
 
 
 def test_reject_injected_compiled_binary_and_unsafe_archive(prepared):
@@ -1237,3 +1241,52 @@ def test_preparation_pins_source_archive_and_loose_files_until_commit(prepared, 
     cold_cache.maintain(store)
     storage.retire(store)
     assert not store.artifact_path("problems", old["hash"]).exists()
+
+
+def test_cache_clock_covers_only_the_shared_gate_and_preserves_contest_labels(prepared):
+    from zoj_judge.cache_inventory import inventory
+    from zoj_judge.history import history
+    client, store, pump = prepared
+    value = payload(client, "contest")
+    value["problem"] = {"problem_id": "p1", "problem_code": "A", "title": "러닝 칼로리",
+                        "contest_title": "2026 ZOAC", "statement": "private text"}
+
+    def logs():
+        return {row["id"]: row for row in history(store)["items"]}
+
+    assert submit(client, "contest", "first", value).status_code == 202
+    node = register(client, slots=4, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client, build, result_archive(value)).status_code == 200
+    assert logs()["first"]["cache_timing"]["finished_at"] is None
+    assert submit(client, "contest", "second", value).status_code == 202
+    assert submit(client, "contest", "aborted", value).status_code == 202
+    store.cancel("contest", "aborted")
+    pump()
+    earlier = logs()
+    assert earlier["aborted"]["cache_timing"]["outcome"] == "interrupted"
+    assert earlier["aborted"]["cache_timing"]["finished_at"] == earlier["aborted"]["finished_at"]
+    end = earlier["first"]["cache_timing"]["finished_at"]
+    assert earlier["second"]["cache_timing"]["finished_at"] == end
+    assert end and earlier["first"]["first_assigned_at"] is None
+    assert submit(client, "contest", "hit", value).status_code == 202
+    jobs = claim(client, node, count=4)
+    assert len(jobs) == 3
+    for job in jobs:
+        assert "contest_title" not in job["problem"]
+        assert final(client, job).status_code == 200
+    after = logs()
+    assert "cache_timing" not in after["hit"]
+    for name in ("first", "second"):
+        row = after[name]
+        assert row["cache_timing"] == {"started_at": row["created_at"], "finished_at": end, "outcome": "ready"}
+        assert row["created_at"] <= end <= row["first_assigned_at"]
+    assert all(row["contest_title"] == "2026 ZOAC" and row["problem_title"] == "러닝 칼로리"
+               and row["problem_code"] == "A" for row in after.values())
+    assert "private text" not in str(after)
+    assert any(row.get("cache_timing") == after["first"]["cache_timing"]
+               for row in store.stats()["services"]["contest"]["recent_jobs"])
+    for q in ("2026", "zoac", "칼로리"):
+        [entry] = inventory(store, q=q)["items"]
+        assert entry["labels"] == [{"reference": "p1", "title": "러닝 칼로리",
+                                    "contest_title": "2026 ZOAC", "problem_code": "A"}]

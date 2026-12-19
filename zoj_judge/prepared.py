@@ -17,7 +17,7 @@ from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECK
     MAX_ENTRIES, HASH, artifact_hash, canonical, identity, checker_spec, bundle_spec)
 from zoj_judge_formats.zip_safety import preflight_zip
 
-from . import cache_inventory, cold_cache, packed, storage
+from . import cache_inventory, cache_timing, cold_cache, history, packed, storage
 from .standard_checkers import execution_assignment
 from .diagnostics import record_bundle, restore_bundle_evidence
 
@@ -80,7 +80,14 @@ class Prepared:
             db.execute("""CREATE INDEX IF NOT EXISTS prepared_bundle_retention
                 ON prepared_bundles(service,hash,state,protected_until,last_used_at,proactive,key)
                 WHERE hash IS NOT NULL""")
-            db.executescript(packed.BUILD_SCHEMA + cold_cache.CLEANUP)
+            label_columns = {r["name"] for r in db.execute("PRAGMA table_info(prepared_labels)")}
+            for column in ("contest_title", "problem_code"):
+                if column not in label_columns:
+                    db.execute(f"ALTER TABLE prepared_labels ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            db.executescript(packed.BUILD_SCHEMA + cold_cache.CLEANUP + cache_timing.SCHEMA)
+            db.execute("""INSERT OR IGNORE INTO judge_cache_wait(core_id,started_at)
+                SELECT j.core_id,j.created_at FROM jobs j JOIN judge_cache_gate g ON g.core_id=j.core_id
+                WHERE j.status='waiting' AND j.first_assigned_at IS NULL AND g.blocked""")
             restore_bundle_evidence(db)
             # The Compose deployment has one coordinator. Its previous
             # producer has exited before this lifespan accepts requests.
@@ -150,6 +157,8 @@ class Prepared:
                     'submission':{'submission_id':checker_key,'submission_kind':'checker_build',
                                   'language':spec['language'],'source_code':''}}
                 job = self.internal_job(db,service,build,[CATALOG_CAPABILITY,CHECKER_PROTOCOL])
+                if service == "contest":
+                    history.remember(db, job, {"problem": assignment.get("problem")}, None, service=service)
                 db.execute('''INSERT INTO prepared_checkers(key,spec,service,job_id,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?)
                     ON CONFLICT(key) DO UPDATE SET spec=excluded.spec,service=excluded.service,job_id=excluded.job_id,
                     state='pending',hash=NULL,size=NULL,error=NULL,updated_at=excluded.updated_at''',
@@ -198,7 +207,9 @@ class Prepared:
             db.execute("UPDATE prepared_bundles SET last_used_at=? WHERE service=? AND key=?", (now,service,key))
         problem = assignment.get("problem")
         if key and isinstance(problem, dict):
-            cache_inventory.label(db, service, key, problem.get("problem_id"))
+            metadata = history.contest_metadata(problem) if service == "contest" else {}
+            cache_inventory.label(db, service, key, problem.get("problem_id"),
+                                  metadata.pop("problem_title", ""), **metadata)
         return checker_key,key
 
     def warm(self, service, assignment, *, distribute=True, title="", protect_until=None):
@@ -452,8 +463,8 @@ class Prepared:
             return
         now=time.time()
         with self.store.connect(write=True) as db:
-            db.execute('''UPDATE prepared_checkers SET state='failed',error='build_not_completed'
-                WHERE state='pending' AND job_id IN (SELECT core_id FROM jobs WHERE status IN ('failed','cancelled'))''')
+            db.execute('''UPDATE prepared_checkers SET state='failed',error='build_not_completed',updated_at=?
+                WHERE state='pending' AND job_id IN (SELECT core_id FROM jobs WHERE status IN ('failed','cancelled'))''',(now,))
             db.execute("UPDATE prepared_bundles SET state='pending' WHERE state='building' AND updated_at<?",(now-1800,))
             row=db.execute('''SELECT b.* FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key
                 WHERE b.state='pending' AND (c.key IS NULL OR c.state IN ('ready','failed'))
@@ -548,6 +559,7 @@ class Prepared:
                 continue
             if BUNDLE_PROTOCOL in json.loads(node['capabilities']):
                 core_id = self.internal_job(db,'contest',assignment,[CATALOG_CAPABILITY,BUNDLE_PROTOCOL],target=node['id'])
+                history.remember(db, core_id, {"problem": assignment.get("problem")}, None, service="contest")
                 db.execute('INSERT INTO prepared_downloads VALUES(?,?)', (core_id,checksum))
 
     def warm_package(self,path,parsed):

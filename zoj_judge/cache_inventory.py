@@ -19,7 +19,7 @@ CREATE INDEX IF NOT EXISTS prepared_inventory_order ON prepared_bundles(service,
 PAGE_SIZE = 50
 
 
-def label(db, service, key, reference="", title=""):
+def label(db, service, key, reference="", title="", *, contest_title="", problem_code=""):
     if not key:
         return
     reference = str(reference or "")
@@ -38,14 +38,22 @@ def label(db, service, key, reference="", title=""):
                 WHERE service=? AND project=? LIMIT 1""", (service, reference)).fetchone()
             if match:
                 project, reference, title = reference, match["reference"], match["title"]
-    db.execute("""INSERT INTO prepared_labels VALUES (?,?,?,?,?)
-                  ON CONFLICT(service,key,reference) DO UPDATE SET title=excluded.title
-                  WHERE excluded.title<>'' AND title<>excluded.title""", (service, key, reference, title, project))
+    db.execute("""INSERT INTO prepared_labels(service,key,reference,title,project,contest_title,problem_code)
+                  VALUES (?,?,?,?,?,?,?)
+                  ON CONFLICT(service,key,reference) DO UPDATE SET
+                    title=COALESCE(NULLIF(excluded.title,''),title),
+                    contest_title=COALESCE(NULLIF(excluded.contest_title,''),contest_title),
+                    problem_code=COALESCE(NULLIF(excluded.problem_code,''),problem_code)
+                  WHERE (excluded.title<>'' AND title<>excluded.title)
+                     OR (excluded.contest_title<>'' AND contest_title<>excluded.contest_title)
+                     OR (excluded.problem_code<>'' AND problem_code<>excluded.problem_code)""",
+               (service, key, reference, title, project, contest_title, problem_code))
 
 
 def _summary(db, store, row, online):
     service, key = row["service"], row["key"]
-    labels = db.execute("""SELECT reference,title FROM prepared_labels WHERE service=? AND key=?
+    fields = "reference,title,contest_title,problem_code" if service == "contest" else "reference,title"
+    labels = db.execute(f"""SELECT {fields} FROM prepared_labels WHERE service=? AND key=?
                            ORDER BY (title!='' AND reference!='') DESC, (title!='') DESC, reference LIMIT 5""",
                         (service, key)).fetchall()
     cold = db.execute("SELECT hash,size FROM prepared_cold WHERE service=? AND key=?", (service, key)).fetchone()
@@ -72,15 +80,17 @@ def inventory(store, *, service=None, view="ready", q="", page=1):
         args.append(service)
     if re.fullmatch(r"#?[0-9]{1,12}", q.strip()):
         conditions.append("""EXISTS(SELECT 1 FROM prepared_labels l WHERE l.service=b.service
-                              AND l.key=b.key AND l.reference=?)""")
+                              AND l.key=b.key AND (l.reference=? OR (l.service='contest' AND instr(l.contest_title,?))))""")
+        args.append(q.strip().lstrip("#"))
         args.append(q.strip().lstrip("#"))
     elif q.strip():
         term = q.strip().lower()
         conditions.append("""(instr(b.key,?) OR instr(b.checker_key,?) OR EXISTS(
             SELECT 1 FROM prepared_labels l WHERE l.service=b.service AND l.key=b.key
-            AND (instr(lower(l.title),?) OR instr(lower(l.reference),?)))
+            AND (instr(lower(l.title),?) OR instr(lower(l.reference),?)
+                 OR instr(lower(l.contest_title),?) OR lower(l.problem_code)=?))
             OR instr(lower(json_extract(c.spec,'$.source_name')),?))""")
-        args.extend([term] * 5)
+        args.extend([term] * 7)
     where = " WHERE " + (" AND ".join(conditions) or "1")
     join = " FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key"
     hdd = cold_cache.status(store)
