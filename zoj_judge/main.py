@@ -19,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import cache_inventory
 from .diagnostics import record_upload
 from .history import history
 from .actor_references import reference_from_headers
@@ -618,6 +619,21 @@ def create_app(settings: Settings | None = None):
         if "judge.server.view" not in scopes:
             stats["nodes"] = []
         return envelope(stats)
+
+    @app.get("/api/judge/v1/admin/cache")
+    def cached_packages(
+        request: Request, service: Service | None = None,
+        view: Literal["ready", "all", "checker", "evicted", "pending", "failed"] = "ready",
+        q: Annotated[str, Query(max_length=128)] = "",
+        page: Annotated[int, Query(ge=1, le=1000000)] = 1,
+    ):
+        administrator(request, "judge.queue.view")
+        return envelope(cache_inventory.inventory(store, service=service, view=view, q=q, page=page))
+
+    @app.get("/api/judge/v1/admin/cache/{service}/{key}")
+    def cached_package_details(request: Request, service: Service, key: Digest):
+        administrator(request, "judge.queue.view")
+        return envelope(cache_inventory.details(store, service, key))
 
     @app.get("/api/judge/v1/admin/history")
     def admin_history(

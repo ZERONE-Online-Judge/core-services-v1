@@ -1,0 +1,140 @@
+"""Read-only admin views. Looking at an artifact must never renew its lease."""
+from collections import Counter
+import hashlib
+import json
+import re
+
+from zoj_judge_formats.prepared import HASH, artifact_hash
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS prepared_labels (
+    service TEXT NOT NULL, key TEXT NOT NULL, reference TEXT NOT NULL, title TEXT NOT NULL, project TEXT,
+    PRIMARY KEY(service,key,reference),
+    FOREIGN KEY(service,key) REFERENCES prepared_bundles(service,key) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS prepared_labels_ref ON prepared_labels(service,project);
+CREATE INDEX IF NOT EXISTS prepared_inventory_order ON prepared_bundles(service,state,updated_at);
+"""
+PAGE_SIZE = 50
+
+
+def label(db, service, key, reference="", title=""):
+    if not key:
+        return
+    reference = str(reference or "")
+    if not re.fullmatch(r"[a-zA-Z0-9._:-]{0,128}", reference):
+        reference = ""
+    title = " ".join(title.split())[:255] if isinstance(title, str) else ""
+    if not (title or reference):
+        return
+    project = None
+    if service == "problems":
+        if reference.isdecimal():
+            project = hashlib.sha256(("problems:" + reference).encode()).hexdigest()[:32]
+        elif reference:
+            # Snapshot project IDs are stable hashes of the public number.
+            match = db.execute("""SELECT reference,title FROM prepared_labels
+                WHERE service=? AND project=? LIMIT 1""", (service, reference)).fetchone()
+            if match:
+                project, reference, title = reference, match["reference"], match["title"]
+    db.execute("""INSERT INTO prepared_labels VALUES (?,?,?,?,?)
+                  ON CONFLICT(service,key,reference) DO UPDATE SET title=excluded.title
+                  WHERE excluded.title<>'' AND title<>excluded.title""", (service, key, reference, title, project))
+
+
+def _stored(store, service, checksum, size):
+    if not checksum or not HASH.fullmatch(checksum):
+        return False
+    try:
+        return store.artifact_path(service, checksum).stat().st_size == size
+    except OSError:
+        return False
+
+
+def _summary(db, store, row):
+    service, key = row["service"], row["key"]
+    labels = db.execute("""SELECT reference,title FROM prepared_labels WHERE service=? AND key=?
+                           ORDER BY (title!='' AND reference!='') DESC, (title!='') DESC, reference LIMIT 5""",
+                        (service, key)).fetchall()
+    state, checker = row["state"], row["checker_state"]
+    if state == "ready" and not _stored(store, service, row["hash"], row["size"]):
+        state = "missing"
+    if checker == "ready" and not _stored(store, row["owner"], row["compiled"], row["compiled_size"]):
+        checker = "missing"
+    return {
+        "service": service, "key": key, "state": state, "updated_at": row["updated_at"],
+        "labels": [dict(item) for item in labels],
+        "size": row["size"] if state == "ready" else None,
+        "checker_state": checker, "checker_name": row["name"], "checker_key": row["checker_key"],
+        "checker_size": row["compiled_size"] if checker == "ready" else None,
+    }
+
+
+def inventory(store, *, service=None, view="ready", q="", page=1):
+    conditions, args = [], []
+    if service:
+        conditions.append("b.service=?")
+        args.append(service)
+    if q.strip():
+        term = q.strip().lower()
+        conditions.append("""(instr(b.key,?) OR instr(b.checker_key,?) OR EXISTS(
+            SELECT 1 FROM prepared_labels l WHERE l.service=b.service AND l.key=b.key
+            AND (instr(lower(l.title),?) OR instr(lower(l.reference),?)))
+            OR instr(lower(json_extract(c.spec,'$.source_name')),?))""")
+        args.extend([term] * 5)
+    where = " WHERE " + (" AND ".join(conditions) or "1")
+    join = " FROM prepared_bundles b LEFT JOIN prepared_checkers c ON c.key=b.checker_key"
+    filters = {
+        "all": "1", "ready": "b.state='ready'", "checker": "c.state='ready'",
+        "evicted": "b.state='evicted'", "pending": "b.state IN ('pending','building')",
+        "failed": "(b.state='failed' OR c.state='failed')",
+    }
+    with store.connect() as db:
+        db.execute("BEGIN")
+        counts = dict(db.execute("""SELECT COUNT(*) AS 'all',
+            COUNT(*) FILTER(WHERE b.state='ready') AS ready,
+            COUNT(*) FILTER(WHERE c.state='ready') AS checker,
+            COUNT(*) FILTER(WHERE b.state='evicted') AS evicted,
+            COUNT(*) FILTER(WHERE b.state IN ('pending','building')) AS pending,
+            COUNT(*) FILTER(WHERE b.state='failed' OR c.state='failed') AS failed
+            """ + join + where, args).fetchone())
+        rows = db.execute("""SELECT b.service,b.key,b.state,b.updated_at,b.size,b.hash,b.checker_key,
+            c.service AS owner,c.state AS checker_state,c.hash AS compiled,c.size AS compiled_size,
+            json_extract(c.spec,'$.source_name') AS name""" + join + where + " AND " + filters[view] +
+            " ORDER BY b.updated_at DESC,b.service,b.key LIMIT ? OFFSET ?",
+            (*args, PAGE_SIZE, (page - 1) * PAGE_SIZE))
+        return {"counts": counts, "total": counts[view], "page": page, "page_size": PAGE_SIZE,
+                "items": [_summary(db, store, row) for row in rows]}
+
+
+def details(store, service, key):
+    from .store import JudgeError
+    with store.connect() as db:
+        db.execute("BEGIN")
+        row = db.execute("SELECT assignment,hash FROM prepared_bundles WHERE service=? AND key=?",
+                         (service, key)).fetchone()
+        if row is None:
+            raise JudgeError(404, "cache_record_missing")
+        assignment = json.loads(row["assignment"])
+        cases = assignment.get("testcases") or []
+        groups = {field: [artifact_hash(case.get(field + "_url")) for case in cases]
+                  for field in ("input", "output")}
+        groups["resources"] = [artifact_hash(f.get("url")) for f in assignment.get("package_files") or []]
+        hashes = set().union(*groups.values()) - {None}
+        # Check actual files without invoking the normal touch-on-lookup cache.
+        stored = {h: size for h, size in db.execute("""SELECT hash,size FROM artifacts WHERE service=?
+                   AND hash IN (SELECT value FROM json_each(?))""", (service, json.dumps(sorted(hashes))))
+                  if _stored(store, service, h, size)}
+        files = {}
+        for name, values in groups.items():
+            counts = Counter(values)
+            files[name] = {"total": len(values), "present": sum(n for h,n in counts.items() if h in stored),
+                           "bytes": sum(stored.get(h, 0) for h in counts)}
+        downloads = []
+        if row["hash"]:
+            downloads = [dict(item) for item in db.execute("""SELECT j.node_name,MAX(j.finished_at) AS at
+                FROM prepared_downloads d JOIN jobs j ON j.core_id=d.core_id
+                WHERE d.checksum=? AND j.service=? AND j.status='completed'
+                AND json_extract(j.result,'$.ready')=1 GROUP BY j.node_name ORDER BY at DESC LIMIT 100""",
+                (row["hash"], service))]
+        return {"files": files, "unique_bytes": sum(stored.values()), "downloads": downloads}

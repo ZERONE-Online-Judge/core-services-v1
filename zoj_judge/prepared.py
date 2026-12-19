@@ -17,7 +17,7 @@ from zoj_judge_formats.prepared import (CHECKER_PROTOCOL, BUNDLE_PROTOCOL, CHECK
     MAX_ENTRIES, HASH, artifact_hash, canonical, identity, checker_spec, bundle_spec)
 from zoj_judge_formats.zip_safety import preflight_zip
 
-from . import storage
+from . import cache_inventory, storage
 from .standard_checkers import execution_assignment
 from .diagnostics import record_bundle, restore_bundle_evidence
 
@@ -65,7 +65,7 @@ class Prepared:
         self.store = store
     def initialize(self):
         with self.store.connect(write=True) as db:
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + cache_inventory.SCHEMA)
             restore_bundle_evidence(db)
             # The Compose deployment has one coordinator. Its previous
             # producer has exited before this lifespan accepts requests.
@@ -164,9 +164,12 @@ class Prepared:
                 db.execute("UPDATE prepared_bundles SET state='pending',error=NULL WHERE service=? AND key=? AND state='failed'",(service,key))
         else:
             key = None
+        problem = assignment.get("problem")
+        if key and isinstance(problem, dict):
+            cache_inventory.label(db, service, key, problem.get("problem_id"))
         return checker_key,key
 
-    def warm(self, service, assignment, *, distribute=True):
+    def warm(self, service, assignment, *, distribute=True, title=""):
         from .store import JudgeError
         hashes = self.hashes(assignment)
         if len(self.store.cached_artifacts(service, hashes)) != len(hashes):
@@ -175,6 +178,8 @@ class Prepared:
             assignment = execution_assignment(service, assignment)
         with self.store.connect(write=True) as db:
             checker,key = self.register(db,service,assignment,retry=True,distribute=distribute)
+            if title:
+                cache_inventory.label(db, service, key, title=title)
             if service == 'contest' and key and distribute and assignment.get('testcases'):
                 # A scheduled contest may have a ready bundle from earlier authoring.
                 row = db.execute("""SELECT assignment,hash,size FROM prepared_bundles
@@ -438,7 +443,7 @@ class Prepared:
                     if digest.hexdigest()!=checksum:raise ValueError('package checksum differs')
                     self.store.store_artifact('problems',checksum,Path(temporary),count)
                 finally:Path(temporary).unlink(missing_ok=True)
-        return self.warm('problems',assignment)
+        return self.warm('problems',assignment, title=parsed.get('document', {}).get('title', ''))
 
     def retain_sql(self):
         return ''' AND NOT EXISTS(SELECT 1 FROM prepared_checkers c WHERE c.service=artifacts.service

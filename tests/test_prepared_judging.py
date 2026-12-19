@@ -21,7 +21,7 @@ from test_shared_judge import PREFIX, AGENT, KEYS, NODE_SECRET, headers, registe
 def prepared(tmp_path, monkeypatch):
     settings=Settings(database_path=tmp_path/'judge.db',artifact_dir=tmp_path/'files',
         public_origin='http://judge.test',client_secrets=KEYS,node_secrets={'runner':NODE_SECRET},
-        prepared_artifacts_enabled=True)
+        prepared_artifacts_enabled=True,admin_secret="a"*32)
     pump=Prepared.pump
     monkeypatch.setattr(Prepared,'pump',lambda self:None)
     with TestClient(create_app(settings))as client:
@@ -670,3 +670,54 @@ def test_admin_separates_workload_and_per_store_capacity(prepared):
     for summary in services.values():
         for phase in ("waiting", "active"):
             assert sum(v[phase] for v in summary["workload"].values()) == summary[phase]
+
+
+def test_cache_inventory_is_read_only_and_scoped(prepared, monkeypatch):
+    from test_shared_judge import ADMIN
+    client, store, pump = prepared
+    path = PREFIX + "/admin/cache"
+    permissions = {"judge.server.view"}
+    monkeypatch.setattr("zoj_judge.main.admin_session_permissions", lambda *_: permissions)
+    value = payload(client, "problems", b"never display contents")
+    value["problem"] = {"problem_id": "371"}
+    value["submission"]["source_code"] = "secret code"
+    result = store.prepared.warm("problems", value, title="테스트 자료")
+    key = result["key"]
+    details = f"{path}/problems/{key}"
+    assert client.get(path, headers=ADMIN).status_code == 403
+    assert client.get(details, headers=ADMIN).status_code == 403
+    permissions.add("judge.queue.view")
+
+    def query(**params):
+        response = client.get(path, headers=ADMIN, params=params)
+        assert response.status_code == 200
+        assert not any(token in response.text for token in ["artifact://", "source_code", "secret code", "never display"])
+        return response.json()["data"]
+
+    assert query()["counts"]["pending"] == 1
+    assert query(view="all", q="테스트")["total"] == 1
+    node = register(client, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    [build] = claim(client, node)
+    assert complete(client, build, result_archive(value)).status_code == 200
+    pump()
+    assert query(q="371")["total"] == 1
+    row = query(view="checker", q="checker.cpp")["items"][0]
+    assert row["checker_state"] == "ready" and row["size"] > 0
+    assert query(page=2)["items"] == []
+    assert query(service="editor")["total"] == 0
+    assert client.get(f"{path}/editor/{key}", headers=ADMIN).status_code == 404
+    with store.connect(write=True) as db:
+        db.execute("UPDATE artifacts SET updated_at=100")
+    current = client.get(details, headers=ADMIN).json()["data"]
+    assert current["downloads"] == []
+    assert current["files"]["input"]["present"] == 1
+    assert current["files"]["output"]["present"] == 1
+    assert current["unique_bytes"] == len(b"never display contentsint main(){return 0;}")
+    with store.connect() as db:
+        assert db.execute("SELECT MAX(updated_at) FROM artifacts").fetchone()[0] == 100
+        h = db.execute("SELECT hash FROM prepared_bundles WHERE key=?", (key,)).fetchone()[0]
+    store.artifact_path("problems", h).unlink()
+    assert query()["items"][0]["state"] == "missing"
+    with store.connect(write=True) as db:
+        db.execute("DELETE FROM prepared_bundles")
+        assert not db.execute("SELECT * FROM prepared_labels").fetchall()
