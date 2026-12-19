@@ -1,4 +1,5 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLanguageServicePreference } from './lsp-preference';
 import { attachLanguageService } from './providers';
 import type { CodeEditorInstance, LanguageServiceBinding, LanguageServiceStatusValue, MonacoApi } from './types';
 
@@ -47,7 +48,8 @@ export function useEditorOverflowWidgets() {
 }
 
 /** App authentication is injected. This hook never reads or stores credentials. */
-export function useLanguageService(binding?: LanguageServiceBinding) {
+export function useLanguageService(available?: LanguageServiceBinding) {
+  const binding = useLanguageServicePreference() ? available : undefined;
   const [mounted, setMounted] = useState<{ editor: CodeEditorInstance; monaco: MonacoApi }>();
   const [status, setStatus] = useState<LanguageServiceStatusValue>();
   const [modelGeneration, setModelGeneration] = useState(0);

@@ -278,3 +278,4 @@ export function WorkspaceViewControls({
     </div>
   );
 }
+export { scoreResult } from './score';

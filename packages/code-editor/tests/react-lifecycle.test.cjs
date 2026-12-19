@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const React = require('react');
 const { createRoot } = require('react-dom/client');
 const { JSDOM } = require('jsdom');
-const { useLanguageService, EditorFallbackBoundary, LanguageServiceStatus, languageServicePrincipal } = require('../dist/cjs/index.js');
+const { LanguageServiceSwitch, useLanguageService, EditorFallbackBoundary, LanguageServiceStatus, languageServicePrincipal } = require('../dist/cjs/index.js');
 
 test('principal and profile changes close prior analysis; source, editor and submit stay independent', async () => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost/', pretendToBeVisual: true });
@@ -42,6 +42,7 @@ test('principal and profile changes close prior analysis; source, editor and sub
     return React.createElement('section', null,
       React.createElement('textarea', { value: source, readOnly: true, 'aria-label': 'source' }),
       React.createElement(LanguageServiceStatus, { status: service.status, onRetry: service.retry }),
+      React.createElement(LanguageServiceSwitch, { blockedByContest: !descriptor }),
       React.createElement('button', { type: 'button' }, '제출하기'));
   }
   const root = createRoot(document.getElementById('app'));
@@ -57,7 +58,7 @@ test('principal and profile changes close prior analysis; source, editor and sub
     hidden = false;
     visibility();
     assert.equal(sessions.length, 1, 'a quick tab switch keeps the same session');
-    assert.equal(sockets.length, 1); assert.equal(document.querySelector('button').disabled, false);
+    assert.equal(sockets.length, 1); assert.equal(document.querySelector('button:not([role=switch])').disabled, false);
     assert.equal(editorOptions[0].snippetSuggestions, 'none');
     assert.equal(editorOptions[0].suggest.showSnippets, false);
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('two') })); });
@@ -69,7 +70,34 @@ test('principal and profile changes close prior analysis; source, editor and sub
     await focus();
     assert.equal(sessions.length, 3, 'disabling language support prevents activation');
     assert.equal(sockets[2].readyState, 3); assert.equal(document.querySelector('[data-language-service-state]'), null);
-    assert.equal(document.querySelector('button').disabled, false); assert.deepEqual(markers.at(-1), []);
+    assert.equal(document.querySelector('button:not([role=switch])').disabled, false); assert.deepEqual(markers.at(-1), []);
+    const toggle = () => document.querySelector('[role=switch]');
+    const render = (descriptor) => React.act(async () => root.render(React.createElement(Editor, { descriptor })));
+    assert.equal(toggle().disabled, true);
+    assert.equal(toggle().getAttribute('aria-checked'), 'false');
+    assert.match(document.body.textContent, /대회에서 사용 불가/);
+    await render(binding('two'));
+    assert.equal(toggle().getAttribute('aria-checked'), 'true');
+    assert.equal(sessions.length, 4);
+    await React.act(async () => toggle().click());
+    assert.equal(sockets[3].readyState, 3);
+    assert.equal(sessions[3].signal.aborted, true);
+    assert.equal(window.localStorage.getItem('zoj:code-editor:lsp:v1'), 'off');
+    await render(undefined);
+    await React.act(async () => toggle().click());
+    await render(binding('two', 'cpp17'));
+    await focus();
+    assert.equal(sessions.length, 4);
+    assert.equal(toggle().getAttribute('aria-checked'), 'false');
+    assert.equal(document.querySelector('textarea').value, source);
+    await React.act(async () => toggle().click());
+    assert.equal(sessions.length, 5);
+    await React.act(async () => {
+      window.localStorage.setItem('zoj:code-editor:lsp:v1', 'off');
+      window.dispatchEvent(new window.StorageEvent('storage', { key: 'zoj:code-editor:lsp:v1' }));
+    });
+    assert.equal(sockets[4].readyState, 3);
+    assert.equal(document.querySelector('[data-language-service-state]'), null);
   } finally {
     await React.act(async () => root.unmount()); global.WebSocket = oldSocket; dom.window.close();
     delete global.window; delete global.document; delete global.IS_REACT_ACT_ENVIRONMENT;
