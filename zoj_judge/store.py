@@ -378,11 +378,15 @@ class Store:
         retired = False
         with self.connect(write=True) as db:
             entry = db.execute("SELECT size FROM artifacts WHERE service=? AND hash=?", (service, checksum)).fetchone()
-            if not entry or bundle:
+            if bundle:
+                retired = self.prepared.make_room(db, size, service=service, checksum=checksum)
+            elif not entry:
+                # The physical counter includes SSD bundles. Consult the hot
+                # index only if the gross total would exceed the service limit.
                 used = db.execute("SELECT artifacts FROM judge_usage WHERE service=?", (service,)).fetchone()[0]
-                excess = used + (0 if entry else size) - self.settings.artifact_capacity(service)
-                if excess > 0 or bundle:
-                    retired = self.prepared.make_room(db, size if bundle else 0, service, excess, checksum)
+                limit = self.settings.artifact_capacity(service)
+                if used + size > limit and max(0, used - self.prepared.usage(db, service)) + size > limit:
+                    raise JudgeError(507, "artifact_quota_exceeded")
             target = self.artifact_path(service, checksum)
             if entry and entry['size'] != size:
                 raise JudgeError(409, "artifact_size_conflict")
@@ -942,8 +946,10 @@ class Store:
             # Keep the historical totals. Only split current work by type,
             # without scanning the contents of completed jobs or case files.
             for service, artifacts, results in db.execute("SELECT service,artifacts,results FROM judge_usage"):
+                bundles = self.prepared.usage(db, service)
                 services[service]["storage"] = {
-                    "artifact_bytes": artifacts, "result_bytes": results,
+                    "artifact_bytes": max(0, artifacts - bundles), "bundle_bytes": bundles,
+                    "result_bytes": results,
                     "limit_per_store": self.settings.artifact_capacity(service),
                     "prepared_enabled": self.settings.prepared_artifacts_enabled,
                 }

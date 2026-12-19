@@ -352,7 +352,8 @@ def test_editor_only_downloads_when_assigned(prepared, checker_only):
     assert claim(client, node) == []
 
 
-def test_problem_quota_diagnostics_are_scoped_and_survive_retry(prepared):
+@pytest.mark.parametrize('full_bundle_cache', [False, True])
+def test_problem_quota_diagnostics_are_scoped_and_survive_retry(prepared, full_bundle_cache):
     from zoj_judge.history import history
 
     client, store, pump = prepared
@@ -374,14 +375,22 @@ def test_problem_quota_diagnostics_are_scoped_and_survive_retry(prepared):
     response = client.post(f"{AGENT}/checker-builds/{uid}/result",
                            json={"error": "do not leak /private/file.cpp"}, headers=auth)
     assert response.status_code == 200
+    previous_limit = store.settings.prepared_cache_bytes
+    if full_bundle_cache:
+        store.settings.prepared_cache_bytes = 1
     pump()
+    store.settings.prepared_cache_bytes = previous_limit
     [job] = history(store, job_id=uid)["items"]
     assert "private" not in str(job)
     assert job["issue"]["code"] == "artifact_quota_exceeded"
     assert job["issue"]["source"] == "upload"
     assert job["issue"]["http_status"] == 507 and job["issue"]["occurrences"] == 2
-    assert job["related_issue"]["code"] == "artifact_quota_exceeded"
-    assert job["related_issue"]["source"] == "bundle"
+    if full_bundle_cache:
+        assert job["related_issue"]["code"] == "bundle_too_large"
+        assert job["related_issue"]["source"] == "bundle"
+    else:
+        assert "related_issue" not in job
+        assert store.stats()["services"]["problems"]["storage"]["bundle_bytes"] > 1024
     with store.connect(write=True) as db:
         db.execute("INSERT INTO node_logs(node_id,level,message,created_at) VALUES(?,?,?,1)",
                    (node, "info", f"[judge-agent] claimed {uid}"))
@@ -389,14 +398,14 @@ def test_problem_quota_diagnostics_are_scoped_and_survive_retry(prepared):
     store.prepared.initialize()
     [log] = store.list_node_logs(node, 10)
     assert log["issue"] == job["issue"]
-    assert log["related_issue"] == job["related_issue"]
+    assert log.get("related_issue") == job.get("related_issue")
     store.settings.problems_artifact_quota_bytes = 64 * 1024**3
     store.prepared.warm("problems", value)
     [retry] = claim(client, node)
     assert complete(client, retry, archive).status_code == 200
     pump()
     assert "issue" not in history(store, job_id=retry["judge_job_id"])["items"][0]
-    assert history(store, job_id=uid)["items"][0]["related_issue"] == job["related_issue"]
+    assert history(store, job_id=uid)["items"][0].get("related_issue") == job.get("related_issue")
 
 
 def test_successful_upload_does_not_show_stale_rejection(prepared):
@@ -653,7 +662,7 @@ def test_admin_separates_workload_and_per_store_capacity(prepared):
     assert summary["workload"]["checker"]["waiting"] == 1
     assert summary["workload"]["judge"]["waiting"] == 1
     assert summary["storage"] == {
-        "artifact_bytes": len(b"int main(){return 0;}hello\n"), "result_bytes": 0,
+        "artifact_bytes": len(b"int main(){return 0;}hello\n"), "bundle_bytes": 0, "result_bytes": 0,
         "limit_per_store": store.settings.artifact_capacity("contest"), "prepared_enabled": True,
     }
     [build] = claim(client, node)
@@ -893,9 +902,29 @@ def test_compaction_and_output_edit_preserve_lease(prepared, service):
         assert not db.execute("SELECT 1 FROM packed_job_files").fetchone()
 
 
-def test_ssd_admission_combines_service_and_global_lru(prepared):
+@pytest.mark.parametrize("service", ["contest", "problems"])
+def test_shared_bundle_exempt_from_service_quota(prepared, service):
+    from zoj_judge import cache_inventory, storage
+    client, store, pump = prepared
+    store.settings.artifact_quota_bytes = 1024
+    store.settings.problems_artifact_quota_bytes = 1024
+    _, row = plain_bundle(prepared, service, b"x" * 700)
+    assert row["size"] > 1024
+    remaining = 1024 - 700 - len(b"int main(){return 0;}")
+    blob(client, service, b"y" * remaining)
+    # Even a full service cannot force eviction of a reusable bundle.
+    h = hashlib.sha256(b"z").hexdigest()
+    r = client.put(f"{PREFIX}/{service}/artifacts/{h}", headers=headers(service), content=b"z")
+    assert r.status_code == 507 and "artifact_quota_exceeded" in r.text
+    assert not storage.reconcile(store)
+    summary = store.stats()["services"][service]["storage"]
+    assert summary["artifact_bytes"] == 1024
+    assert summary["bundle_bytes"] == cache_inventory.inventory(store)["ssd"]["used"] == row["size"]
+    assert store.artifact_path(service, row["hash"]).is_file()
+
+
+def test_ssd_admission_uses_global_lru(prepared):
     import time
-    from zoj_judge.store import JudgeError
     client, store, _ = prepared
     packages = [plain_bundle(prepared, "problems", data) for data in (b"one", b"two", b"tri")]
     size = packages[0][1]["size"]
@@ -917,13 +946,11 @@ def test_ssd_admission_combines_service_and_global_lru(prepared):
     survivor = packages[0][1]["hash"]
     assert ready() == {survivor, packages[2][1]["hash"], contest["hash"]}
     with store.connect(write=True) as db:
-        with pytest.raises(JudgeError, match="artifact_quota_exceeded"):
-            store.prepared.make_room(db, 0, "contest", 1)
         with pytest.raises(ValueError, match="busy"):
             store.prepared.make_room(db, 3*size)
     assert len(ready()) == 3
     with store.connect(write=True) as db:
-        store.prepared.make_room(db, size, "problems", 1)
+        store.prepared.make_room(db, size, service="contest")
     assert ready() == {survivor, contest["hash"]}
     with store.connect(write=True) as db:
         db.execute("UPDATE prepared_bundles SET protected_until=1")
@@ -969,9 +996,15 @@ def test_cold_only_after_compaction_and_two_simultaneous_hits(prepared, archive_
     assert not hot.exists()
     assert cache_inventory.details(store, "problems", row["key"])["unique_bytes"] == 9
     assert not hot.exists()
+    before = store.stats()["services"]["problems"]["storage"]
+    assert before["bundle_bytes"] == 0
+    store.settings.problems_artifact_quota_bytes = 1024
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(lambda _: store.cached_artifacts("problems", [digest]), range(2))) == [{digest: 9}]*2
     assert hot.read_bytes() == (disk / ("problems-" + row["hash"])).read_bytes()
+    after = store.stats()["services"]["problems"]["storage"]
+    assert after["bundle_bytes"] == row["size"]
+    assert after["artifact_bytes"] == before["artifact_bytes"]
     cold_cache.maintain(store)
     assert hot.exists()
     assert submit(client, "problems", "hot", value).status_code == 202

@@ -50,6 +50,7 @@ BUNDLE_CODES = {
     "OperationalError: database is locked": "database_locked",
     "ValueError: reusable disk cache is busy": "bundle_cache_busy",
     "ValueError: bundle exceeds disk capacity": "bundle_too_large",
+    "ValueError: bundle exceeds reusable disk cache capacity": "bundle_too_large",
 }
 
 

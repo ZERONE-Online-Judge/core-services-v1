@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS prepared_bundles (
 CREATE INDEX IF NOT EXISTS prepared_checker_files ON prepared_checkers(service,hash) WHERE state='ready';
 CREATE INDEX IF NOT EXISTS prepared_checker_hash ON prepared_checkers(hash,key) WHERE state='ready';
 CREATE INDEX IF NOT EXISTS prepared_checker_job ON prepared_checkers(job_id);
-CREATE INDEX IF NOT EXISTS prepared_bundle_files ON prepared_bundles(service,hash) WHERE state='ready';
+CREATE INDEX IF NOT EXISTS prepared_ready_sizes ON prepared_bundles(service,hash,size) WHERE state='ready';
+DROP INDEX IF EXISTS prepared_bundle_files;
 CREATE INDEX IF NOT EXISTS prepared_bundle_checker ON prepared_bundles(checker_key,service,state);
 CREATE INDEX IF NOT EXISTS prepared_bundle_expiry ON prepared_bundles(updated_at);
 CREATE INDEX IF NOT EXISTS prepared_bundle_work ON prepared_bundles(state,created_at);
@@ -385,14 +386,16 @@ class Prepared:
         return bool(changed)
 
     @staticmethod
-    def usage(db):
+    def usage(db, service=None):
+        """Physical SSD bytes, counting shared keys for one archive only once."""
+        scope = " AND service=?" if service else ""
         return db.execute("""SELECT COALESCE(SUM(size),0) FROM (
             SELECT service,hash,MAX(size) size FROM prepared_bundles
-            WHERE state='ready' GROUP BY service,hash)""").fetchone()[0]
+            WHERE state='ready'""" + scope + " GROUP BY service,hash)",
+            (service,) if service else ()).fetchone()[0]
 
-    def make_room(self, db, amount, service=None, excess=0, checksum=None, *, disk_shortage=0):
-        """Plan the smallest LRU prefix before retiring anything under the writer lock."""
-        from .store import JudgeError
+    def make_room(self, db, amount, *, service=None, checksum=None, disk_shortage=0):
+        """Select a global LRU prefix. Service quotas apply only to non-bundle files."""
         limit = self.store.settings.prepared_cache_bytes
         if amount > limit:
             raise ValueError('bundle exceeds reusable disk cache capacity')
@@ -402,7 +405,7 @@ class Prepared:
         needed = disk_shortage
         if amount:
             needed = max(needed, self.usage(db) + amount - limit)
-        if max(needed, excess) <= 0:
+        if needed <= 0:
             return False
         rows = db.execute("""SELECT b.service,b.hash,MAX(b.size) size,MAX(COALESCE(b.last_used_at,b.updated_at)) touched
             FROM prepared_bundles b WHERE b.state='ready'
@@ -417,28 +420,16 @@ class Prepared:
               WHERE d.service=b.service AND d.bundle_key=b.key
               AND j.status IN ('waiting','preparing','judging','running')))=0
             ORDER BY touched,b.service,b.hash""", (service, checksum, time.time())).fetchall()
-        selected = {}
-        # First satisfy the caller's quota. These bytes also count against
-        # the global SSD pool. Never evict a neighbour for a service-only limit.
-        for owner, h, size, touched in rows:
-            if excess <= 0:
-                break
-            if owner == service:
-                selected[owner, h] = (size, touched)
-                excess -= size
-                needed -= size
-        if excess > 0:
-            raise JudgeError(507, "artifact_quota_exceeded")
-        for owner, h, size, touched in rows:
+        selected = []
+        for owner, h, size, _ in rows:
             if needed <= 0:
                 break
-            if (owner, h) not in selected:
-                selected[owner, h] = (size, touched)
-                needed -= size
+            selected.append((owner, h, size))
+            needed -= size
         if needed > 0:
             raise ValueError('reusable disk cache is busy')
         handoff = cold_cache.handoff(self.store) if not disk_shortage else None
-        for (owner, h), (size, _) in selected.items():
+        for owner, h, size in selected:
             if handoff and not cold_cache.archived(self.store, owner, h):
                 handoff(db, owner, h, size)
             if not self.demote(db, owner, h):
