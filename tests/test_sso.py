@@ -875,6 +875,38 @@ def test_open_login_resumes_a_shared_browser_session_at_the_safe_destination(ser
     assert browser.get("/api/browser", params=params).json()["data"]["resume_to"] is None
 
 
+def test_operator_badges_only_expose_current_operators_to_problems(service):
+    from zoj_sso import admin_identity
+
+    browser, settings = service
+    action = "operator-badges"
+    assert browser.post("/api/services/problems/" + action).status_code == 401
+    assert call(browser, "contest", action).status_code == 403
+    otp(browser)
+    assert call(browser, "problems", action).json() == {"data": {"badges": {}}}
+    master = set_handle(browser, "test_identity")["account_id"]
+    with connect(settings.database_path) as db:
+        db.execute("UPDATE accounts SET is_service_master = 1 WHERE account_id = ?", (master,))
+    browser.cookies.clear()
+    otp(browser, identifier="helper@example.org")
+    helper = set_handle(browser, "test_helper")["account_id"]
+
+    def badges():
+        return call(browser, "problems", action).json()["data"]
+
+    assert badges() == {"badges": {master: "test_identity"}}
+    with connect(settings.database_path) as db:
+        admin_identity.set_grants(db, helper, {"problems.judge.view"})
+    assert badges() == {"badges": {master: "test_identity", helper: "test_helper"}}
+    with connect(settings.database_path) as db:
+        db.execute("UPDATE accounts SET suspended_at = 1 WHERE account_id = ?", (helper,))
+    assert badges() == {"badges": {master: "test_identity"}}
+    with connect(settings.database_path) as db:
+        db.execute("UPDATE accounts SET suspended_at = NULL WHERE account_id = ?", (helper,))
+        admin_identity.set_grants(db, helper, set())
+    assert badges() == {"badges": {master: "test_identity"}}
+
+
 def test_header_session_reports_only_minimal_registered_account(service):
     browser, settings = service
     response = browser.get("/api/header-session", headers=service_auth("contest"))

@@ -1755,6 +1755,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 record_account_activity(db, account["account_id"], "passkey_removed", now)
             return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
 
+    @app.post("/api/services/{client}/operator-badges")
+    def operator_badges(client: str, request: Request):
+        require_client(client, request)
+        if client != "problems":
+            fail(403, "service_access_denied", "문제집 표시 전용 경로입니다.")
+        # Never use this display snapshot for authorization.
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            rows = db.execute("""
+                SELECT a.account_id, a.handle, a.suspended_at, a.email, a.is_service_master
+                FROM accounts AS a
+                WHERE a.is_service_master = 1 OR a.account_id IN (
+                    SELECT account_id FROM service_operator_grants
+                )
+            """)
+            return {"data": {"badges": {
+                row["account_id"]: row["handle"] for row in rows
+                if admin_identity.can_access_admin(db, row, master_email)
+            }}}
+
     @app.post("/api/services/{client}/admin-access")
     def service_admin_access(client: str, payload: SessionToken, request: Request):
         require_client(client, request)

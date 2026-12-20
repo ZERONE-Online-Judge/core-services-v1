@@ -139,19 +139,12 @@
   background: #f0eef9;
   color: #595180;
 }
-.setting-copy h3, .passkey-heading h4 { margin: 0; font-size: 15px; font-weight: 700; }
+.setting-copy h3, .passkey-heading h3 { margin: 0; font-size: 15px; font-weight: 700; }
 .setting-copy p { margin-top: 3px; color: var(--muted); font-size: 14px; word-break: keep-all; }
 .setting-toggle { min-height: 44px; white-space: nowrap; }
-.setting-toggle[aria-expanded="true"] { border-color: #ddd7f7; background: var(--active); color: var(--accent); }
-.setting-panel {
-  margin: 0 clamp(14px, 4vw, 24px) 19px;
-  padding: clamp(13px, 3vw, 20px);
-  border: 1px solid #e7e8f0;
-  border-radius: 12px;
-  background: #f8f9fc;
-}
-.setting-panel form { margin: 0; gap: 15px; }
-.setting-panel .notice { margin: 0; }
+.security-dialog { width: 520px; }
+.security-dialog #password-form { gap: 15px; }
+.security-dialog .notice { margin: 0; }
 .verification-row, .passkey-heading {
   display: flex;
   flex-wrap: wrap;
@@ -160,13 +153,13 @@
   gap: 8px 12px;
 }
 .verification-row > span { color: #475467; font-size: 14px; overflow-wrap: anywhere; }
-#password-fields { width: min(100%, 360px); }
+#password-fields { width: 100%; }
 #password-code { width: min(100%, 150px); letter-spacing: .12em; }
 #password-fields label[for="new-password"] { margin-top: 5px; }
 .password-input { position: relative; }
 .password-input input { padding-inline-end: 64px; }
 #show-password { position: absolute; inset: 2px 2px 2px auto; min-height: 0; padding: 0 12px; }
-.passkey-heading + p, .passkey-heading ~ .notice { margin-block-start: 12px; }
+.passkey-heading + p, .security-dialog .passkey-heading ~ .notice { margin-block-start: 12px; }
 .reauth-button { margin-block-start: 8px; }
 .key-list { display: grid; margin: 12px 0 0; padding: 0; list-style: none; }
 .key-list li {

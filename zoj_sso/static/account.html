@@ -8,8 +8,8 @@
     <link rel="icon" href="/static/logo.png">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/header.css?v=20261202-logo-return">
-    <link rel="stylesheet" href="/static/account.css?v=20261202-profile-photo">
-    <script type="module" src="/static/account.js?v=20261202-profile-photo"></script>
+    <link rel="stylesheet" href="/static/account.css?v=20261220-security-dialogs">
+    <script type="module" src="/static/account.js?v=20261220-security-dialogs"></script>
     <script type="module" src="/static/sso-return.js?v=20261202-profile-photo"></script>
   <link rel="stylesheet" href="/static/zoj-shared/v13/zoj-navigation.css">
     <script type="module" src="/static/zoj-shared/v13/zoj-navigation.js"></script>
@@ -81,27 +81,7 @@
                   <h3>비밀번호</h3>
                   <p>계정 이메일로 본인 확인 후 변경할 수 있습니다.</p>
                 </div>
-                <button class="secondary setting-toggle" type="button" data-section="password" aria-expanded="false" aria-controls="password">비밀번호 변경</button>
-              </div>
-              <div class="setting-panel" id="password" hidden>
-                <form id="password-form">
-                  <div class="verification-row">
-                    <span id="verification-email"></span>
-                    <button id="request-password-code" class="secondary" type="button">인증 코드 받기</button>
-                  </div>
-                  <div class="field" id="password-fields" hidden>
-                    <label for="password-code">인증 코드</label>
-                    <input id="password-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
-                    <label for="new-password">새 비밀번호</label>
-                    <div class="password-input">
-                      <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="password-hint">
-                      <button class="quiet" type="button" id="show-password" aria-controls="new-password" aria-pressed="false">보기</button>
-                    </div>
-                    <p class="hint" id="password-hint">영문자, 숫자, 특수문자를 포함해 8~128자로 설정하세요.</p>
-                  </div>
-                  <p id="password-status" class="notice" role="status" hidden></p>
-                  <div class="actions"><button type="submit" class="primary" id="save-password" hidden>비밀번호 저장</button></div>
-                </form>
+                <button class="secondary setting-toggle" type="button" data-section="password" aria-haspopup="dialog" aria-controls="password">비밀번호 변경</button>
               </div>
             </article>
             <article class="setting">
@@ -116,17 +96,7 @@
                   <h3>패스키</h3>
                   <p>기기의 지문, 얼굴 인식 또는 PIN으로 로그인합니다.</p>
                 </div>
-                <button class="secondary setting-toggle" type="button" data-section="passkeys" aria-expanded="false" aria-controls="passkeys">패스키 관리</button>
-              </div>
-              <div class="setting-panel" id="passkeys" hidden>
-                <div class="passkey-heading">
-                  <h4>등록한 패스키</h4>
-                  <button class="primary" type="button" id="add-passkey" hidden>패스키 등록</button>
-                </div>
-                <p class="hint" id="passkey-unavailable" hidden></p>
-                <p id="passkey-status" class="notice" role="status" hidden></p>
-                <button class="secondary reauth-button" type="button" id="reauth-passkeys" hidden>다시 로그인</button>
-                <ul class="key-list" id="key-list"></ul>
+                <button class="secondary setting-toggle" type="button" data-section="passkeys" aria-haspopup="dialog" aria-controls="passkeys">패스키 관리</button>
               </div>
             </article>
           </div>
@@ -135,6 +105,62 @@
       </div>
     </main>
 
+    <dialog class="account-dialog security-dialog" id="password" aria-labelledby="password-title" aria-describedby="password-description">
+      <div class="dialog-heading">
+        <div>
+          <h2 id="password-title">비밀번호 변경</h2>
+          <p id="password-description">계정 이메일로 받은 인증 코드를 확인한 뒤 새 비밀번호를 저장하세요.</p>
+        </div>
+        <button class="quiet dialog-close" type="button" aria-label="비밀번호 변경 닫기" autofocus>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="m6 6 12 12M18 6 6 18"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dialog-scroll">
+        <form id="password-form">
+          <div class="verification-row">
+            <span id="verification-email"></span>
+            <button id="request-password-code" class="secondary" type="button">인증 코드 받기</button>
+          </div>
+          <div class="field" id="password-fields" hidden>
+            <label for="password-code">인증 코드</label>
+            <input id="password-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+            <label for="new-password">새 비밀번호</label>
+            <div class="password-input">
+              <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="password-hint">
+              <button class="quiet" type="button" id="show-password" aria-controls="new-password" aria-pressed="false">보기</button>
+            </div>
+            <p class="hint" id="password-hint">영문자, 숫자, 특수문자를 포함해 8~128자로 설정하세요.</p>
+          </div>
+          <p id="password-status" class="notice" role="status" hidden></p>
+          <div class="actions"><button type="submit" class="primary" id="save-password" hidden>비밀번호 저장</button></div>
+        </form>
+      </div>
+    </dialog>
+    <dialog class="account-dialog security-dialog" id="passkeys" aria-labelledby="passkeys-title" aria-describedby="passkeys-description">
+      <div class="dialog-heading">
+        <div>
+          <h2 id="passkeys-title">패스키 관리</h2>
+          <p id="passkeys-description">기기에 등록한 패스키의 이름을 바꾸거나 삭제할 수 있습니다.</p>
+        </div>
+        <button class="quiet dialog-close" type="button" aria-label="패스키 관리 닫기" autofocus>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="m6 6 12 12M18 6 6 18"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dialog-scroll">
+        <div class="passkey-heading">
+          <h3>등록한 패스키</h3>
+          <button class="primary" type="button" id="add-passkey" hidden>패스키 등록</button>
+        </div>
+        <p class="hint" id="passkey-unavailable" hidden></p>
+        <p id="passkey-status" class="notice" role="status" hidden></p>
+        <button class="secondary reauth-button" type="button" id="reauth-passkeys" hidden>다시 로그인</button>
+        <ul class="key-list" id="key-list"></ul>
+      </div>
+    </dialog>
     <dialog class="account-dialog avatar-dialog" id="avatar-picker" aria-labelledby="avatar-title" aria-describedby="avatar-description">
       <div class="dialog-heading">
         <div>

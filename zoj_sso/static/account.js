@@ -55,6 +55,7 @@ let handleAvailableAt = null;
 let handleStep;
 
 const sectionButtons = Array.from(document.querySelectorAll('[data-section]'));
+const closePassword = document.querySelector('#password .dialog-close');
 const passwordForm = document.querySelector('#password-form');
 const passwordFields = document.querySelector('#password-fields');
 const passwordCode = document.querySelector('#password-code');
@@ -404,20 +405,67 @@ handleForm.addEventListener('submit', (event) => {
   });
 });
 
-function revealSection(section, updateAddress = false) {
+function updateSectionAddress(section) {
+  const url = new URL(location.href);
+  if (section) url.searchParams.set('section', section);
+  else url.searchParams.delete('section');
+  if (['#profile', '#password', '#passkeys'].includes(url.hash)) url.hash = '';
+  history.replaceState(history.state, '', url);
+}
+
+function setupSecurityDialogs() {
+  const dialogs = new Map();
   for (const button of sectionButtons) {
-    const expanded = button.dataset.section === section;
-    button.setAttribute('aria-expanded', String(expanded));
-    document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded;
+    const section = button.dataset.section;
+    const dialog = document.getElementById(section);
+    const close = dialog.querySelector('.dialog-close');
+    const open = () => {
+      dialog.showModal();
+      if (section === 'passkeys' && config.passkeys) void loadPasskeys();
+    };
+    button.addEventListener('click', () => {
+      updateSectionAddress(section);
+      open();
+    });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', (event) => {
+      if (close.disabled) event.preventDefault();
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog || close.disabled) return;
+      const box = dialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right ||
+          event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+    });
+    dialog.addEventListener('close', () => {
+      if (dialog.open) return;
+      if (section === 'password') {
+        resetPassword();
+        status(passwordStatus);
+      } else {
+        status(passkeyStatus);
+        keyList.replaceChildren();
+      }
+      updateSectionAddress(null);
+      button.focus({ preventScroll: true });
+    });
+    dialogs.set(section, open);
   }
-  if (updateAddress) {
-    const url = new URL(location.href);
-    if (section) url.searchParams.set('section', section);
-    else url.searchParams.delete('section');
-    if (['#profile', '#password', '#passkeys'].includes(url.hash)) url.hash = '';
-    history.replaceState(history.state, '', url);
-  }
-  if (section === 'passkeys' && config.passkeys) void loadPasskeys();
+  const openRequested = () => {
+    const requested = location.hash.slice(1) || new URLSearchParams(location.search).get('section');
+    const entry = dialogs.get(requested);
+    if (entry && !document.querySelector('dialog[open]')) entry();
+  };
+  openRequested();
+  window.addEventListener('hashchange', openRequested);
+}
+
+function resetPassword() {
+  passwordChallenge = null;
+  passwordForm.reset();
+  showPasswordText(false);
+  showPasswordFields(false);
+  requestPasswordCode.textContent = '인증 코드 받기';
 }
 
 function showPasswordFields(show) {
@@ -435,7 +483,7 @@ function showPasswordText(show) {
 
 showPassword.addEventListener('click', () => showPasswordText(newPassword.type === 'password'));
 requestPasswordCode.addEventListener('click', () => {
-  void withPending([requestPasswordCode, savePassword], passwordStatus, async () => {
+  void withPending([requestPasswordCode, savePassword, closePassword], passwordStatus, async () => {
     const result = await api('/api/account/password/request', { method: 'POST' });
     passwordChallenge = result.challenge_id;
     passwordCode.value = '';
@@ -449,16 +497,12 @@ requestPasswordCode.addEventListener('click', () => {
 passwordForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!passwordChallenge) return;
-  void withPending([requestPasswordCode, savePassword], passwordStatus, async () => {
+  void withPending([requestPasswordCode, savePassword, closePassword], passwordStatus, async () => {
     await api('/api/account/password/verify', {
       method: 'POST',
       body: { challenge_id: passwordChallenge, code: passwordCode.value.trim(), password: newPassword.value },
     });
-    passwordChallenge = null;
-    passwordForm.reset();
-    showPasswordText(false);
-    showPasswordFields(false);
-    requestPasswordCode.textContent = '인증 코드 받기';
+    resetPassword();
     status(passwordStatus, '비밀번호를 변경했습니다.');
   }).then(() => {
     if (!passwordChallenge) requestPasswordCode.focus();
@@ -516,6 +560,7 @@ function showPasskeys(items) {
 async function loadPasskeys() {
   if (loadingPasskeys) return;
   loadingPasskeys = true;
+  addPasskey.disabled = true;
   keyList.setAttribute('aria-busy', 'true');
   try {
     showPasskeys((await api('/api/account/passkeys')).items);
@@ -523,6 +568,7 @@ async function loadPasskeys() {
     status(passkeyStatus, error.message, true);
   } finally {
     loadingPasskeys = false;
+    addPasskey.disabled = false;
     keyList.removeAttribute('aria-busy');
   }
 }
@@ -594,7 +640,7 @@ passkeyForm.addEventListener('submit', (event) => {
       showPasskeys(result.items);
       reauthPasskeys.hidden = true;
       status(passkeyStatus, passkeyDialogContent[mode].done);
-      const focus = addPasskey.hidden ? document.querySelector('[data-section="passkeys"]') : addPasskey;
+      const focus = addPasskey.hidden ? document.querySelector('#passkeys .dialog-close') : addPasskey;
       focus.focus();
     } catch (error) {
       if (error.code === 'recent_login_required') {
@@ -643,14 +689,7 @@ try {
     passkeyUnavailable.textContent = message;
     passkeyUnavailable.hidden = false;
   }
-  for (const button of sectionButtons) {
-    button.addEventListener('click', () => revealSection(
-      button.getAttribute('aria-expanded') === 'true' ? null : button.dataset.section,
-      true,
-    ));
-  }
-  const requested = new URLSearchParams(location.search).get('section') ?? location.hash.slice(1);
-  if (['password', 'passkeys'].includes(requested)) revealSection(requested);
+  setupSecurityDialogs();
 } catch (error) {
   if (error.status === 401 && config) location.replace(loginToCurrentAccount());
   else status(pageStatus, error.message, true);
