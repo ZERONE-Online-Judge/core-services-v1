@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -50,28 +51,70 @@ function metrics(r: Result) {
     .filter(Boolean)
     .join("  ·  ");
 }
-function ConsoleBlock({
+const ConsoleBlock = memo(function ConsoleBlock({
   label,
   text,
   empty,
+  showSpaces,
 }: {
   label: string;
   text: string;
   empty: string;
+  showSpaces: boolean;
 }) {
+  // Only the original string is selectable. Generated markers have no text
+  // nodes and never enter the clipboard or the accessibility tree.
   return (
     <section>
       <h4>{label}</h4>
-      <pre>{text || <span>{empty}</span>}</pre>
+      <pre>
+        {showSpaces && text && (
+          <span className="zoj-sample-guide" aria-hidden="true">
+            {text.split(/([ \t\r\n]+)/).map((run, i) => {
+              if (!run) return null;
+              const whitespace = i % 2 === 1;
+              const visual = whitespace
+                ? run.replace(/[ \t\r\n]/g, (ch) =>
+                    ch === " "
+                      ? "·"
+                      : ch === "\t"
+                        ? "→\t"
+                        : ch === "\r"
+                          ? "␍"
+                          : "↵\n",
+                  )
+                : run;
+              return (
+                <span
+                  key={i}
+                  className={whitespace ? "zoj-sample-mark" : undefined}
+                  data-visual={visual}
+                />
+              );
+            })}
+          </span>
+        )}
+        {text ? (
+          <span className="zoj-sample-text">
+            {text}
+            {/* A real line box keeps the final newline in browser selections. */}
+            {text.endsWith("\n") && <br aria-hidden="true" />}
+          </span>
+        ) : (
+          <span className="zoj-sample-empty">{empty}</span>
+        )}
+      </pre>
     </section>
   );
-}
+});
 
 type Props = {
   runner: SampleRunner;
   disabled: boolean;
   language: string;
   source: string;
+  onSubmit?: () => void;
+  submitLabel?: string;
   Dialog: ComponentType<{
     title: string;
     eyebrow: string;
@@ -88,6 +131,8 @@ export function SampleRunButton({
   disabled,
   language,
   source,
+  onSubmit,
+  submitLabel = "제출하기",
   Dialog,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -100,7 +145,8 @@ export function SampleRunButton({
     { line: string; diagnostic?: string; index?: number }[]
   >([]);
   const [copied, setCopied] = useState("");
-  const [expanded, setExpanded] = useState(false);
+  const [showSpaces, setShowSpaces] = useState(false);
+  const [tested, setTested] = useState<{ source: string; language: string }>();
   const current = useRef<AbortController | null>(null);
   const logBox = useRef<HTMLDivElement>(null);
   useEffect(
@@ -135,7 +181,7 @@ export function SampleRunButton({
     };
     setLog([]);
     setCopied("");
-    setExpanded(false);
+    setTested({ source, language });
     setError("");
     setPairs([]);
     setStep(undefined);
@@ -223,6 +269,20 @@ export function SampleRunButton({
     (status === "system_error"
       ? "실행 중 문제가 발생했습니다. 다시 시도해 주세요."
       : "");
+  const changed =
+    tested && (tested.source !== source || tested.language !== language);
+  const canSubmit =
+    onSubmit &&
+    !busy &&
+    !disabled &&
+    !changed &&
+    !failure &&
+    !step?.error &&
+    step?.done &&
+    status === "accepted" &&
+    pairs.length > 0 &&
+    cases.length === pairs.length &&
+    pairs.every((_, i) => byIndex.get(i + 1)?.status === "accepted");
   const diagnostics = log.flatMap((entry) =>
     entry.diagnostic ? [entry.diagnostic] : [],
   );
@@ -251,28 +311,21 @@ export function SampleRunButton({
       {open && (
         <Dialog
           title="예제 테스트"
-          eyebrow={language}
+          eyebrow={tested?.language ?? language}
           size="wide"
           className="zoj-sample-dialog"
           onClose={() => setOpen(false)}
           footer={
-            <>
-              <button
-                className="zoj-sample-close"
-                type="button"
-                onClick={() => setOpen(false)}
-              >
-                닫기
-              </button>
-              <button
-                className="zoj-sample-retry"
-                type="button"
-                disabled={busy || disabled || !source.trim()}
-                onClick={() => void start()}
-              >
-                다시 실행
-              </button>
-            </>
+            <button
+              className={canSubmit ? "zoj-sample-submit" : "zoj-sample-back"}
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                if (canSubmit) onSubmit?.();
+              }}
+            >
+              {canSubmit ? submitLabel : "돌아가기"}
+            </button>
           }
         >
           <div className="zoj-sample">
@@ -292,10 +345,28 @@ export function SampleRunButton({
                   {pairs.length}개 일치
                 </b>
               )}
-              <small>
-                공개 예제와 출력을 비교합니다. 정식 제출 기록과 점수에는
-                반영되지 않습니다.
-              </small>
+              {changed && <small>코드 또는 언어가 변경되었습니다.</small>}
+              <button
+                className="zoj-sample-retry"
+                type="button"
+                disabled={busy || disabled || !source.trim()}
+                onClick={() => void start()}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 3v4h4M2.3 7a5.8 5.8 0 1 1 1.2 4.7" />
+                </svg>
+                다시 실행
+              </button>
             </div>
             <section className="zoj-sample-terminal">
               <header>
@@ -305,19 +376,11 @@ export function SampleRunButton({
                     {copied || "오류 복사"}
                   </button>
                 )}
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => setExpanded(!expanded)}
-                >
-                  {expanded ? "축소" : "확대"}
-                </button>
               </header>
               <div
                 className="zoj-sample-log"
                 role="log"
                 aria-label="실행 콘솔"
-                data-expanded={expanded}
                 data-errors={diagnostics.length > 0}
                 ref={logBox}
                 tabIndex={0}
@@ -390,22 +453,36 @@ export function SampleRunButton({
                 </div>
                 {pair && (
                   <div className="zoj-sample-detail">
-                    <h3>
-                      예제 {index} {result && <small>{metrics(result)}</small>}
-                    </h3>
+                    <div className="zoj-sample-heading">
+                      <h3>
+                        예제 {index}{" "}
+                        {result && <small>{metrics(result)}</small>}
+                      </h3>
+                      <button
+                        className="zoj-sample-spaces"
+                        type="button"
+                        aria-pressed={showSpaces}
+                        onClick={() => setShowSpaces(!showSpaces)}
+                      >
+                        공백 표시
+                      </button>
+                    </div>
                     <ConsoleBlock
                       label="입력"
+                      showSpaces={showSpaces}
                       text={pair.input}
                       empty="입력 없음"
                     />
                     <div className="zoj-sample-compare">
                       <ConsoleBlock
                         label="예상 출력"
+                        showSpaces={showSpaces}
                         text={pair.output}
                         empty="빈 출력"
                       />
                       <ConsoleBlock
                         label="실행 출력"
+                        showSpaces={showSpaces}
                         text={result?.output ?? ""}
                         empty={
                           result ? "빈 출력" : busy ? "결과 대기 중" : "미실행"

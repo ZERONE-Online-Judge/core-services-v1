@@ -41,6 +41,29 @@ export function writePreference(key: string, value: unknown) {
     // Keep the current preference for navigation in this browser tab.
   }
 }
+function submissionLanguageKey(owner: string) {
+  return 'zoj.lastJudgeLanguage.' + encodeURIComponent(owner);
+}
+export function readSubmissionLanguage(owner: string) {
+  const value = readPreference(submissionLanguageKey(owner));
+  return typeof value === 'string' ? value : undefined;
+}
+export function rememberSubmissionLanguage(owner: string, language: string) {
+  writePreference(submissionLanguageKey(owner), language);
+}
+
+// A saved language on its own does not mean the problem contains code.
+export function resolveDraftLanguage<T extends string>(
+  code: string,
+  saved: T | null | undefined,
+  lastChoice: string | undefined,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  if (code.length > 0 && saved) return saved;
+  return allowed.find(language => language === lastChoice) ??
+    (saved && allowed.includes(saved) ? saved : fallback);
+}
 export function viewportHeight() {
   return typeof window === 'undefined' ? 800 : window.innerHeight || 800;
 }
