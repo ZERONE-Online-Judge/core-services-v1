@@ -135,6 +135,61 @@
 .zoj-statement-typography[data-custom-font='true'] :is(.zoj-problem-document > section > h2, .practice-detail-statement > h2) { font-size: calc(var(--zoj-statement-font-size) * 1.2); line-height: 1.5; }
 .zoj-statement-typography[data-custom-font='true'] :is(.zoj-problem-examples, .zoj-statement) pre { font-size: calc(var(--zoj-statement-font-size) * .875); line-height: 1.7; }
 
+/* Imported interaction transcripts use a caption, two columns and one
+   preformatted value per turn. Keep other tables and code blocks intact. */
+.zoj-statement table:has(> caption):has(> thead > tr > th:nth-child(2):last-child):has(> tbody > tr > td > pre:only-child) {
+  display: table;
+  table-layout: fixed;
+  width: 100%;
+  max-width: 34rem;
+  margin-block: 0.85em;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid #dce3ef;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  color: #1e293b;
+
+  & > caption {
+    padding-bottom: 0.5em;
+    color: #1e293b;
+    font-size: 1em;
+    font-weight: 650;
+  }
+  & > :is(thead, tbody) > tr > :is(th, td) {
+    padding: 0.4em 0.85em;
+    border: 0;
+    text-align: left;
+    vertical-align: middle;
+  }
+  & > thead > tr > th {
+    background: #f4f6fb;
+    color: #475569;
+    font-weight: 650;
+  }
+  & > thead > tr > th:first-child { border-top-left-radius: 9px; }
+  & > thead > tr > th:last-child { border-top-right-radius: 9px; }
+  & > tbody > tr > td {
+    border-top: 1px solid #e3e8f1;
+  }
+  & > :is(thead, tbody) > tr > :nth-child(2) {
+    border-left: 1px solid #e3e8f1;
+  }
+  & > tbody > tr > td > pre:only-child {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #1e293b;
+    font-size: 0.92em;
+    line-height: 1.6;
+    white-space: pre;
+    overflow-x: auto;
+  }
+}
+
 .zoj-statement .scoring-table-wrap {
   max-width: 100%;
   margin-block: 0.85em;
