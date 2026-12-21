@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useId,
   useRef,
   useState,
   type ComponentType,
@@ -51,21 +52,122 @@ function metrics(r: Result) {
     .filter(Boolean)
     .join("  ·  ");
 }
+const paths = {
+  console:
+    "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 9l3 3-3 3m6 0h5",
+  ok: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 12l3 3 5-6",
+  failed: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9l6 6m0-6-6 6",
+  pending: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 7v5l3 2",
+  timer: "M20 14a8 8 0 1 1-16 0 8 8 0 1 1 16 0M10 2h4m-2 4V2m0 12 3-4m3-2 2-2",
+  memory: "M3 6h18v12H3zM6 10v3m4-3v3m4-3v3m4-3v3M6 18v2m4-2v2m4-2v2m4-2v2",
+  space: "M18 20V4h2H9a5 5 0 1 0 0 10h3m0-10v16",
+  down: "m6 9 6 6 6-6",
+  up: "m6 15 6-6 6 6",
+};
+function Icon({ name }: { name: keyof typeof paths }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+function tone(item?: Result) {
+  return !item ? "pending" : item.status === "accepted" ? "ok" : "failed";
+}
+
+function resultLabel(item: Result | undefined, busy: boolean) {
+  return item
+    ? (labels[item.status] ?? "실행 오류")
+    : busy
+      ? "대기 중"
+      : "미실행";
+}
+
+// Compare corresponding lines only after a wrong-answer verdict. A tolerant
+// checker may accept different spellings or even a different valid answer.
+function outputLines(text: string, other?: string) {
+  const lines = text.split("\n");
+  // Keep long outputs copyable without mounting a node for every line.
+  if (lines.length > 2000) return text;
+  const compared = other?.split("\n");
+  return lines.map((line, i) => {
+    const newline = i < lines.length - 1;
+    if (!line && !newline) return null;
+    const ref = compared?.[i];
+    const different =
+      compared && (line !== ref || newline !== i < compared.length - 1);
+    return (
+      <span key={i} className={different ? "zoj-sample-diff" : undefined}>
+        <span
+          className="zoj-sample-line"
+          aria-hidden="true"
+          data-line={i + 1}
+        />
+        {different ? highlightChange(line, ref ?? "") : line}
+        {newline ? "\n" : ""}
+      </span>
+    );
+  });
+}
+
+function highlightChange(line: string, other: string) {
+  const a = Array.from(line),
+    b = Array.from(other);
+  const limit = Math.min(a.length, b.length);
+  let left = 0,
+    right = 0;
+  while (left < limit && a[left] === b[left]) left++;
+  while (
+    right < limit - left &&
+    a[a.length - right - 1] === b[b.length - right - 1]
+  )
+    right++;
+  return (
+    <>
+      {a.slice(0, left).join("")}
+      <mark>{a.slice(left, a.length - right).join("")}</mark>
+      {a.slice(a.length - right).join("")}
+    </>
+  );
+}
+
 const ConsoleBlock = memo(function ConsoleBlock({
   label,
   text,
   empty,
   showSpaces,
+  input,
+  compare,
+  control,
 }: {
   label: string;
   text: string;
   empty: string;
   showSpaces: boolean;
+  input?: boolean;
+  compare?: string;
+  control?: ReactNode;
 }) {
   // Only the original string is selectable. Generated markers have no text
   // nodes and never enter the clipboard or the accessibility tree.
   return (
-    <section>
+    <section
+      className={input ? "zoj-sample-input" : "zoj-sample-output"}
+      data-multiline={
+        input && (text.trimEnd().includes("\n") || text.length > 42)
+      }
+    >
       <h4>{label}</h4>
       <pre>
         {showSpaces && text && (
@@ -96,7 +198,7 @@ const ConsoleBlock = memo(function ConsoleBlock({
         )}
         {text ? (
           <span className="zoj-sample-text">
-            {text}
+            {input ? text : outputLines(text, compare)}
             {/* A real line box keeps the final newline in browser selections. */}
             {text.endsWith("\n") && <br aria-hidden="true" />}
           </span>
@@ -104,6 +206,7 @@ const ConsoleBlock = memo(function ConsoleBlock({
           <span className="zoj-sample-empty">{empty}</span>
         )}
       </pre>
+      {control}
     </section>
   );
 });
@@ -118,6 +221,7 @@ type Props = {
   Dialog: ComponentType<{
     title: string;
     eyebrow: string;
+    icon?: ReactNode;
     size: "wide";
     onClose: () => void;
     footer: ReactNode;
@@ -146,6 +250,8 @@ export function SampleRunButton({
   >([]);
   const [copied, setCopied] = useState("");
   const [showSpaces, setShowSpaces] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(true);
+  const consoleId = useId();
   const [tested, setTested] = useState<{ source: string; language: string }>();
   const current = useRef<AbortController | null>(null);
   const logBox = useRef<HTMLDivElement>(null);
@@ -158,21 +264,28 @@ export function SampleRunButton({
   );
   useEffect(() => {
     const el = logBox.current;
-    if (!el) return;
-    const first = el.querySelector<HTMLElement>(".zoj-sample-diagnostic");
+    if (!el || !consoleOpen) return;
+    const first =
+      (selection &&
+        el.querySelector<HTMLElement>('[data-example="' + selection + '"]')) ||
+      el.querySelector<HTMLElement>(".zoj-sample-diagnostic");
     if (!first) el.scrollTop = el.scrollHeight;
-    else if (el.scrollTop + el.clientHeight < first.offsetTop + 40)
-      el.scrollTop = Math.max(0, first.offsetTop - 36);
-  }, [log, open]);
+    else {
+      el.scrollLeft = 0;
+      el.scrollTop = Math.max(0, first.offsetTop - 30);
+    }
+  }, [log, open, consoleOpen, selection]);
 
   async function start() {
     setOpen(true);
+    setConsoleOpen(true);
     if (current.current || disabled) return;
     const control = new AbortController();
     const { signal } = control;
     current.current = control;
     const began = performance.now();
     const record = (line: string, diagnostic?: string, index?: number) => {
+      if (diagnostic) setConsoleOpen(true);
       const stamp = ((performance.now() - began) / 1000).toFixed(2);
       setLog((prev) => [
         ...prev,
@@ -223,6 +336,7 @@ export function SampleRunButton({
           );
         }
         if (data.done) {
+          if (data.status === "system_error") setConsoleOpen(true);
           record(
             data.status === "compile_error" || data.status === "system_error"
               ? labels[data.status]
@@ -243,6 +357,7 @@ export function SampleRunButton({
       }
     } catch (reason) {
       if (!signal.aborted) {
+        setConsoleOpen(true);
         setError(runner.error(reason));
         record("실행 정보 수신 중단");
       }
@@ -263,6 +378,17 @@ export function SampleRunButton({
     1;
   const result = byIndex.get(index);
   const pair = pairs[index - 1];
+  const compare = result?.status === "wrong_answer" && !result.truncated;
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = tabs.current;
+    const item = box?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!box || !item) return;
+    const left = item.offsetLeft;
+    if (left < box.scrollLeft) box.scrollLeft = left;
+    else if (left + item.offsetWidth > box.scrollLeft + box.clientWidth)
+      box.scrollLeft = left + item.offsetWidth - box.clientWidth;
+  }, [index, open, pairs.length]);
   const status = step?.status;
   const failure =
     error ||
@@ -313,63 +439,194 @@ export function SampleRunButton({
           title="예제 테스트"
           eyebrow={tested?.language ?? language}
           size="wide"
-          className="zoj-sample-dialog"
+          className={
+            pairs.some(({ output }) => /[^\n]{46}/.test(output))
+              ? "zoj-sample-dialog zoj-sample-wide"
+              : "zoj-sample-dialog"
+          }
           onClose={() => setOpen(false)}
+          icon={<Icon name="console" />}
           footer={
-            <button
-              className={canSubmit ? "zoj-sample-submit" : "zoj-sample-back"}
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                if (canSubmit) onSubmit?.();
-              }}
-            >
-              {canSubmit ? submitLabel : "돌아가기"}
-            </button>
+            <>
+              <button
+                type="button"
+                className="zoj-sample-toggle"
+                aria-expanded={consoleOpen}
+                aria-controls={consoleId}
+                onClick={() => {
+                  setConsoleOpen(!consoleOpen);
+                  if (!consoleOpen)
+                    window.requestAnimationFrame?.(() =>
+                      logBox.current?.parentElement?.scrollIntoView({
+                        block: "nearest",
+                      }),
+                    );
+                }}
+              >
+                <Icon name="console" /> 콘솔{" "}
+                <Icon name={consoleOpen ? "down" : "up"} />
+              </button>
+              <button
+                className={canSubmit ? "zoj-sample-submit" : "zoj-sample-back"}
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  if (canSubmit) onSubmit?.();
+                }}
+              >
+                {canSubmit ? submitLabel : "돌아가기"}
+              </button>
+            </>
           }
         >
           <div className="zoj-sample">
-            <div className="zoj-sample-summary">
-              <span role="status">
-                {error
-                  ? "실행 중단"
-                  : busy
-                    ? (labels[status || "waiting"] ?? "실행 중")
-                    : failure || status === "compile_error"
-                      ? (labels[status || ""] ?? "실행 오류")
-                      : "실행 완료"}
-              </span>
-              {pairs.length > 0 && (
-                <b>
-                  {cases.filter((r) => r.status === "accepted").length} /{" "}
-                  {pairs.length}개 일치
-                </b>
-              )}
-              {changed && <small>코드 또는 언어가 변경되었습니다.</small>}
-              <button
-                className="zoj-sample-retry"
-                type="button"
-                disabled={busy || disabled || !source.trim()}
-                onClick={() => void start()}
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="14"
-                  height="14"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+            {changed && (
+              <small role="status">코드 또는 언어가 변경되었습니다.</small>
+            )}
+            {failure && <div role="alert">{failure}</div>}
+            {status === "compile_error" && (
+              <div role="status" data-result="failed">
+                <Icon name="failed" /> 컴파일 오류
+              </div>
+            )}
+            {(!pairs.length || status === "compile_error") && busy && (
+              <div role="status">
+                {labels[status || "waiting"] ?? "실행 중"}
+              </div>
+            )}
+            {pairs.length > 0 && status !== "compile_error" && (
+              <div className="zoj-sample-summary">
+                <div
+                  className="zoj-sample-list"
+                  ref={tabs}
+                  role="group"
+                  aria-label="예제별 결과"
                 >
-                  <path d="M2 3v4h4M2.3 7a5.8 5.8 0 1 1 1.2 4.7" />
-                </svg>
-                다시 실행
-              </button>
-            </div>
-            <section className="zoj-sample-terminal">
+                  {pairs.map((_, i) => {
+                    const item = byIndex.get(i + 1);
+                    const label = "예제 " + (i + 1);
+                    return (
+                      <button
+                        type="button"
+                        key={i}
+                        aria-label={[
+                          label,
+                          resultLabel(item, busy),
+                          item && metrics(item),
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
+                        aria-pressed={index === i + 1}
+                        onClick={() => {
+                          select(i + 1);
+                          if (item?.error) setConsoleOpen(true);
+                        }}
+                      >
+                        <span data-result={tone(item)}>
+                          <Icon name={tone(item)} />
+                        </span>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="zoj-sample-count" role="status">
+                  {pairs.length <= 16 && (
+                    <span className="zoj-sample-meter" aria-hidden="true">
+                      {pairs.map((_, i) => (
+                        <i key={i} data-result={tone(byIndex.get(i + 1))} />
+                      ))}
+                    </span>
+                  )}
+                  {busy ? (labels[status || "waiting"] ?? "실행 중") : null}
+                  <b>
+                    {cases.filter((r) => r.status === "accepted").length} /{" "}
+                    {pairs.length}
+                  </b>{" "}
+                  일치
+                </div>
+              </div>
+            )}
+            {pair && status !== "compile_error" && (
+              <div className="zoj-sample-detail" key={index}>
+                <div className="zoj-sample-heading">
+                  <h3 data-result={tone(result)}>
+                    <Icon name={tone(result)} />
+                    <span className="zoj-sample-case">예제 {index}</span>
+                    {resultLabel(result, busy)}
+                  </h3>
+                  <div className="zoj-sample-usage">
+                    {result?.runtime_ms != null && (
+                      <span>
+                        <Icon name="timer" />
+                        {result.runtime_ms.toLocaleString("ko-KR")} ms
+                      </span>
+                    )}
+                    {result?.memory_kb != null && (
+                      <span>
+                        <Icon name="memory" />
+                        {result.memory_kb.toLocaleString("ko-KR")} KiB
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="zoj-sample-data">
+                  <ConsoleBlock
+                    input
+                    label="입력"
+                    text={pair.input}
+                    empty="입력 없음"
+                    showSpaces={showSpaces}
+                    control={
+                      <button
+                        type="button"
+                        className="zoj-sample-spaces"
+                        aria-pressed={showSpaces}
+                        onClick={() => setShowSpaces(!showSpaces)}
+                      >
+                        <Icon name="space" />
+                        공백 표시
+                      </button>
+                    }
+                  />
+                  <div
+                    className="zoj-sample-compare"
+                    data-long={
+                      /[^\n]{25}/.test(pair.output) ||
+                      /[^\n]{25}/.test(result?.output ?? "")
+                    }
+                  >
+                    <ConsoleBlock
+                      label="예상 출력"
+                      text={pair.output}
+                      empty="빈 출력"
+                      showSpaces={showSpaces}
+                      compare={compare ? result?.output : undefined}
+                    />
+                    <ConsoleBlock
+                      label="실행 출력"
+                      text={result?.output ?? ""}
+                      empty={
+                        result ? "빈 출력" : busy ? "결과 대기 중" : "미실행"
+                      }
+                      showSpaces={showSpaces}
+                      compare={compare ? pair.output : undefined}
+                    />
+                  </div>
+                </div>
+                {result?.truncated && (
+                  <small>출력이 길어 앞부분만 표시합니다.</small>
+                )}
+              </div>
+            )}
+            <section
+              id={consoleId}
+              className="zoj-sample-terminal"
+              hidden={!consoleOpen}
+              data-priority={diagnostics.length > 0 || !!failure}
+            >
               <header>
+                <Icon name="console" />
                 <strong>콘솔</strong>
                 {diagnostics.length > 0 && (
                   <button type="button" onClick={copyConsole}>
@@ -398,104 +655,8 @@ export function SampleRunButton({
                     )}
                   </div>
                 ))}
-                {failure && <div role="alert">{failure}</div>}
               </div>
             </section>
-            {pairs.length > 0 && (
-              <div className="zoj-sample-grid">
-                <div
-                  className="zoj-sample-list"
-                  role="group"
-                  aria-label="예제별 결과"
-                >
-                  {pairs.map((_, i) => {
-                    const item = byIndex.get(i + 1);
-                    return (
-                      <button
-                        type="button"
-                        key={i}
-                        aria-pressed={index === i + 1}
-                        onClick={() => {
-                          select(i + 1);
-                          const el = logBox.current;
-                          const diagnostic = el?.querySelector<HTMLElement>(
-                            `[data-example="${i + 1}"]`,
-                          );
-                          if (el && diagnostic) {
-                            el.scrollLeft = 0;
-                            el.scrollTop = Math.max(
-                              0,
-                              diagnostic.offsetTop - 32,
-                            );
-                          }
-                        }}
-                      >
-                        <span>예제 {i + 1}</span>
-                        <strong
-                          data-result={
-                            item
-                              ? item.status === "accepted"
-                                ? "ok"
-                                : "failed"
-                              : undefined
-                          }
-                        >
-                          {item
-                            ? labels[item.status]
-                            : busy
-                              ? "대기 중"
-                              : "미실행"}
-                        </strong>
-                        {item && <small>{metrics(item)}</small>}
-                      </button>
-                    );
-                  })}
-                </div>
-                {pair && (
-                  <div className="zoj-sample-detail">
-                    <div className="zoj-sample-heading">
-                      <h3>
-                        예제 {index}{" "}
-                        {result && <small>{metrics(result)}</small>}
-                      </h3>
-                      <button
-                        className="zoj-sample-spaces"
-                        type="button"
-                        aria-pressed={showSpaces}
-                        onClick={() => setShowSpaces(!showSpaces)}
-                      >
-                        공백 표시
-                      </button>
-                    </div>
-                    <ConsoleBlock
-                      label="입력"
-                      showSpaces={showSpaces}
-                      text={pair.input}
-                      empty="입력 없음"
-                    />
-                    <div className="zoj-sample-compare">
-                      <ConsoleBlock
-                        label="예상 출력"
-                        showSpaces={showSpaces}
-                        text={pair.output}
-                        empty="빈 출력"
-                      />
-                      <ConsoleBlock
-                        label="실행 출력"
-                        showSpaces={showSpaces}
-                        text={result?.output ?? ""}
-                        empty={
-                          result ? "빈 출력" : busy ? "결과 대기 중" : "미실행"
-                        }
-                      />
-                    </div>
-                    {result?.truncated && (
-                      <small>출력이 길어 앞부분만 표시합니다.</small>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </Dialog>
       )}

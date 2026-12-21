@@ -10,7 +10,7 @@ const { createRoot } = require('react-dom/client');
 const { SampleRunButton } = require('../dist/cjs');
 after(() => dom.window.close());
 
-test('sample console keeps complete compiler output, resets on retry and renders stderr safely', async t => {
+test('sample console keeps compiler output, resets on launch and renders stderr safely', async t => {
   const root = createRoot(document.getElementById('root'));
   t.after(() => act(() => root.unmount()));
   const diagnostic = "Main.c:3:18: error: expected ';' before 'return'\n    3 |     puts(\"hello\")\n      |                  ^\n" + 'note\n'.repeat(5000);
@@ -33,8 +33,14 @@ test('sample console keeps complete compiler output, resets on retry and renders
   assert.equal(find('[role=log] pre').textContent, diagnostic);
   assert.doesNotMatch(find('section').textContent, /확대|공개 예제와 출력을 비교합니다/);
   assert.equal(find('.zoj-sample-back').textContent, '돌아가기');
+  assert.equal(find('.zoj-sample-retry'), null);
+  assert.equal(find('.zoj-sample-toggle').getAttribute('aria-expanded'), 'true');
+  await click('.zoj-sample-toggle');
+  assert.equal(find('.zoj-sample-terminal').hidden, true);
+  await click('.zoj-sample-back');
   compile = false;
-  await click('.zoj-sample-retry');
+  await click('.zoj-sample-launch');
+  assert.equal(find('.zoj-sample-terminal').hidden, false);
   assert.equal(find('[role=log] pre').textContent, trace);
   assert.equal(find('[role=log] img'), null);
   assert.equal(find('.zoj-sample-submit'), null);
@@ -96,7 +102,8 @@ test('only a complete pass for the current draft can request the usual submissio
   examples.push({input:'',output:'hi'});
   let finish;
   response = new Promise(resolve=>{ finish=resolve; });
-  await click('.zoj-sample-retry');
+  await click('.zoj-sample-back');
+  await click('.zoj-sample-launch');
   assert.ok(find('.zoj-sample-back'));
   assert.equal(find('.zoj-sample-submit'), null);
   await act(async()=>finish({status:'accepted',done:true,cases:cases.slice(0,1)}));
@@ -105,4 +112,51 @@ test('only a complete pass for the current draft can request the usual submissio
   assert.equal(submissions,1);
   assert.equal(find('.zoj-sample-dialog'),null);
   assert.equal(find('.zoj-sample'),null);
+});
+
+test('output comparison selects the first mismatch without changing whitespace or verdicts', async t => {
+  const root = createRoot(document.getElementById('root'));
+  t.after(() => act(() => root.unmount()));
+  const find = s => document.querySelector(s);
+  const click = async selector => act(async () => { find(selector).click(); });
+  const input = '9\n47 FF\n50 FF\n3 -FF\n0 -FF\n-A0 -EFE\n';
+  const long = '1234567890ABCDEF'.repeat(2);
+  const expected = '146\n14F\n-FC\n' + long + '\n';
+  const output = '146\n14B\n-FC\n' + long + '\n';
+  const examples = [{input:'',output:'1'}, {input,output:expected}];
+  const cases = [{index:1,status:'accepted',output:'1.0\n'}, {index:2,status:'wrong_answer',output}];
+  const runner = { start: async () => ({token:'t',examples}), read:async () => ({status:'wrong_answer',done:true,cases}) };
+  const Dialog = ({children,footer})=> h('section',null,children,footer);
+  await act(async()=>root.render(h(SampleRunButton,{source:'x',language:'Python',runner,Dialog})));
+  await click('.zoj-sample-launch');
+  assert.equal(find('.zoj-sample-terminal').hidden,false);
+  assert.equal(find('.zoj-sample-input pre').textContent,input);
+  assert.equal(find('.zoj-sample-compare').dataset.long,'true');
+  assert.equal(find('.zoj-sample-list [aria-pressed=true]').textContent,'예제 2');
+  assert.deepEqual([...document.querySelectorAll('.zoj-sample-compare mark')].map(m=>m.textContent),['F','B']);
+  await click('.zoj-sample-spaces');
+  assert.deepEqual([...document.querySelectorAll('.zoj-sample-compare pre')].map(e=>e.textContent),[expected,output]);
+  await click('.zoj-sample-toggle');
+  await click('.zoj-sample-list button');
+  assert.equal(find('.zoj-sample-terminal').hidden,true);
+  assert.equal(find('.zoj-sample-diff'),null);
+  assert.equal(find('.zoj-sample-submit'),null);
+});
+
+test('a new diagnostic reopens the console while an ordinary update respects collapse', async t => {
+  const root=createRoot(document.getElementById('root'));
+  t.after(()=>act(()=>root.unmount()));
+  const find=s=>document.querySelector(s);
+  const click=async s=>act(async()=>{find(s).click()});
+  const Dialog=({children,footer})=>h('section',null,children,footer);
+  let finish;
+  const response=new Promise(resolve=>{finish=resolve});
+  const runner={start:async()=>({token:'t',examples:[{input:'10',output:'1'}]}), read:async()=>response};
+  await act(async()=>root.render(h(SampleRunButton,{source:'x',language:'Python',runner,Dialog})));
+  await click('.zoj-sample-launch');
+  await click('.zoj-sample-toggle');
+  assert.equal(find('.zoj-sample-terminal').hidden,true);
+  await act(async()=>finish({done:true,status:'runtime_error',cases:[{index:1,status:'runtime_error',output:'',error:'ValueError'}]}));
+  assert.equal(find('.zoj-sample-terminal').hidden,false);
+  assert.equal(find('.zoj-sample-diagnostic').textContent,'ValueError');
 });
