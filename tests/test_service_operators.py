@@ -442,3 +442,86 @@ def test_action_only_inquiry_and_mail_lookups_minimize_disclosure(system):
     cancel = admin(browser, "mail/deliveries/reminder-fixture/cancel", token, sender="contest", confirm=True)
     assert cancel.json()["data"]["status"] == "canceled"
     assert admin(browser, "mail/deliveries/lookup", token, search="reminder").json()["data"]["items"] == []
+
+
+def test_cross_service_attempts_and_visits_are_permission_scoped(system):
+    browser, settings = system
+    _, owner = master(browser, settings)
+    _, user = create_user(browser, USER, "visitor")
+    assert admin(browser, "platform-access", user).status_code == 403
+    assert admin(browser, "platform-access", owner, key=JUDGE_KEY).status_code in (401, 403)
+    headers = {"Origin": ORIGIN}
+    body = {"identifier": "visitor", "client": "problems", "next": "/problems/123?secret=not-for-log"}
+    assert browser.post("/api/auth/login-options", json=body, headers=headers).status_code == 200
+    assert browser.post("/api/auth/password", json={**body, "password": "bad-secret"}, headers=headers).status_code == 401
+    proof = browser.post("/api/auth/otp/request", json=body, headers=headers).json()["data"]
+    invalid = str((int(proof["demo_code"]) + 1) % 10**6).zfill(6)
+    assert login(browser, {"challenge_id": proof["challenge_id"], "code": invalid}).status_code == 401
+    assert login(browser, {"challenge_id": proof["challenge_id"], "code": proof["demo_code"]}).status_code == 200
+    user = browser.cookies.get(COOKIE)
+    for name in ("problems", "editor", "contest"):
+        for _ in range(2):
+            assert service(browser, name, "session", session_token=user).status_code == 200
+    assert browser.get("/api/header-session", headers={"Origin": settings.home_origin}).status_code == 200
+    assert browser.get("/api/account").status_code == 200
+    assert admin(browser, "session", owner).status_code == 200
+    result = admin(browser, "platform-access", owner, outcome="access").json()["data"]
+    assert sorted(e["platform"] for e in result["items"]) == ["admin","contest","editor","home","problems","sso"]
+    assert all(e["client_ip"] is None for e in result["items"] if e["platform"] in SERVICE_KEYS)
+    assert [e["platform"] for e in admin(browser, "platform-access", owner, operators_only=True,
+                                         outcome="access").json()["data"]["items"]] == ["admin"]
+    result = admin(browser, "platform-access", owner, platform="problems", search="VISITOR")
+    assert all(secret not in result.text for secret in ("bad-secret", proof["challenge_id"], "not-for-log", user, owner))
+    assert [e["outcome"] for e in result.json()["data"]["items"]] == [
+        "access", "success", "failed", "attempt", "failed", "attempt",
+    ]
+    page = admin(browser, "platform-access", owner, search=USER, outcome="failed", limit=1).json()["data"]
+    assert page["stats"]["failed_count"] == 2
+    assert page["items"][0]["event_type"] == "otp_login"
+    page = admin(browser, "platform-access", owner, search=USER, outcome="failed", limit=1,
+                 before=int(page["next_cursor"])).json()["data"]
+    assert page["items"][0]["event_type"] == "password_login"
+    assert not page["next_cursor"]
+
+
+def test_mail_history_tracks_actual_dispatch_and_masks_proofs(system):
+    from zoj_sso import mail
+    import time
+
+    browser, settings = system
+    _, owner = master(browser, settings)
+    now = int(time.time())
+    with connect(settings.database_path, write=True) as db:
+        mail.enqueue(db, sender="sso", source_platform="editor", delivery_id="verified", recipient=USER,
+                     subject="인증번호 123456", body_text="private body", body_html="<div>private</div>")
+        job = mail.claim(db, now=now+1, lease_seconds=30, max_attempts=2)
+        assert mail.settle(db, job, now=now+2, sent=True)
+        mail.enqueue(db, sender="problems", delivery_id="canceled", recipient=USER,
+                     subject="그룹 초대", body_text="https://example.org/token?secret=x")
+        mail.cancel(db, "problems", "canceled")
+    result = admin(browser, "mail/logs", owner, search=USER)
+    assert all(secret not in result.text for secret in ("123456","private","secret=x","payload_hash","lease_token"))
+    records = {row["delivery_id"]: row for row in result.json()["data"]["items"]}
+    assert records["verified"]["recipient_email"] == USER
+    assert records["verified"]["sender"] == "sso" and records["verified"]["platform"] == "editor"
+    assert records["canceled"]["subject"] == "그룹 초대"
+    assert admin(browser, "mail/logs", owner, platform="editor").json()["data"]["total_count"] == 1
+    assert USER not in admin(browser, "mail/deliveries", owner).text
+
+
+def test_access_migration_is_idempotent_and_does_not_reset_retention(system):
+    from zoj_sso.store import initialize, prune_account_activity
+    import time
+
+    browser, settings = system
+    _, owner = master(browser, settings)
+    with connect(settings.database_path, write=True) as db:
+        db.execute("DROP TABLE access_events")
+    initialize(settings.database_path)
+    initialize(settings.database_path)
+    events = admin(browser, "platform-access", owner).json()["data"]["items"]
+    assert [e["event_type"] for e in events] == ["otp_login"]
+    with connect(settings.database_path, write=True) as db:
+        prune_account_activity(db, int(time.time()) + 91 * 86400)
+    initialize(settings.database_path)
+    assert admin(browser, "platform-access", owner).json()["data"]["items"] == []

@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 from webauthn.helpers.exceptions import WebAuthnException
 
-from . import admin_identity, auth_mail, avatars, contact, login_security, mail, passkeys
+from . import access, admin_identity, auth_mail, avatars, contact, login_security, mail, passkeys
 from .credentials import (
     email_address,
     hash_password,
@@ -178,11 +178,28 @@ class JudgeActorLookup(SessionToken):
     emails: list[Annotated[str, Field(max_length=254)]] = Field(default_factory=list, max_length=120)
 
 
+Platform = Literal["home", "contest", "editor", "problems", "admin", "sso", "common"]
+
+
+class AccessDirectoryRequest(SessionToken):
+    platform: Platform | None = None
+    outcome: Literal["attempt", "success", "access", "failed", "conflict", "verification", "logout"] | None = None
+    operators_only: bool = False
+    search: str = Field(default="", max_length=254)
+    limit: int = Field(default=50, ge=1, le=100)
+    before: int | None = Field(default=None, gt=0, le=2**63-1)
+
+
 class MailDirectoryRequest(SessionToken):
     sender: mail.DeliverySender | None = None
     status: mail.DeliveryStatus | None = None
     limit: int = Field(default=30, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=2**31 - 1)
+
+
+class MailLogRequest(MailDirectoryRequest):
+    platform: Platform | None = None
+    search: str = Field(default="", max_length=254)
 
 
 class AdminConfirmed(SessionToken):
@@ -546,6 +563,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
+        visit = getattr(request.state, "visit", None)
+        event = access.AUTH_EVENTS.get(request.url.path) if request.method == "POST" else None
+        if event or (visit and response.status_code < 400):
+            await run_in_threadpool(
+                access.record, settings.database_path, event or "service_access", response.status_code,
+                visit or getattr(request.state, "access", {}), getattr(request.state, "access_reason", None),
+                remote_address(request), request.headers.get("user-agent", ""),
+            )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         frame_ancestor = getattr(request.state, "sso_frame_ancestor", None)
@@ -578,6 +603,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(SsoError)
     def known_error(_request: Request, error: SsoError):
+        _request.state.access_reason = error.code
         return JSONResponse(
             status_code=error.status, content={"error": {
                 "code": error.code, "message": error.message, **error.details,
@@ -586,6 +612,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     def validation_error(_request: Request, _error: RequestValidationError):
+        _request.state.access_reason = "validation_error"
         return JSONResponse(
             status_code=422, content={"error": {"code": "validation_error", "message": "입력값을 확인해 주세요."}}
         )
@@ -786,11 +813,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ).fetchone()
                 if not linked:
                     return envelope({"signed_in": False, "handle_required": True})
+            origin = request.headers.get("origin")
+            # The Home reverse proxy deliberately strips Origin and all client headers.
+            platform = client_for_destination(settings, origin + "/") if origin else "home"
+            access.visit(db, request, account, platform or "sso", browser=bool(origin))
             result = {"signed_in": True,
                       "account": {field: account[field] for field in ("account_id", "handle", "email", "avatar_emoji")}}
             result["account"]["avatar_url"] = avatars.avatar_url(account, settings.public_origin)
-            access = operator_session_data(db, account)
-            result.update({key: access[key] for key in ("permissions", "can_access_admin", "can_manage_operators")})
+            permissions = operator_session_data(db, account)
+            result.update({key: permissions[key] for key in ("permissions", "can_access_admin", "can_manage_operators")})
             if not account["handle"]:
                 result["handle_required"] = True
         return envelope(result)
@@ -844,7 +875,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 mail.enqueue(
                     db, sender="sso", delivery_id=uuid4().hex, recipient=email,
                     subject=content.subject, body_text=content.body_text, body_html=content.body_html,
-                    expires_at=expires_at, priority=100,
+                    expires_at=expires_at, priority=100, source_platform=client_for_destination(settings, target),
                 )
         return envelope({
             "challenge_id": challenge,
@@ -855,7 +886,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/auth/login-options")
     def login_options(payload: Identifier, request: Request):
         require_origin(request)
-        destination(settings, payload.client, payload.next)
+        target = destination(settings, payload.client, payload.next)
+        access.identify(request, client_for_destination(settings, target), identifier=payload.identifier)
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
             rate_limit(db, f"login-options-address:{digest(remote_address(request))}",
@@ -876,20 +908,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/auth/otp/request")
     def request_login_otp(payload: Identifier, request: Request):
-        return request_otp(
-            request, identifier=payload.identifier,
-            target=destination(settings, payload.client, payload.next), purpose="login",
-        )
+        target = destination(settings, payload.client, payload.next)
+        access.identify(request, client_for_destination(settings, target), identifier=payload.identifier)
+        return request_otp(request, identifier=payload.identifier, target=target, purpose="login")
 
     @app.post("/api/account/password/request")
     def request_password_otp(request: Request):
         return request_otp(request, identifier=None, target="/account", purpose="password")
 
-    def match_otp(db: sqlite3.Connection, payload: OtpProof, now: int, purpose: str):
+    def match_otp(db: sqlite3.Connection, payload: OtpProof, now: int, purpose: str, request=None):
         row = db.execute(
             "SELECT * FROM otp_challenges WHERE challenge_hash = ? AND purpose = ? AND expires_at > ?",
             (digest(payload.challenge_id), purpose, now),
         ).fetchone()
+        if row and request:
+            access.identify(request, client_for_destination(settings, row["destination"]), identifier=row["email"])
         if not row or row["attempts"] >= 5:
             return None
         matches = hmac.compare_digest(row["code_hash"], otp_digest(payload.challenge_id, payload.code))
@@ -903,12 +936,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def finish_login(db, request, response, account, target, action, now, *, replacing=False, new_signup=False):
         account_id = account["account_id"]
+        access.identify(request, client_for_destination(settings, target), account=account)
         device = login_security.read_device(request, settings) or secrets.token_urlsafe(32)
         network = login_network(request)
         recognized = login_security.known_environment(db, account_id, device, network, now)
         if action == "password_login" and not recognized:
             additional_verification_required()
         if account["suspended_at"] is not None:
+            request.state.access_reason = "account_suspended"
             return JSONResponse(status_code=401, content={"error": suspension_error(account["suspension_reason"])})
 
         previous = request.cookies.get(COOKIE)
@@ -921,6 +956,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if other:
                 transfer = login_security.prepare_transfer(db, account_id, device, network, target, action, active, now)
                 login_security.write_device(response, settings, device)
+                request.state.access_reason = "session_conflict"
                 response.status_code = 409
                 return {"error": {
                     "code": "session_conflict",
@@ -947,6 +983,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             mail.enqueue(
                 db, sender="sso", delivery_id=uuid4().hex, recipient=account["email"],
                 subject=content.subject, body_text=content.body_text, body_html=content.body_html,
+                source_platform=client_for_destination(settings, target),
             )
         set_auth_cookie(response, settings, token)
         login_security.write_device(response, settings, device)
@@ -968,6 +1005,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 invalid_credentials()
             # A verified passkey or OTP plus the same browser and one-time
             # proof are sufficient even when the browser's egress IP rotates.
+            access.identify(request, client_for_destination(settings, transfer["destination"]),
+                            account_id=transfer["account_id"])
             if transfer["action"] == "password_login" and transfer["address_hash"] != login_network(request):
                 additional_verification_required()
             if transfer["action"] not in {"otp_login", "passkey_login", "password_login"}:
@@ -988,7 +1027,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
             rate_limit(db, f"otp-verify:{digest(remote_address(request))}", settings.auth_requests_per_address, 600, now)
-            row = match_otp(db, payload, now, "login")
+            row = match_otp(db, payload, now, "login", request)
             if row:
                 db.execute("DELETE FROM otp_challenges WHERE challenge_hash = ?", (row["challenge_hash"],))
                 email = row["email"]
@@ -1011,6 +1050,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def login_password(payload: PasswordLogin, request: Request, response: Response):
         require_origin(request)
         target = destination(settings, payload.client, payload.next)
+        access.identify(request, client_for_destination(settings, target), identifier=payload.identifier)
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
             clean_expired(db, now)
@@ -1063,6 +1103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def browser_account(request: Request):
         with connect(settings.database_path) as db:
             row = current_session(db, request, int(time.time()))
+            access.visit(db, request, row, "sso", browser=True)
             return envelope(browser_account_data(db, row, master_email, settings.public_origin))
 
     @app.post("/api/account/handle-availability")
@@ -1454,6 +1495,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     data["by_email"][row["email"]] = value
             return envelope(data)
 
+    @app.post("/api/internal/admin/platform-access")
+    def admin_platform_access(payload: AccessDirectoryRequest, request: Request):
+        administrator_identity(request)
+        now = int(time.time())
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            registered_operator(db, payload.session_token, now, "access_log.view")
+            return envelope(access.directory(db, payload, now, master_email))
+
     @app.post("/api/internal/admin/mail/usage")
     def admin_mail_usage(payload: SessionToken, request: Request):
         verify_client(request, settings.admin_client_secret, error_code="admin_client_unauthorized")
@@ -1474,14 +1524,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ))
 
     @app.post("/api/internal/admin/mail/logs")
-    def admin_mail_logs(payload: MailDirectoryRequest, request: Request):
+    def admin_mail_logs(payload: MailLogRequest, request: Request):
         administrator_identity(request)
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
             registered_operator(db, payload.session_token, int(time.time()), "mail.logs.view")
             return envelope(mail.list_deliveries(
                 db, sender=payload.sender, status=payload.status, limit=payload.limit, offset=payload.offset,
-                terminal_only=True,
+                terminal_only=True, platform=payload.platform, search=payload.search,
             ))
 
     @app.post("/api/internal/admin/mail/deliveries/lookup")
@@ -1578,6 +1628,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with connect(settings.database_path) as db:
             db.execute("BEGIN")
             account = registered_operator(db, payload.session_token, int(time.time()))
+            access.visit(db, request, account, "admin")
             return envelope(operator_session_data(db, account))
 
     @app.post("/api/internal/admin/judge-access")
@@ -1619,6 +1670,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_origin(request)
         require_passkeys()
         target = destination(settings, payload.client, payload.next)
+        access.identify(request, client_for_destination(settings, target), identifier=payload.identifier)
         now = int(time.time())
         with connect(settings.database_path, write=True) as db:
             clean_expired(db, now)
@@ -1640,6 +1692,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_passkeys()
         now = int(time.time())
         challenge = passkeys.take_challenge(settings.database_path, payload.challenge_id, "login", now)
+        if challenge:
+            access.identify(request, client_for_destination(settings, challenge["destination"]),
+                            account_id=challenge["account_id"])
         if not challenge or not challenge["account_id"]:
             passkey_failed()
         with connect(settings.database_path, write=True) as db:
@@ -1831,6 +1886,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     (digest(payload.session_token), client, int(time.time())),
                 ).fetchone()
                 if row:
+                    access.visit(db, request, row, client)
                     return envelope(operator_session_data(db, row, session=True))
         with connect(settings.database_path, write=True) as db:
             now = int(time.time())
@@ -1846,6 +1902,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             if linked.rowcount:
                 record_account_activity(db, row["account_id"], "service_linked", now, client)
+            access.visit(db, request, row, client)
             data = operator_session_data(db, row, session=True)
             if payload.issue_access_token:
                 db.execute("DELETE FROM access_tokens WHERE expires_at <= ?", (now,))
@@ -1872,6 +1929,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if reason := admin_identity.suspended_reason(db, now, session_id=session_id, client=client):
                     raise SsoError(401, **suspension_error(reason))
                 not_signed_in()
+            access.visit(db, request, row, client)
             return envelope(operator_session_data(db, row, session=True))
 
     @app.post("/api/services/{client}/access-token/introspect")
@@ -1888,6 +1946,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if reason := admin_identity.suspended_reason(db, now, access_hash=digest(payload.access_token), client=client):
                     raise SsoError(401, **suspension_error(reason))
                 not_signed_in()
+            access.visit(db, request, row, client)
             return envelope(operator_session_data(db, row, session=True))
 
     @app.post("/api/services/{client}/logout")

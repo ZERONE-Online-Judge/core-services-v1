@@ -1,6 +1,7 @@
 """Persistent mail outbox shared by the SSO API and delivery worker."""
 
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -57,9 +58,18 @@ def lookup(db: sqlite3.Connection, sender: str, delivery_id: str) -> dict | None
     ).fetchone())
 
 
+def history_subject(subject: str) -> str:
+    # Subject is the only message field kept on a receipt. Never retain codes
+    # or deep links, including those supplied by older service templates.
+    if re.search(r"https?://|www\.|(?:token|code|secret|key)=|[0-9]{6}|[A-Za-z0-9_-]{32,}", subject, re.I):
+        return "인증 안내" if re.search(r"인증|로그인|otp|verify|code", subject, re.I) else "서비스 알림"
+    return subject[:255]
+
+
 def enqueue(
     db: sqlite3.Connection, *, sender: str, delivery_id: str, recipient: str, subject: str,
     body_text: str, body_html: str | None = None, expires_at: int | None = None, priority: int = 0,
+    source_platform: str | None = None,
 ) -> dict:
     """Record a message inside the caller's write transaction."""
     payload_hash = digest(json.dumps(
@@ -68,14 +78,17 @@ def enqueue(
     now = int(time.time())
     # Resend retains a provider idempotency key for 24 hours. Leave one hour
     # for transport and clock tolerance so stale jobs cannot outlive that key.
+    if sender == "contest" and subject.startswith("[ZOJ Editor]"):
+        source_platform = "editor"
     expiry = min(expires_at, now + 23 * 3600) if expires_at is not None else now + 23 * 3600
     db.execute(
         """INSERT INTO mail_deliveries(
             sender, delivery_id, payload_hash, recipient, subject, body_text, body_html,
-            priority, status, available_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+            priority, status, available_at, expires_at, source_platform, log_recipient, log_subject
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)
         ON CONFLICT(sender, delivery_id) DO NOTHING""",
-        (sender, delivery_id, payload_hash, recipient, subject, body_text, body_html, priority, now, expiry),
+        (sender, delivery_id, payload_hash, recipient, subject, body_text, body_html, priority, now, expiry,
+         source_platform or sender, recipient, history_subject(subject)),
     )
     row = db.execute(
         """SELECT delivery_id, payload_hash, status, finished_at FROM mail_deliveries
@@ -126,9 +139,9 @@ def claim(db: sqlite3.Connection, *, now: int, lease_seconds: int, max_attempts:
     lease_token = uuid4().hex
     db.execute(
         """UPDATE mail_deliveries
-        SET status = 'sending', attempts = attempts + 1, lease_token = ?, lease_until = ?, dispatch_recipient = ?
+        SET status = 'sending', attempts = attempts + 1, lease_token = ?, lease_until = ?, dispatch_recipient = ?, log_recipient = ?
         WHERE sender = ? AND delivery_id = ?""",
-        (lease_token, now + lease_seconds, row["recipient"], row["sender"], row["delivery_id"]),
+        (lease_token, now + lease_seconds, row["recipient"], row["recipient"], row["sender"], row["delivery_id"]),
     )
     values = dict(row)
     values["attempts"] += 1
@@ -174,10 +187,21 @@ def delivery_totals(db: sqlite3.Connection) -> dict:
 
 def list_deliveries(
     db: sqlite3.Connection, *, sender: DeliverySender | None, status: DeliveryStatus | None, limit: int, offset: int,
-    terminal_only: bool = False,
+    terminal_only: bool = False, platform: str | None = None, search: str = "",
 ) -> dict:
     where = ["status IN ('sent', 'failed', 'canceled')"] if terminal_only else []
     params = {"limit": limit, "offset": offset}
+    fields = "delivery_id, sender, status, attempts, available_at, finished_at"
+    # Queue management and log access are separate permissions.
+    if terminal_only:
+        fields += ", COALESCE(source_platform,sender) AS platform, log_recipient AS recipient_email, log_subject AS subject"
+        if platform:
+            where.append("COALESCE(source_platform,sender) = :platform")
+            params["platform"] = platform
+        if search.strip():
+            where.append("""(instr(lower(log_recipient),:q)>0 OR instr(lower(log_subject),:q)>0
+                            OR instr(lower(delivery_id),:q)>0)""")
+            params["q"] = search.strip().lower()
     if sender is not None:
         where.append("sender = :sender")
         params["sender"] = sender
@@ -187,7 +211,7 @@ def list_deliveries(
     predicate = " WHERE " + " AND ".join(where) if where else ""
     count = db.execute("SELECT COUNT(*) FROM mail_deliveries" + predicate, params).fetchone()[0]
     rows = db.execute(
-        "SELECT delivery_id, sender, status, attempts, available_at, finished_at FROM mail_deliveries" + predicate
+        "SELECT " + fields + " FROM mail_deliveries" + predicate
         + " ORDER BY COALESCE(finished_at, available_at) DESC, sender, delivery_id LIMIT :limit OFFSET :offset",
         params,
     )

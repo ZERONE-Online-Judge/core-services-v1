@@ -43,7 +43,8 @@ def create(
                                         (settings.service_master_email,)):
             mail.enqueue(
                 db, sender="sso", delivery_id="inquiry-new-" + uuid4().hex,
-                recipient=administrator["email"], subject="[ZOJ] 서비스 문의가 접수되었습니다",
+                recipient=administrator["email"], source_platform=service,
+                subject="[ZOJ] 서비스 문의가 접수되었습니다",
                 body_text=f"통합 관리자에서 새 문의를 확인해 주세요.\n\n{admin_origin}/admin/inquiries?service={service}",
             )
     return inquiry_id
@@ -83,7 +84,7 @@ def answer(
         return _record(inquiry)
     mail.enqueue(
         db, sender="sso", delivery_id="inquiry-answer-" + uuid4().hex, recipient=inquiry["sender_email"],
-        subject=f"[ZOJ] 문의 답변: {inquiry['title']}"[:255],
+        source_platform=inquiry["service"], subject=f"[ZOJ] 문의 답변: {inquiry['title']}"[:255],
         body_text=f"{inquiry['sender_name']}님, 안녕하세요.\n문의에 대한 답변입니다.\n\n{body}",
     )
     db.execute(

@@ -236,6 +236,32 @@ def initialize(path: str | Path) -> None:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA)
     with connect(path, write=True) as connection:
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_events'").fetchone():
+            connection.execute("""
+                CREATE TABLE access_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    occurred_at INTEGER NOT NULL,
+                    platform TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    account_id TEXT REFERENCES accounts(account_id) ON DELETE CASCADE,
+                    identifier TEXT,
+                    client_ip TEXT,
+                    environment TEXT,
+                    status_code INTEGER,
+                    reason TEXT,
+                    session_key TEXT
+                )""")
+            connection.execute("CREATE INDEX access_time ON access_events(occurred_at)")
+            connection.execute("CREATE INDEX access_session ON access_events(session_key,platform,occurred_at)")
+            connection.execute("CREATE INDEX access_platform ON access_events(platform,event_id)")
+            connection.execute("""
+                INSERT INTO access_events(occurred_at, platform, event_type, outcome, account_id)
+                SELECT occurred_at, COALESCE(client,'sso'), action,
+                    CASE action WHEN 'service_linked' THEN 'access' WHEN 'logout' THEN 'logout' ELSE 'success' END,
+                    account_id FROM account_activity
+                WHERE action IN ('password_login','otp_login','passkey_login','service_linked','logout')
+                ORDER BY occurred_at, activity_id""")
         columns = {column["name"] for column in connection.execute("PRAGMA table_info(accounts)")}
         if "avatar_emoji" not in columns:
             connection.execute("ALTER TABLE accounts ADD COLUMN avatar_emoji TEXT")
@@ -252,6 +278,12 @@ def initialize(path: str | Path) -> None:
         mail_columns = {column["name"] for column in connection.execute("PRAGMA table_info(mail_deliveries)")}
         if "dispatch_recipient" not in mail_columns:
             connection.execute("ALTER TABLE mail_deliveries ADD COLUMN dispatch_recipient TEXT")
+        if "log_recipient" not in mail_columns:
+            connection.execute("ALTER TABLE mail_deliveries ADD COLUMN log_recipient TEXT")
+            connection.execute("ALTER TABLE mail_deliveries ADD COLUMN log_subject TEXT")
+            connection.execute("ALTER TABLE mail_deliveries ADD COLUMN source_platform TEXT")
+            connection.execute("""UPDATE mail_deliveries SET log_recipient=COALESCE(dispatch_recipient,recipient),
+                               log_subject=CASE WHEN sender='sso' AND priority=100 THEN '이메일 인증' END""")
 
 
 def digest(value: str) -> str:
@@ -261,6 +293,9 @@ def digest(value: str) -> str:
 def record_account_activity(
     db: sqlite3.Connection, account_id: str, action: str, now: int, client: str | None = None,
 ) -> None:
+    if action == "logout":
+        db.execute("""INSERT INTO access_events(occurred_at, platform, event_type, outcome, account_id)
+                    VALUES (?,?,'logout','logout',?)""", (now, client or "sso", account_id))
     db.execute(
         "INSERT INTO account_activity(account_id, occurred_at, action, client) VALUES (?, ?, ?, ?)",
         (account_id, now, action, client),
@@ -268,6 +303,7 @@ def record_account_activity(
 
 
 def prune_account_activity(db: sqlite3.Connection, now: int) -> None:
+    db.execute("DELETE FROM access_events WHERE occurred_at <= ?", (now - ACCOUNT_ACTIVITY_RETENTION_SECONDS,))
     db.execute("DELETE FROM account_activity WHERE occurred_at <= ?", (now - ACCOUNT_ACTIVITY_RETENTION_SECONDS,))
 
 
@@ -285,7 +321,7 @@ def clean_expired(db: sqlite3.Connection, now: int) -> None:
 
 
 SESSION_SELECT = """
-SELECT accounts.*, sessions.session_id, sessions.expires_at, sessions.auth_at
+SELECT accounts.*, sessions.session_id, sessions.expires_at, sessions.auth_at, sessions.environment
 FROM sessions JOIN accounts USING(account_id)
 """
 
