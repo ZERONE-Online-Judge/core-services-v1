@@ -23,11 +23,16 @@ const verdicts = [
   {
     status: "wrong_answer",
     short: "WA",
-    title: "출력이 정답 조건과 달라요.",
+    title: "출력값이나 형식이 문제의 조건과 달라요.",
     description:
-      "예제는 맞아도 다른 입력에서 실패할 수 있어요. 경계값, 중복, 정렬 조건과 자료형 범위를 살펴보세요.",
-    next: "작은 입력을 직접 만들어 기대한 답과 비교해 보세요.",
-    visual: ["입력         2 3", "기대 출력    5", "내 출력      -1"],
+      "계산한 값이 맞아도 요구한 출력 형식을 지키지 않으면 오답으로 처리해요. 숫자만 출력해야 할 때 설명을 덧붙이는 경우가 대표적입니다.",
+    next: "경계값과 중복 입력을 테스트하고, 불필요한 문구나 공백, 줄바꿈이 있는지도 확인하세요.",
+    visual: [
+      "입력         2 3",
+      "기대 출력    5",
+      "값이 다름    -1",
+      "형식이 다름  정답은 5",
+    ],
   },
   {
     status: "compile_error",
@@ -87,19 +92,6 @@ const verdicts = [
     visual: ["debug: 1", "debug: 2", "debug: … → 출력 제한"],
   },
   {
-    status: "output_format_error",
-    short: "WA · 형식",
-    title: "출력 형식을 확인해 주세요.",
-    description:
-      "공용 제출 채점에서는 출력 형식이 잘못된 경우도 오답(WA)으로 처리해요. 줄바꿈·공백·요구 형식을 확인하세요.",
-    next: "문제의 출력 설명과 채점 메시지를 함께 확인하세요.",
-    visual: [
-      "요구 형식     YES",
-      "내 출력       Answer: YES",
-      "불필요한 문구 확인",
-    ],
-  },
-  {
     status: "system_error",
     short: "SYSTEM",
     title: "채점 시스템 오류가 발생했습니다.",
@@ -114,15 +106,12 @@ const verdicts = [
   },
 ] as const;
 
-const displayVerdict = (status: string) =>
-  status === "output_format_error" ? "wrong_answer" : status;
-
 function VerdictBadge({ status }: { status: string }) {
   return (
     <span
-      className={`judge-demo-badge is-${submissionStatusTone(displayVerdict(status))}`}
+      className={`judge-demo-badge is-${submissionStatusTone(status)}`}
     >
-      {submissionStatusLabel(displayVerdict(status))}
+      {submissionStatusLabel(status)}
     </span>
   );
 }
@@ -155,7 +144,7 @@ function VerdictReferenceContent() {
                   onClick={() => setSelected(index)}
                 >
                   <span>{item.short}</span>
-                  {submissionStatusLabel(displayVerdict(item.status))}
+                  {submissionStatusLabel(item.status)}
                   <i aria-hidden="true">
                     <InterfaceIcon name="arrowUpRight" />
                   </i>
@@ -163,7 +152,7 @@ function VerdictReferenceContent() {
               ))}
             </div>
             <div
-              className={`judge-verdict-detail is-${submissionStatusTone(displayVerdict(verdict.status))}`}
+              className={`judge-verdict-detail is-${submissionStatusTone(verdict.status)}`}
               aria-live="polite"
             >
               <VerdictBadge status={verdict.status} />

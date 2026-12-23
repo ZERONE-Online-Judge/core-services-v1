@@ -176,9 +176,12 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
         guide.historicalJudgeTimeBenchmark.languages.length,
     );
     assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
-    assert.equal(
-      container.querySelectorAll(".judge-verdict-options button").length,
-      9,
+    const verdictButtons = [
+      ...container.querySelectorAll(".judge-verdict-options button"),
+    ];
+    assert.deepEqual(
+      verdictButtons.map((button) => button.querySelector("span").textContent),
+      ["AC", "WA", "CE", "RE", "TLE", "MLE", "OLE", "SYSTEM"],
     );
     assert.equal(
       container.querySelectorAll('[data-zoj-judge-section="hardware"]').length,
@@ -250,18 +253,12 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
     }
     await act(async () => { memoryLanguage.value = "historical:java8"; memoryLanguage.dispatchEvent(new Event("change", { bubbles: true })); });
     assert.equal(container.querySelectorAll(".judge-speed-card").length, 4);
-    const verdictButton = [
-      ...container.querySelectorAll(".judge-verdict-options button"),
-    ].find((b) => b.textContent.includes("WA · 형식"));
-    await act(async () => verdictButton.click());
-    assert.match(
-      container.querySelector(".judge-verdict-detail").textContent,
-      /오답/,
-    );
-    assert.match(
-      container.querySelector(".judge-verdict-detail").textContent,
-      /공용 제출 채점/,
-    );
+    const wrongAnswers = verdictButtons.filter((b) => b.textContent.includes("오답"));
+    assert.equal(wrongAnswers.length, 1);
+    await act(async () => wrongAnswers[0].click());
+    const detail = container.querySelector(".judge-verdict-detail");
+    assert.match(detail.textContent, /출력 형식.*오답/);
+    assert.match(detail.querySelector("code").textContent, /값이 다름.*형식이 다름/s);
     await act(async () =>
       language.dispatchEvent(
         new MouseEvent("click", { bubbles: true, detail: 0 }),
