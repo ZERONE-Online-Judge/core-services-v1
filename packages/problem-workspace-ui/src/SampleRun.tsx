@@ -165,7 +165,7 @@ const ConsoleBlock = memo(function ConsoleBlock({
     <section
       className={input ? "zoj-sample-input" : "zoj-sample-output"}
       data-multiline={
-        input && (text.trimEnd().includes("\n") || text.length > 42)
+        input && (text.length > 42 || text.slice(0, -1).includes("\n"))
       }
     >
       <h4>{label}</h4>
@@ -198,7 +198,7 @@ const ConsoleBlock = memo(function ConsoleBlock({
         )}
         {text ? (
           <span className="zoj-sample-text">
-            {input ? text : outputLines(text, compare)}
+            {input ? <span>{text}</span> : outputLines(text, compare)}
             {/* A real line box keeps the final newline in browser selections. */}
             {text.endsWith("\n") && <br aria-hidden="true" />}
           </span>

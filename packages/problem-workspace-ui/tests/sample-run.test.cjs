@@ -50,6 +50,34 @@ test('sample console keeps compiler output, resets on launch and renders stderr 
   assert.match(find('.zoj-sample-detail').textContent, /0 ms/);
 });
 
+test('input keeps the final newline for copying but only real extra rows move below the label', async t => {
+  const root = createRoot(document.getElementById('root'));
+  t.after(() => act(() => root.unmount()));
+  const inputs = [
+    ['8\n', false], ['8\r\n', false], ['8', false], [' 8 \n', false], ['', false],
+    ['8\n\n', true], ['8\n9\n', true], ['8\n  ', true], ['8'.repeat(43), true],
+  ];
+  const examples = inputs.map(([input]) => ({ input, output: '512' }));
+  const cases = examples.map((_, i) => ({index:i+1, status:'accepted', output:'512'}));
+  const runner = {
+    start: async () => ({token:'t', examples}),
+    read: async () => ({status:'accepted', done:true, cases}),
+  };
+  const Dialog = ({children}) => h('section', null, children);
+  await act(async () => root.render(h(SampleRunButton, {
+    source:'print(512)', language:'Python', runner, Dialog, disabled:false,
+  })));
+  await act(async () => document.querySelector('.zoj-sample-launch').click());
+  const buttons = document.querySelectorAll('.zoj-sample-list button');
+  for (const [i, [input, multiline]] of inputs.entries()) {
+    await act(async () => buttons[i].click());
+    const panel = document.querySelector('.zoj-sample-input');
+    assert.equal(panel.dataset.multiline, String(multiline));
+    assert.equal(panel.querySelector('pre').textContent, input || '입력 없음');
+    assert.equal(Boolean(panel.querySelector('.zoj-sample-text br')), input.endsWith('\n'));
+  }
+});
+
 test('only a complete pass for the current draft can request the usual submission', async t => {
   const root = createRoot(document.getElementById('root'));
   t.after(() => act(() => root.unmount()));

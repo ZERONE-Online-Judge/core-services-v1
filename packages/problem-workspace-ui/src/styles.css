@@ -353,6 +353,10 @@
 }
 .zoj-sample-output pre {min-height:3.2em;padding-inline:5ch 1.5ch;}
 .zoj-sample-input pre {padding:0;max-height:clamp(5rem,21dvh,15rem);}
+/* Keep the final newline selectable without adding a blank row to the input. */
+.zoj-sample-input .zoj-sample-text {line-height:0;}
+.zoj-sample-input .zoj-sample-text > span {line-height:1.5;}
+.zoj-sample-input .zoj-sample-text > br {-webkit-user-select:none;user-select:none;}
 .zoj-sample-text,.zoj-sample-guide {grid-area:1/1;min-width:0;}
 .zoj-sample-line::before {
   content:attr(data-line);display:inline-block;position:absolute;transform:translateX(calc(-100% - 1ch));
