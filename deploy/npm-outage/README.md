@@ -69,3 +69,10 @@ All 50 checks passed with the exact four configuration/HTML source files. The
 deployed services were then checked through 16 public routes, browser HTML
 requests, the hidden asset endpoint, the existing certificate and the 2 GiB
 upload boundary. Production services were not stopped to simulate failures.
+
+After installing routing, copy `tools/edge_static_compression.mjs` to the
+front NPM container and run it from `/app` with Node. Use `check` first,
+then `enable` to negotiate gzip for JavaScript, CSS and SVG on ZOJ host 27.
+Use `disable` to remove only this block. It preserves NPM's HTML default
+and the existing handling of API JSON, cookies, uploads and WebSockets.
+Compare decoded assets against identity responses and check Vary.
