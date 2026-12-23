@@ -86,7 +86,7 @@ def _send_smtp(settings: Settings, job: MailJob, timeout: int):
         if wordmark:
             message.get_payload()[-1].add_related(
                 wordmark, maintype="image", subtype="png", cid=f"<{CID}>",
-                filename="zerone-online-judge.png", disposition="inline",
+                filename="zoj.png", disposition="inline",
             )
     try:
         smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=timeout)
@@ -121,7 +121,7 @@ def _send_resend(settings: Settings, job: MailJob, timeout: int):
         wordmark = _wordmark(job)
         if wordmark:
             body["attachments"] = [{
-                "filename": "zerone-online-judge.png", "content": base64.b64encode(wordmark).decode("ascii"),
+                "filename": "zoj.png", "content": base64.b64encode(wordmark).decode("ascii"),
                 "content_id": CID, "content_type": "image/png",
             }]
     base_url = settings.resend_api_url.rstrip("/").removesuffix("/emails")
