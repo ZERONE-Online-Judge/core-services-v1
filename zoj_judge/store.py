@@ -722,7 +722,7 @@ class Store:
         return {"accepted": True}
 
     def finish(self, core_id, node_secret, token, *, kind, value, error=None, raw_file=None,
-               raw_size=0, raw_fingerprint=None):
+               raw_size=0, raw_fingerprint=None, performance=None):
         payload = dump(value) if value is not None else None
         fingerprint = raw_fingerprint or digest(dump({"result": value, "error": error}))
         with self.connect(write=True) as db:
@@ -741,6 +741,9 @@ class Store:
                 os.replace(raw_file, self.settings.artifact_dir / "results" / result_file)
             if payload and len(payload.encode()) > self.settings.inline_result_bytes and raw_file is not None:
                 payload = None
+            if kind == "judge" and performance is not None:
+                db.execute("INSERT INTO judge_performance(core_id, metrics) VALUES (?, ?)",
+                           (core_id, dump(performance)))
             # ICPC agents throttle progress and return before reporting the
             # first failed case. Resolve its original order within this batch
             # before discarding the assignment. Do not invent progress points.

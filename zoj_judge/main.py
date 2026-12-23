@@ -167,7 +167,40 @@ class ProgressRequest(LeaseRequest):
         return self
 
 
+# Only numeric workload counters are retained. Never send these to a service
+# as part of its verdict or expose them in the ordinary job list.
+Metric = Annotated[int, Field(strict=True, ge=0, le=10**12)]
+
+
+class JudgePerformance(StrictModel):
+    elapsed_ms: Metric
+    hydrate_ms: Metric
+    compile_ms: Metric
+    checker_prepare_ms: Metric
+    suite_ms: Metric
+    workers: Metric
+    peak: Metric
+    attempts: Metric
+    memory_wait_ms: Metric
+    memory_stalls: Metric
+    reservation_mib: Metric
+    budget_mib: Metric
+    active_ms: Metric
+    prepare_ms: Metric
+    isolation_ms: Metric
+    cpu_ms: Metric
+    wall_ms: Metric
+    checker_ms: Metric
+    cleanup_ms: Metric
+    fast_checks: Metric
+    isolated_checks: Metric
+    reused_templates: Metric
+    lanes: list[tuple[Metric, Metric, Metric]] = Field(max_length=64)
+    spans: list[tuple[Metric, Metric, Metric, Metric, Metric]] = Field(max_length=192)
+
+
 class ResultRequest(LeaseRequest):
+    performance: JudgePerformance | None = None
     final_status: FINAL_STATUS
     compile_message: str | None = None
     judge_message: str | None = None
@@ -773,10 +806,11 @@ def create_app(settings: Settings | None = None):
                 data = ResultRequest.model_validate(validate_json(wire))
             except (RecursionError, ValueError, ValidationError):
                 raise JudgeError(422, "invalid_result") from None
-            value = data.model_dump(exclude={"node_secret", "lease_token"}, exclude_unset=True)
+            value = data.model_dump(exclude={"node_secret", "lease_token", "performance"}, exclude_unset=True)
+            timing = data.performance.model_dump() if data.performance else None
             if len(wire) <= settings.inline_result_bytes:
                 return envelope(await asyncio.to_thread(store.finish, job_id, data.node_secret, data.lease_token,
-                                                         kind="judge", value=value))
+                                                         kind="judge", value=value, performance=timing))
 
             def save_result():
                 with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=incoming, prefix="result-", delete=False) as output:
@@ -787,7 +821,7 @@ def create_app(settings: Settings | None = None):
                         output.close()
                         with path.open("rb") as stored:
                             checksum = hashlib.file_digest(stored, "sha256").hexdigest()
-                        return store.finish(job_id, data.node_secret, data.lease_token, kind="judge", value=None,
+                        return store.finish(job_id, data.node_secret, data.lease_token, kind="judge", value=None, performance=timing,
                                             raw_file=path, raw_size=path.stat().st_size, raw_fingerprint=checksum)
                     finally:
                         path.unlink(missing_ok=True)

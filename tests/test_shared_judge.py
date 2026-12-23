@@ -1082,3 +1082,23 @@ def test_icpc_problem_failure_records_actual_prefix_not_stale_progress(client):
     detail = client.get(f"{PREFIX}/admin/history", params={"job_id": uid}, headers=ADMIN).json()["data"]["items"][0]
     assert (detail["progress_current"], detail["progress_total"]) == (4, 10)
     assert detail["failed_testcase_order"] == 14
+
+
+def test_performance_only_in_admin_detail_and_scoped_to_job(client, settings):
+    from zoj_judge.main import JudgePerformance
+    assert submit(client, "contest", "costs").status_code == 202
+    [job] = claim(client, register(client))
+    uid = job["judge_job_id"]
+    values = dict.fromkeys(JudgePerformance.model_fields, 1)
+    values.update(lanes=[[2, 1, 3]], spans=[[2, 1, 2, 30, 3]])
+    for override in ({"cpu_ms": -1}, {"raw": "private"}, {"spans": values["spans"] * 193}):
+        assert final(client, job, performance={**values, **override}).status_code == 422
+    for _ in range(2):
+        assert final(client, job, performance=values).status_code == 200
+    page = f"{PREFIX}/admin/history"
+    assert client.get(page, params={"job_id":uid}, headers=ADMIN).json()["data"]["items"][0]["performance"] == values
+    assert "performance" not in client.get(page, headers=ADMIN).json()["data"]["items"][0]
+    with Store(settings).connect(write=True) as db:
+        assert "performance" not in db.execute("SELECT result FROM jobs WHERE core_id=?", (uid,)).fetchone()[0]
+        db.execute("DELETE FROM jobs WHERE core_id=?", (uid,))
+        assert not db.execute("SELECT 1 FROM judge_performance").fetchone()

@@ -1,6 +1,10 @@
 """Bounded, attempt-scoped snapshots of progress received by Core."""
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS judge_performance (
+    core_id TEXT PRIMARY KEY REFERENCES jobs(core_id) ON DELETE CASCADE,
+    metrics TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS judge_progress_points (
     core_id TEXT NOT NULL REFERENCES jobs(core_id) ON DELETE CASCADE,
     attempt INTEGER NOT NULL,

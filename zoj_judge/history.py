@@ -381,6 +381,10 @@ def history(
             item = admin_job(row)
             if job_id and row["kind"] == "judge":
                 item["progress_points"] = progress_history.read(db, row["core_id"])
+                metrics = db.execute("SELECT metrics FROM judge_performance WHERE core_id=?",
+                                     (row["core_id"],)).fetchone()
+                if metrics:
+                    item["performance"] = json.loads(metrics[0])
             item.pop("execution_revision", None)
             if row["live"]:
                 item.update(
