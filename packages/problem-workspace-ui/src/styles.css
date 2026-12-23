@@ -8,10 +8,10 @@
 .zoj-workspace-pane[hidden],
 .zoj-workspace-separator[hidden] { display: none !important; }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='false'] > .zoj-workspace-statement {
-  padding-inline-end: 16px;
+  padding-inline-end: clamp(2px, 1.25vw - 8px, 6px);
 }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='false'] > .zoj-workspace-code {
-  padding-inline-start: 16px;
+  padding-inline-start: clamp(2px, 1.25vw - 8px, 6px);
 }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='true'] > .zoj-workspace-statement {
   /* Consumers may align other grid items to start. Keep this scroll pane
@@ -22,10 +22,10 @@
   overflow: auto;
   overscroll-behavior: contain;
   contain: paint;
-  padding-block-end: 16px;
+  padding-block-end: 6px;
 }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='true'] > .zoj-workspace-code {
-  padding-block-start: 16px;
+  padding-block-start: 6px;
 }
 .zoj-resizable-workspace[data-mode='combined'][data-stacked='false'] > .zoj-workspace-code > * {
   min-height: 100%;
@@ -134,6 +134,67 @@
 .zoj-statement-typography[data-custom-font='true'] .zoj-problem-document > header > h1 { font-size: calc(var(--zoj-statement-font-size) * 1.6); }
 .zoj-statement-typography[data-custom-font='true'] :is(.zoj-problem-document > section > h2, .practice-detail-statement > h2) { font-size: calc(var(--zoj-statement-font-size) * 1.2); line-height: 1.5; }
 .zoj-statement-typography[data-custom-font='true'] :is(.zoj-problem-examples, .zoj-statement) pre { font-size: calc(var(--zoj-statement-font-size) * .875); line-height: 1.7; }
+
+.zoj-problem-examples {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 24px;
+}
+.zoj-example-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+  container-type: inline-size;
+}
+/* Share a row when both headers and both longest lines fit in half the pane.
+   A wider example takes two full rows. Scroll only genuinely oversized lines. */
+.zoj-example-pair > .zoj-example-box {
+  flex: 1 1 max-content;
+  min-width: calc(50% - 6px);
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+.zoj-example-box > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px clamp(8px, 3cqi, 16px);
+  background: #f1f5f9;
+  color: #334155;
+  font-size: .75rem;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.zoj-example-box > header button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: white;
+  color: #64748b;
+  cursor: pointer;
+}
+.zoj-example-box > header button:hover { color: #0f172a; }
+.zoj-example-box > pre {
+  max-width: 100%;
+  min-height: 3rem;
+  margin: 0;
+  padding: 12px clamp(8px, 3cqi, 16px);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: pre;
+  color: #020617;
+  font: .875rem/1.5rem var(--font-mono, ui-monospace, monospace);
+}
+.zoj-example-note { flex: 1 0 100%; min-width: 0; }
+.zoj-example-note > h3 { margin: 0 0 8px; font-size: .75rem; font-weight: 900; color: #64748b; }
 
 /* Imported interaction transcripts use a caption, two columns and one
    preformatted value per turn. Keep other tables and code blocks intact. */
