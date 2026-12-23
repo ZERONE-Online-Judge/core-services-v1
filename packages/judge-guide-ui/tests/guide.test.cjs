@@ -23,7 +23,7 @@ test("both module formats export the same public components and data", async () 
   ]) {
     assert.equal(typeof guide[name], "function");
     const markup = renderToStaticMarkup(React.createElement(guide[name]));
-    assert.match(markup, /data-zoj-judge-version="1.1.6"/);
+    assert.match(markup, /data-zoj-judge-version="1.1.7"/);
   }
 });
 
@@ -256,7 +256,7 @@ test("original six cards, calculator, four memory cards, source toggle and verdi
     await act(async () => verdictButton.click());
     assert.match(
       container.querySelector(".judge-verdict-detail").textContent,
-      /틀렸습니다/,
+      /오답/,
     );
     assert.match(
       container.querySelector(".judge-verdict-detail").textContent,

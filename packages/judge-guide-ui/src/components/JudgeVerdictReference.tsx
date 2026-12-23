@@ -91,7 +91,7 @@ const verdicts = [
     short: "WA · 형식",
     title: "출력 형식을 확인해 주세요.",
     description:
-      "공용 제출 채점에서는 출력 형식 거부도 틀렸습니다(WA)로 처리해요. 줄바꿈·공백·요구 형식을 확인하세요.",
+      "공용 제출 채점에서는 출력 형식이 잘못된 경우도 오답(WA)으로 처리해요. 줄바꿈·공백·요구 형식을 확인하세요.",
     next: "문제의 출력 설명과 채점 메시지를 함께 확인하세요.",
     visual: [
       "요구 형식     YES",
@@ -217,7 +217,7 @@ export default function JudgeVerdictReference() {
     <div
       className="zoj-judge-guide public-experience judge-experience"
       data-zoj-judge-section="verdicts"
-      data-zoj-judge-version="1.1.6"
+      data-zoj-judge-version="1.1.7"
     >
       <VerdictReferenceContent />
     </div>

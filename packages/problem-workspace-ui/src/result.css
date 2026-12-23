@@ -1,0 +1,27 @@
+.zoj-problem-result {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #f1f3f7;
+  color: #616b81;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.zoj-problem-result[data-state='pending'] { color: #5b4bc4; background: #f1edff; }
+.zoj-problem-result[data-state='wrong_answer'] { color: #be2239; background: #ffebef; }
+.zoj-problem-result[data-state='accepted'],
+.zoj-problem-result[data-score-tone='success'] { color: #087654; background: #e7f7ef; }
+.zoj-problem-result[data-state='partial'] { color: #1d55b5; background: #e8f1ff; }
+.zoj-problem-result:where([data-compact]) {
+  min-width: 52px;
+  padding: 4px 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
