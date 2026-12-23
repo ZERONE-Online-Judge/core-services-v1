@@ -1,0 +1,27 @@
+name: zoj-share
+services:
+  cards:
+    build:
+      context: ../..
+      dockerfile: deploy/share/Dockerfile
+    image: zoj-share:local
+    networks:
+      edge:
+        aliases: [zoj-share-cards]
+    volumes:
+      - /opt/npm/data/zoj-share/catalog:/out
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.5
+    mem_limit: 768m
+    pids_limit: 32
+    ulimits:
+      nofile:
+        soft: 1024
+        hard: 1024
+networks:
+  edge:
+    name: npm_default
+    external: true
