@@ -183,6 +183,18 @@ function monacoFixture() {
   return { api, providers, markers, registered, disposed };
 }
 
+test('Python block colons do not trigger suggestions, while member and C++ scope completion stay enabled', () => {
+  for (const languageId of ['python', 'cpp']) {
+    const m = monacoFixture(), f = fixture();
+    const service = attachLanguageService(m.api, f.editor, { ...f.binding, languageId }, () => {}, f.transport);
+    try {
+      const triggers = m.providers.completion.triggerCharacters;
+      assert.ok(triggers.includes('.'));
+      assert.equal(triggers.includes(':'), languageId === 'cpp');
+    } finally { service.dispose(); }
+  }
+});
+
 test('providers share a language registration, isolate models and reject remote definitions/commands', async () => {
   const m = monacoFixture(), f = fixture(), other = fixture();
   const one = attachLanguageService(m.api, f.editor, f.binding, () => {}, f.transport);

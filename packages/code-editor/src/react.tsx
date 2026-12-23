@@ -60,6 +60,8 @@ export function useLanguageService(available?: LanguageServiceBinding) {
   const onMount = useCallback((editor: CodeEditorInstance, monaco: MonacoApi) => {
     editor.updateOptions({
       lineDecorationsWidth: 4,
+      // Reserve Enter for newlines and auto-indentation. Tab still accepts a suggestion.
+      acceptSuggestionOnEnter: 'off',
       snippetSuggestions: 'none', suggest: { showSnippets: false }, wordBasedSuggestions: 'currentDocument',
     });
     setMounted({ editor, monaco });

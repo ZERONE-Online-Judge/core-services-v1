@@ -111,8 +111,11 @@ function register(api: MonacoApi, registry: Registry, language: string) {
   if (existing) { existing.count += 1; return; }
   const lookup = (model: SourceModel) => registry.clients.get(model);
   const providers: Monaco.IDisposable[] = [];
+  // Python block headers end in a colon. Don't open a keyword list there.
+  const triggerCharacters = ['.', '>', '/', '"', "'"];
+  if (language !== 'python') triggerCharacters.push(':');
   providers.push(api.languages.registerCompletionItemProvider(language, {
-    triggerCharacters: ['.', ':', '>', '/', '"', "'"],
+    triggerCharacters,
     async provideCompletionItems(model, at, context, token) {
       const client = lookup(model); if (!client) return undefined;
       const result = await client.request('textDocument/completion', { position: position(at), context: {

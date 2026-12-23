@@ -67,6 +67,7 @@ test('principal and profile changes close prior analysis; source, editor and sub
     assert.equal(sessions.length, 1, 'a quick tab switch keeps the same session');
     assert.equal(sockets.length, 1); assert.equal(document.querySelector('button:not([role=switch])').disabled, false);
     assert.equal(editorOptions[0].snippetSuggestions, 'none');
+    assert.equal(editorOptions[0].acceptSuggestionOnEnter, 'off', 'Enter must insert a newline even with a focused suggestion');
     assert.equal(editorOptions[0].suggest.showSnippets, false);
     await React.act(async () => { root.render(React.createElement(Editor, { descriptor: binding('two') })); });
     assert.equal(sockets[0].readyState, 3); assert.equal(sessions[0].signal.aborted, true); assert.equal(sockets.length, 2);
