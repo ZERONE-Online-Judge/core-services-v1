@@ -284,3 +284,4 @@ export { formatStatementIO } from './ioFormat';
 export { SampleRunButton, type SampleRunner, type SampleProgress, type SampleReceipt } from './SampleRun.js';
 export { ProblemResultBadge } from './ProblemResultBadge.js';
 export { StatementExamples } from './StatementExamples.js';
+export { RuntimeErrorButton } from './RuntimeErrorButton.js';
