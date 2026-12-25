@@ -22,5 +22,5 @@ docker run -d --name "$worker" --restart unless-stopped --log-driver local \
     --mount "type=volume,source=$hot,destination=/bridge,volume-subpath=artifacts/cold-bridge,volume-nocopy" \
     --mount "type=volume,source=$volume,destination=/cold,volume-nocopy" \
     --user 100:101 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --network none --memory 256m --cpus 0.5 --pids-limit 32 \
+    --network none --memory 256m --cpus 1 --pids-limit 32 \
     --entrypoint python "$image" -B -m zoj_judge.cold_cache

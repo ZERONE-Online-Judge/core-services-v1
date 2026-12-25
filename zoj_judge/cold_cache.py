@@ -287,7 +287,9 @@ def restore(store, service, key, manifest, path):
     checksum, remaining = row
     try:
         with socket.socket(socket.AF_UNIX) as sock, path.open("wb") as out:
-            deadline = time.monotonic() + 2
+            # The lookup caller waits five seconds. Give only large, actively
+            # streaming archives extra time, retaining the stall timeout.
+            deadline = time.monotonic() + (4 if remaining >= 128 * CHUNK else 2)
             sock.settimeout(.25)
             sock.connect(str(bridge(store) / "read.sock"))
             sock.sendall(f"{service}-{checksum}\n".encode("ascii"))
@@ -508,8 +510,16 @@ def reader(root, disk):
                 name = self.rfile.readline(100).decode("ascii").strip()
                 if NAME.fullmatch(name):
                     with (disk / name).open("rb") as source:
+                        # Decode in bounded pieces but avoid a syscall per
+                        # compressed KiB for high-entropy data.
+                        batch = bytearray()
                         for block in _blocks(source):
-                            self.connection.sendall(block)
+                            batch.extend(block)
+                            if len(batch) >= 256 * 1024:
+                                self.connection.sendall(batch)
+                                batch.clear()
+                        if batch:
+                            self.connection.sendall(batch)
                         os.utime(root / (name + ".ok"), None)
             except (OSError, UnicodeError):
                 return
