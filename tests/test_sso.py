@@ -1327,3 +1327,98 @@ def test_modal_resumes_outside_frame_preserving_problem(service):
     assert browser.get("/api/browser", params=params).json()["data"]["resume_to"] == ORIGINS["problems"] + params["next"]
     params["next"] = "//example.org/"
     assert browser.get("/api/browser", params=params).json()["data"]["resume_to"] == ORIGINS["problems"] + "/"
+
+
+def test_shared_inbox_is_scoped_signed_and_paginated(service, monkeypatch):
+    from zoj_sso.inbox_protocol import InboxRequest
+    browser, settings = service
+    origin = {"Origin": ORIGINS["editor"]}
+    assert browser.get("/api/inbox", headers=origin).json()["data"] == {"signed_in": False}
+    assert browser.get("/api/account/practice").status_code == 401
+    otp(browser)
+    account_id = set_handle(browser, "tester")["account_id"]
+    calls = []
+
+    async def send(self, request, **kwargs):
+        source = request.url.host.split(".")[0]
+        assert request.url.path == ("/problems-api/services/inbox" if source == "problems" else "/api/internal/inbox")
+        assert "cookie" not in request.headers and "authorization" not in request.headers
+        assert kwargs.get("follow_redirects") is False
+        req = InboxRequest.model_validate_json(request.content)
+        assert req.authenticated(source, settings.client_secrets[source], request.headers)
+        assert req.account_id == account_id
+        assert req.email == (EMAIL if source == "contest" else "")
+        if source == "editor":
+            assert request.headers["X-Editor-Request"] == "1"
+        calls.append((source, req.action))
+        if req.action == "stats":
+            data = {"rating": {"score": 123}}
+        elif req.action != "list":
+            data = {"updated_count": 1}
+        else:
+            score = ["editor", "contest", "problems"].index(source)
+            items = [{"id": str(i), "created_at": 400 - 3 * i + score, "title": "결과", "body": "내용",
+                      "href": "//bad.test" if i == 0 else "/detail", "type": "submission",
+                      "read": False, "dismissed": False} for i in range(req.offset, 10)]
+            data = {"total_count": 10, "unread_count": 10, "items": items}
+        return httpx.Response(200, json=data, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    assert browser.get("/api/inbox", headers={"Origin": "https://untrusted.test"}).status_code == 403
+    assert not calls
+    result = browser.get("/api/inbox", headers=origin)
+    assert result.headers["access-control-allow-credentials"] == "true"
+    assert result.headers["access-control-allow-origin"] == ORIGINS["editor"]
+    assert result.headers["cache-control"] == "no-store"
+    page = result.json()["data"]
+    assert page["unread_count"] == 30 and len(page["items"]) == 20 and page["unavailable"] == []
+    assert page["items"][0]["href"] == ORIGINS["problems"] + "/"
+    next_page = browser.get("/api/inbox", params=page["next"], headers=origin).json()["data"]
+    assert next_page["next"] is None
+    assert [x["created_at"] for x in page["items"] + next_page["items"]] == list(range(402, 372, -1))
+    assert browser.get("/api/account/practice").json()["data"]["rating"]["score"] == 123
+    assert calls[-1] == ("problems", "stats")
+    preflight = {**origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+    assert browser.options("/api/inbox", headers=preflight).status_code == 204
+    calls.clear()
+    action = {"account_id": account_id, "action": "read", "source": "editor", "notification_id": "2"}
+    assert browser.post("/api/inbox", json=action).status_code == 403
+    assert browser.post("/api/inbox", json={**action, "account_id": "x"}, headers=origin).json()["data"] == {"signed_in": False}
+    assert browser.post("/api/inbox", json={**action, "source": "https://bad.test"}, headers=origin).status_code == 422
+    assert browser.post("/api/inbox", json={**action, "action": "read-all"}, headers=origin).status_code == 422
+    assert not calls
+    assert browser.post("/api/inbox", json=action, headers=origin).json()["data"]["ok"]
+    assert calls == [("editor", "read")]
+
+
+def test_inbox_returns_available_sources_on_timeout_or_invalid_response(service, monkeypatch):
+    browser, _ = service
+    otp(browser)
+    set_handle(browser, "tester")
+
+    async def send(self, request, **kwargs):
+        if request.url.host == "editor.zoj.kr":
+            raise httpx.ReadTimeout("timeout")
+        if request.url.host == "problems.zoj.kr":
+            return httpx.Response(200, content=b"bad data", request=request)
+        return httpx.Response(200, json={"items": [], "unread_count": 0, "total_count": 0}, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    data = browser.get("/api/inbox").json()["data"]
+    assert data["unavailable"] == ["problems", "editor"]
+    assert data["unread"] == {"contest": 0}
+    assert browser.get("/api/account/practice").status_code == 503
+
+
+@pytest.mark.parametrize("origin", [ORIGIN, ADMIN_ORIGIN, "https://zoj.kr", *ORIGINS.values()])
+def test_shared_inbox_assets_and_preflight(service, origin):
+    browser, _ = service
+    headers = {"Origin": origin}
+    for extension in ("css", "js"):
+        result = browser.get("/static/zoj-shared/v16/zoj-inbox." + extension, headers=headers)
+        assert result.status_code == 200
+        assert result.headers["Access-Control-Allow-Origin"] == origin
+    assert browser.options("/api/inbox", headers={
+        **headers, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"
+    }).status_code == 204
+    assert browser.get("/api/account/practice", headers={"Origin": "https://untrusted.test"}).status_code == 403

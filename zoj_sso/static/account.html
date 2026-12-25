@@ -8,8 +8,9 @@
     <link rel="icon" href="/static/logo.png">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/header.css?v=20261202-logo-return">
-    <link rel="stylesheet" href="/static/account.css?v=20261225-avatar-search">
-    <script type="module" src="/static/account.js?v=20261225-avatar-search"></script>
+    <link rel="stylesheet" href="/static/account.css?v=20261225-inbox">
+    <script type="module" src="/static/zoj-shared/v16/zoj-inbox.js"></script>
+    <script type="module" src="/static/account.js?v=20261225-inbox"></script>
     <link rel="stylesheet" href="/static/zoj-shared/v15/zoj-navigation.css">
     <script type="module" src="/static/zoj-shared/v15/zoj-navigation.js"></script>
   </head>
@@ -21,12 +22,15 @@
           <span class="site-brand-name">ZOJ</span>
         </a>
         <zoj-site-nav product="sso"></zoj-site-nav>
-        <a class="site-return-link" id="return" href="https://zoj.kr/">
-          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 12H4m7 7-7-7 7-7" />
-          </svg>
-          <span>돌아가기</span>
-        </a>
+        <div class="zoj-header__actions">
+          <zoj-inbox></zoj-inbox>
+          <a class="site-return-link" id="return" href="https://zoj.kr/">
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 12H4m7 7-7-7 7-7" />
+            </svg>
+            <span>돌아가기</span>
+          </a>
+        </div>
       </div>
     </header>
 
@@ -63,6 +67,38 @@
           </dl>
           <button class="secondary identity-edit" type="button" id="open-handle">아이디 변경</button>
           <p id="profile-status" class="notice" role="status" hidden></p>
+        </section>
+
+        <section class="practice" aria-labelledby="practice-title">
+          <div class="practice-heading">
+            <h2 id="practice-title">문제집 전적</h2>
+            <a id="practice-details" href="https://problems.zoj.kr/problems/submissions?profile=me" hidden>상세 전적 보기 <span aria-hidden="true">→</span></a>
+          </div>
+          <div class="practice-card">
+            <div id="practice-status" role="status">
+              <span>전적을 불러오는 중입니다.</span>
+              <button id="practice-retry" class="secondary" type="button" hidden>다시 시도</button>
+            </div>
+            <div id="practice-data" hidden>
+              <div class="practice-rating">
+                <div>
+                  <span>레이팅</span>
+                  <strong id="practice-score"></strong>
+                  <b id="practice-tier"></b>
+                </div>
+                <span id="practice-next"></span>
+              </div>
+              <progress id="practice-progress" aria-label="다음 티어까지 진행률"></progress>
+              <dl class="practice-totals">
+                <div><dt>해결한 문제</dt><dd id="practice-solved"></dd></div>
+                <div><dt>시도 중</dt><dd id="practice-unsolved"></dd></div>
+                <div><dt>순위</dt><dd id="practice-rank"></dd></div>
+                <div><dt>정답 / 제출</dt><dd id="practice-attempts"></dd></div>
+                <div><dt>현재 스트릭</dt><dd id="practice-current"></dd></div>
+                <div><dt>최장 스트릭</dt><dd id="practice-longest"></dd></div>
+              </dl>
+            </div>
+          </div>
         </section>
 
         <section class="security-settings" aria-labelledby="security-title">
@@ -197,7 +233,7 @@
             <button class="secondary" id="choose-avatar-photo" type="button">사진 선택</button>
             <input id="avatar-photo-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
           </div>
-          <p class="hint avatar-photo-hint">JPG · PNG · WebP, 최대 10MB. 사진 중앙을 정사각형으로 잘라 256 × 256px로 저장합니다. 움직이는 사진은 지원하지 않습니다.</p>
+          <p class="hint avatar-photo-hint">JPG, PNG, WebP 파일을 최대 10MB까지 올릴 수 있습니다. 사진 중앙을 정사각형으로 잘라 256 × 256px로 저장합니다. 움직이는 사진은 지원하지 않습니다.</p>
           <button class="quiet avatar-photo-reset" id="reset-avatar-photo" type="button" hidden>선택한 사진 취소</button>
         </div>
         <p id="avatar-dialog-status" class="notice dialog-status" role="status" hidden></p>

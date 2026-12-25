@@ -127,6 +127,7 @@ function displayPhotoPreview(portrait, url) {
 function displayProfile(profile) {
   email.textContent = profile.email;
   handle.textContent = profile.handle ?? '';
+  document.querySelector('#practice-details').hidden = !profile.handle;
   document.querySelector('zoj-service-master-badge').hidden = profile.can_access_admin !== true && profile.is_service_master !== true;
   document.querySelector('#verification-email').textContent = profile.email;
   savedAvatar = profile.avatar_emoji ?? null;
@@ -549,7 +550,7 @@ function lastUsedTime(timestamp) {
   if (minutes >= 1440) relative = passkeyRelativeTime.format(-Math.floor(minutes / 1440), 'day');
   else if (minutes >= 60) relative = passkeyRelativeTime.format(-Math.floor(minutes / 60), 'hour');
   else if (minutes > 0) relative = passkeyRelativeTime.format(-minutes, 'minute');
-  return '최근 사용 ' + passkeyDate.format(date) + ' · ' + relative;
+  return '최근 사용 ' + passkeyDate.format(date) + ' (' + relative + ')';
 }
 
 function keyAction(label, item, operation) {
@@ -705,13 +706,51 @@ function signOut(button, target, targetStatus) {
 reauthPasskeys.addEventListener('click', () => signOut(reauthPasskeys, loginToCurrentAccount(), passkeyStatus));
 document.querySelector('#logout').addEventListener('click', (event) => signOut(event.currentTarget, accountRoute('/login'), pageStatus));
 
+async function loadPractice(accountId) {
+  const state = document.querySelector('#practice-status');
+  const retry = document.querySelector('#practice-retry');
+  const message = state.querySelector('span');
+  const number = (value) => value.toLocaleString('ko-KR');
+  const show = (id, text) => { document.getElementById('practice-' + id).textContent = text; };
+  retry.hidden = true;
+  message.textContent = '전적을 불러오는 중입니다.';
+  try {
+    const stats = await api('/api/account/practice');
+    if (stats.account_id !== accountId) throw new Error('Account changed');
+    const { rating, streak } = stats;
+    show('tier', rating.tier);
+    show('score', number(rating.score));
+    show('next', rating.next_score == null ? '최고 티어입니다' :
+      rating.next_tier + '까지 ' + number(rating.next_score - rating.score) + '점');
+    const progress = document.querySelector('#practice-progress');
+    progress.max = rating.next_score == null ? 1 : rating.next_score - rating.floor;
+    progress.value = rating.next_score == null ? 1 : rating.score - rating.floor;
+    show('solved', number(stats.solved_count));
+    show('unsolved', number(stats.unsolved_count));
+    show('rank', stats.rank ? number(stats.rank) + '위' : '—');
+    show('attempts', number(stats.verdict_counts.accepted ?? 0) + ' / ' + number(stats.submission_count));
+    show('current', number(streak.current) + '일');
+    show('longest', number(streak.longest) + '일');
+    state.hidden = true;
+    document.querySelector('#practice-data').hidden = false;
+  } catch {
+    message.textContent = '문제집 전적을 불러오지 못했습니다.';
+    retry.hidden = false;
+    retry.onclick = () => loadPractice(accountId);
+  }
+}
+
 let config;
 try {
   config = await configuration();
   const fromService = document.querySelector('#return');
   fromService.href = config.return_to ?? (config.client ? config.next : fromService.href);
-  displayProfile(await api('/api/account'));
+  const profile = await api('/api/account');
+  displayProfile(profile);
+  document.querySelector('zoj-inbox').setAttribute('account-email', profile.email);
+  void loadPractice(profile.account_id);
   document.querySelector('#account-content').hidden = false;
+  if (location.hash === '#practice-title') document.querySelector('#practice-title').scrollIntoView();
   const canRegisterPasskeys = config.passkeys && passkeysAvailable();
   addPasskey.hidden = !canRegisterPasskeys;
   if (!canRegisterPasskeys) {

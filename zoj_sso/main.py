@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Path as PathParameter, Request, Response
+from fastapi import FastAPI, Path as PathParameter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 from webauthn.helpers.exceptions import WebAuthnException
 
-from . import access, admin_identity, auth_mail, avatars, contact, login_security, mail, passkeys
+from . import access, admin_identity, auth_mail, avatars, contact, inbox, login_security, mail, passkeys
 from .credentials import (
     email_address,
     hash_password,
@@ -557,7 +557,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
         initialize(settings.database_path)
-        yield
+        async with inbox.transport() as client:
+            _app.state.inbox = client
+            yield
 
     app = FastAPI(
         title="ZOJ SSO", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
@@ -592,6 +594,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path == CONTACT_PATH or request.url.path in {
             "/static/avatar-emoji.json",
             "/static/zoj-shared/v14/zoj-login-modal.js",
+            "/static/zoj-shared/v16/zoj-inbox.js",
+            "/static/zoj-shared/v16/zoj-inbox.css",
             "/static/zoj-shared/v9/zoj-account-suspension.js", "/static/zoj-shared/v9/zoj-account-suspension.css",
             "/static/zoj-shared/v12/zoj-judge-reference.js",
             "/static/zoj-shared/v12/zoj-judge-reference.css",
@@ -831,12 +835,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 result["handle_required"] = True
         return envelope(result)
 
+    def inbox_account(request):
+        token = request.cookies.get(COOKIE)
+        if not token:
+            return None
+        with connect(settings.database_path) as db:
+            return session_for_token(db, token, int(time.time()))
+
+    @app.get("/api/account/practice")
+    async def practice_stats(request: Request, response: Response):
+        allow_header_origin(request, response)
+        account = await run_in_threadpool(inbox_account, request)
+        if not account:
+            not_signed_in()
+        data = await inbox.fetch(app.state.inbox, settings, account, "problems", action="stats")
+        if data is None:
+            fail(503, "stats_unavailable", "문제집 전적을 불러오지 못했습니다.")
+        return envelope({**data, "account_id": account["account_id"], "email": account["email"]})
+
+    @app.get("/api/inbox")
+    async def notifications(request: Request, response: Response, problems: int = Query(0, ge=0, le=10**9),
+                            editor: int = Query(0, ge=0, le=10**9), contest: int = Query(0, ge=0, le=10**9)):
+        allow_header_origin(request, response)
+        account = await run_in_threadpool(inbox_account, request)
+        if not account:
+            return envelope({"signed_in": False})
+        return envelope(await inbox.listing(app.state.inbox, settings, account,
+                                             {"problems": problems, "contest": contest, "editor": editor}))
+
+    @app.post("/api/inbox")
+    async def change_notification(payload: inbox.Change, request: Request, response: Response):
+        allow_header_origin(request, response, required=True)
+        account = await run_in_threadpool(inbox_account, request)
+        if not account or account["account_id"] != payload.account_id:
+            return envelope({"signed_in": False})
+        if (payload.action == "read-all") == bool(payload.notification_id):
+            fail(422, "invalid_notification", "알림을 확인해 주세요.")
+        data = await inbox.fetch(app.state.inbox, settings, account, payload.source, action=payload.action,
+                                 notification_id=payload.notification_id)
+        return envelope({"signed_in": True, "ok": data is not None})
+
+    @app.options("/api/inbox", include_in_schema=False)
     @app.options("/api/header-session", include_in_schema=False)
     @app.options("/api/header-session/logout", include_in_schema=False)
     def header_preflight(request: Request):
         response = Response(status_code=204)
         allow_header_origin(request, response, required=True)
-        method = "POST" if request.url.path.endswith("/logout") else "GET"
+        method = "GET" if request.url.path == "/api/header-session" else "POST"
         requested_headers = {
             header.strip().lower()
             for header in request.headers.get("access-control-request-headers", "").split(",")
