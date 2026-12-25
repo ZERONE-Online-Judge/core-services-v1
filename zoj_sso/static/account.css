@@ -245,6 +245,21 @@ body:has(.account-dialog[open]) { overflow: hidden; }
   border: 0;
   scrollbar-gutter: stable;
 }
+.avatar-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  margin-top: -14px;
+  padding: 14px 0 8px;
+  background: #fff;
+}
+.avatar-search-row .avatar-option-default { flex: none; white-space: nowrap; }
+#avatar-no-results { padding: 18px 0; color: var(--muted); font-size: 14px; text-align: center; }
+#avatar-choices { scroll-margin-top: 70px; }
+#avatar-choices .avatar-option { scroll-margin-top: 70px; }
 #avatar-choices h3 { margin: 13px 0 6px; color: #475467; font-size: 13px; font-weight: 650; }
 .avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 6px; }
 .avatar-option {

@@ -1027,7 +1027,14 @@ def test_avatar_profile_handles_pick_reject_and_reset(service):
     profile = "/api/account/profile"
     picker = browser.get("/static/avatar-emoji.json").json()
     choices = {emoji for group in picker for emoji, _ in group["choices"]}
-    assert len(choices) == 80
+    assert len(choices) == sum(len(group["choices"]) for group in picker) >= 320
+    assert all(group["label"] and all(name and 0 < len(icon) <= 24 for icon, name in group["choices"]) for group in picker)
+    assert {"🦦", "🧑‍💻", "🐳", "🍰", "❤️", "🦖"} <= choices
+    for icon in ("🧑‍💻", "🐳", "❤️"):
+        assert browser.put(profile, headers=BROWSER, json={"avatar_emoji": icon}).status_code == 200
+        assert browser.get("/api/header-session").json()["data"]["account"]["avatar_emoji"] == icon
+        display = call(browser, "problems", "public-profiles/by-handle", {"handle": "test_avatar"})
+        assert display.json()["data"]["avatar_emoji"] == icon
     update = browser.put(profile, headers=BROWSER, json={"avatar_emoji": "🦦"})
     assert update.status_code == 200
     assert update.json()["data"]["avatar_emoji"] == "🦦"

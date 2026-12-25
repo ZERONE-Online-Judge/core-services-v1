@@ -16,6 +16,8 @@ const avatarDialog = document.querySelector('#avatar-picker');
 const avatarForm = document.querySelector('#avatar-form');
 const avatarGroup = avatarForm.querySelector('fieldset');
 const avatarChoices = document.querySelector('#avatar-choices');
+const avatarSearch = document.querySelector('#avatar-search');
+const avatarNoResults = document.querySelector('#avatar-no-results');
 const avatarPreview = document.querySelector('#profile-avatar-preview');
 const avatarSample = document.querySelector('#avatar-sample');
 const avatarDialogStatus = document.querySelector('#avatar-dialog-status');
@@ -133,6 +135,33 @@ function displayProfile(profile) {
   displayPortrait(avatarPreview, savedAvatar, savedAvatarUrl);
 }
 
+function searchKey(text) {
+  return text.normalize('NFC').replace(/[\s\uFE0F]/gu, '');
+}
+
+function filterAvatarChoices() {
+  const query = searchKey(avatarSearch.value);
+  let anyMatch = false;
+  for (const grid of avatarChoices.querySelectorAll('.avatar-grid')) {
+    let match = false;
+    for (const option of grid.children) {
+      option.hidden = !option.dataset.search.includes(query);
+      if (!option.hidden) match = true;
+    }
+    grid.hidden = grid.previousElementSibling.hidden = !match;
+    if (match) anyMatch = true;
+  }
+  avatarNoResults.hidden = !query || anyMatch;
+  avatarGroup.scrollTop = 0;
+}
+
+avatarSearch.addEventListener('input', filterAvatarChoices);
+avatarSearch.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  avatarChoices.querySelector('label:not([hidden]) input')?.focus();
+});
+
 function buildAvatarChoices(categories) {
   const fragment = document.createDocumentFragment();
   for (const category of categories) {
@@ -144,6 +173,7 @@ function buildAvatarChoices(categories) {
       const option = document.createElement('label');
       option.className = 'avatar-option';
       option.title = name;
+      option.dataset.search = searchKey([category.label, name, emoji].join('|'));
       const input = document.createElement('input');
       input.type = 'radio';
       input.name = 'avatar_emoji';
@@ -158,6 +188,7 @@ function buildAvatarChoices(categories) {
     fragment.append(heading, options);
   }
   avatarChoices.replaceChildren(fragment);
+  filterAvatarChoices();
 }
 
 function updateAvatarControls() {
@@ -208,7 +239,7 @@ function releaseSelectedPhoto() {
 
 async function loadAvatarChoices() {
   if (avatarChoices.childElementCount) return;
-  avatarChoiceLoad ??= fetch('/static/avatar-emoji.json').then((response) => {
+  avatarChoiceLoad ??= fetch('/static/avatar-emoji.json', { cache: 'no-cache' }).then((response) => {
     if (!response.ok) throw new Error();
     return response.json();
   }).then(buildAvatarChoices);
@@ -231,7 +262,8 @@ openAvatar.addEventListener('click', () => {
   for (const choice of avatarGroup.querySelectorAll('input[type="radio"]')) choice.checked = choice.value === (savedAvatar ?? '');
   setAvatarMode(savedAvatarUrl ? 'photo' : 'emoji');
   avatarDialog.showModal();
-  avatarGroup.scrollTop = 0;
+  avatarSearch.value = '';
+  filterAvatarChoices();
   void loadAvatarChoices();
 });
 

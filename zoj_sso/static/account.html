@@ -8,8 +8,8 @@
     <link rel="icon" href="/static/logo.png">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/header.css?v=20261202-logo-return">
-    <link rel="stylesheet" href="/static/account.css?v=20261220-security-dialogs">
-    <script type="module" src="/static/account.js?v=20261220-security-dialogs"></script>
+    <link rel="stylesheet" href="/static/account.css?v=20261225-avatar-search">
+    <script type="module" src="/static/account.js?v=20261225-avatar-search"></script>
     <link rel="stylesheet" href="/static/zoj-shared/v15/zoj-navigation.css">
     <script type="module" src="/static/zoj-shared/v15/zoj-navigation.js"></script>
   </head>
@@ -179,11 +179,15 @@
         </div>
         <fieldset class="dialog-scroll" id="avatar-emoji-panel" role="tabpanel" aria-labelledby="avatar-emoji-tab">
           <legend class="visually-hidden">프로필 이모지</legend>
-          <label class="avatar-option avatar-option-default">
-            <input type="radio" name="avatar_emoji" value="" checked>
-            <span>기본 이미지</span>
-          </label>
+          <div class="avatar-search-row">
+            <input type="search" id="avatar-search" aria-label="이모지 검색" placeholder="이름이나 분류로 검색" autocomplete="off">
+            <label class="avatar-option avatar-option-default">
+              <input type="radio" name="avatar_emoji" value="" checked>
+              <span>기본 이미지</span>
+            </label>
+          </div>
           <div id="avatar-choices"></div>
+          <p id="avatar-no-results" role="status" hidden>검색 결과가 없습니다.</p>
         </fieldset>
         <div class="avatar-photo-panel dialog-scroll" id="avatar-photo-panel" role="tabpanel" aria-labelledby="avatar-photo-tab" hidden>
           <div class="avatar-photo-drop" id="avatar-photo-drop">
