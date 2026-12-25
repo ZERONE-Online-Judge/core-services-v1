@@ -57,7 +57,7 @@ def _summary(db, store, row, online):
                            ORDER BY (title!='' AND reference!='') DESC, (title!='') DESC, reference LIMIT 5""",
                         (service, key)).fetchall()
     cold = db.execute("SELECT hash,size FROM prepared_cold WHERE service=? AND key=? AND confirmed=1", (service, key)).fetchone()
-    cold_size = cold[1] if online and cold and cold_cache.archived(store, service, cold[0]) else None
+    cold_size = cold_cache.stored_size(store, service, *cold) if online and cold else None
     state, checker = row["state"], row["checker_state"]
     if state == "ready" and not storage.stored(store, service, row["hash"], row["size"]):
         state = "missing"

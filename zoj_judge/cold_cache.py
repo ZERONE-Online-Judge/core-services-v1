@@ -17,6 +17,8 @@ import threading
 import time
 import zipfile
 
+import zstandard as zstd
+
 from zoj_judge_formats.catalog import CATALOG_DIGEST
 from zoj_judge_formats.prepared import BUNDLE_FORMAT
 from . import cache_timing, storage
@@ -309,48 +311,100 @@ def restore(store, service, key, manifest, path):
         return False
 
 
-def write_archive(source, dest, admit=lambda: True):
+def stored_size(store, service, checksum, original):
+    try:
+        marker = bridge(store) / f"{service}-{checksum}.ok"
+        return int(marker.read_text() or original)
+    except (OSError, ValueError):
+        return None
+
+
+def _confirm(marker, size, last_used=None):
+    # Empty markers identify legacy uncompressed files. Keep the original
+    # length in prepared_cold for the wire protocol and SSD accounting.
+    stage = marker.with_suffix(".confirm")
+    stage.write_text(str(size))
+    if last_used is not None:
+        os.utime(stage, ns=(last_used, last_used))
+    stage.replace(marker)
+
+
+def _compressed(source):
+    magic = source.read(4)
+    source.seek(0)
+    return magic == zstd.FRAME_HEADER
+
+
+def _blocks(source):
+    if not _compressed(source):
+        yield from iter(lambda: source.read(CHUNK), b"")
+        return
+    # Exactly one checksummed frame. Bound expansion of repetitive inputs
+    # even for bundles much larger than the worker memory limit.
+    decoder = zstd.ZstdDecompressor(max_window_size=8 * CHUNK).decompressobj()
+    while block := source.read(1024):
+        yield decoder.decompress(block)
+        if decoder.eof:
+            if decoder.unused_data or source.read(1):
+                raise ValueError("trailing data")
+            return
+    raise ValueError("truncated frame")
+
+
+def _verify(path, expected):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        compressed = _compressed(source)
+        for block in _blocks(source):
+            digest.update(block)
+    if digest.hexdigest() != expected:
+        raise ValueError("invalid bundle digest")
+    return compressed
+
+
+def write_archive(source, dest, admit=lambda size: True):
     fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".copy-")
     try:
-        digest = hashlib.sha256()
         with os.fdopen(fd, "wb") as out, source.open("rb") as inp:
-            while data := inp.read(CHUNK):
-                out.write(data)
-                digest.update(data)
+            encoder = zstd.ZstdCompressor(level=3, write_checksum=True)
+            _, size = encoder.copy_stream(inp, out, size=os.fstat(inp.fileno()).st_size)
             out.flush()
             os.fsync(out.fileno())
-        if digest.hexdigest() != dest.name.split("-")[-1]:
-            raise ValueError("invalid bundle digest")
-        if not admit():
-            return False
+        if not _verify(Path(tmp), dest.name.split("-")[-1]):
+            raise ValueError("uncompressed handoff")
+        if not admit(size):
+            return None
         os.replace(tmp, dest)
-        return True
+        return size
     finally:
         Path(tmp).unlink(missing_ok=True)
 
 
-def sync(root, disk, limit):
-    def inventory():
-        return {f: f.stat().st_size for f in disk.iterdir() if NAME.fullmatch(f.name)}
-
-    items = inventory()
-    # Recover after a crash between rename and confirmation. Recheck bytes
-    # on external modifications, even when the file length is unchanged.
-    for path in list(items):
+def sync(root, disk, limit, *, migrate=False):
+    items = {}
+    legacy = []
+    for path in disk.iterdir():
+        if not NAME.fullmatch(path.name):
+            continue
         marker = root / (path.name + ".ok")
         try:
-            if marker.exists() and path.stat().st_ctime_ns <= marker.stat().st_ctime_ns:
-                continue
-            with path.open("rb") as source:
-                valid = hashlib.file_digest(source, "sha256").hexdigest() == path.name.split("-")[-1]
-            if valid:
-                marker.touch()
-            else:
-                marker.unlink(missing_ok=True)
-                path.unlink(missing_ok=True)
-                del items[path]
+            info = path.stat()
+            stamp = marker.stat() if marker.exists() else None
+            if not stamp or info.st_ctime_ns > stamp.st_ctime_ns:
+                # Recover interrupted confirmations and detect damaged frames.
+                if _verify(path, path.name.split("-")[-1]):
+                    _confirm(marker, info.st_size, stamp.st_mtime_ns if stamp else None)
+                else:
+                    marker.write_bytes(b"")
+                stamp = marker.stat()
+            items[path] = info.st_size
+            if migrate and not stamp.st_size:
+                legacy.append((info.st_ino, path))
+        except (ValueError, zstd.ZstdError):
+            marker.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
         except FileNotFoundError:
-            items.pop(path, None)
+            continue
     used = sum(items.values())
 
     def last_use(f):
@@ -397,16 +451,17 @@ def sync(root, disk, limit):
         try:
             size = source.stat().st_size
             dest = disk / source.stem
-            if size > limit or shutil.disk_usage(disk).free < size + 2*GIB:
+            if shutil.disk_usage(disk).free < size + 2*GIB:
                 source.unlink(missing_ok=True)
                 continue
             # Never trim for an oversized, corrupt or unadmittable handoff.
-            extra = size - items.get(dest, 0)
-            if write_archive(source, dest, lambda: admit(dest, extra)):
-                (root / (dest.name + ".ok")).touch()
-                used += extra
+            previous = items.get(dest, 0)
+            size = write_archive(source, dest, lambda n: n <= limit and admit(dest, n - previous))
+            if size is not None:
+                used += size - previous
                 items[dest] = size
-        except ValueError:
+                _confirm(root / (dest.name + ".ok"), size)
+        except (ValueError, zstd.ZstdError):
             logging.getLogger(__name__).warning("Rejected damaged bundle handoff")
         except OSError as error:
             # Keep the hardlink for the next cycle. Do not stall other writes.
@@ -419,9 +474,30 @@ def sync(root, disk, limit):
     for marker in root.glob("*.ok"):
         if disk / marker.stem not in items:
             marker.unlink(missing_ok=True)
+    # Keep serving both formats during migration. Bound time between heartbeats
+    # and new handoffs. A restart resumes at the remaining empty markers.
+    deadline = time.monotonic() + 6
+    pending = False
+    for _, path in sorted(legacy):
+        if time.monotonic() >= deadline:
+            pending = True
+            break
+        marker = root / (path.name + ".ok")
+        if path not in items or not marker.exists() or marker.stat().st_size:
+            continue
+        if shutil.disk_usage(disk).free < items[path] + 2*GIB:
+            break
+        try:
+            size = write_archive(path, path, lambda n: used - items[path] + n <= limit)
+            if size is not None:
+                used += size - items[path]
+                _confirm(marker, size, last_use(path))
+        except (ValueError, zstd.ZstdError):
+            logging.getLogger(__name__).warning("HDD conversion verification failed for %s", path.name)
     stage = root / "status.tmp"
     stage.write_text(json.dumps({"at": time.time(), "used": used, "limit": limit}))
     stage.replace(root / "status")
+    return pending
 
 
 def reader(root, disk):
@@ -432,10 +508,13 @@ def reader(root, disk):
                 name = self.rfile.readline(100).decode("ascii").strip()
                 if NAME.fullmatch(name):
                     with (disk / name).open("rb") as source:
-                        self.connection.sendfile(source)
+                        for block in _blocks(source):
+                            self.connection.sendall(block)
                         os.utime(root / (name + ".ok"), None)
             except (OSError, UnicodeError):
                 return
+            except (ValueError, zstd.ZstdError):
+                (root / (name + ".ok")).unlink(missing_ok=True)
 
     socket_path = root / "read.sock"
     socket_path.unlink(missing_ok=True)
@@ -452,7 +531,8 @@ def serve(root, disk, limit):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         while True:
             try:
-                sync(root, disk, limit)
+                if sync(root, disk, limit, migrate=True):
+                    continue
             except OSError as error:
                 print("HDD cache maintenance deferred:", type(error).__name__, error.errno, flush=True)
             for _ in range(10):

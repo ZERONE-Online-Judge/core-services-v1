@@ -7,6 +7,7 @@ from pathlib import Path
 import zipfile
 
 import pytest
+import zstandard as zstd
 from fastapi.testclient import TestClient
 from zoj_judge.main import create_app
 from zoj_judge.prepared import Prepared
@@ -68,9 +69,10 @@ def test_three_services_build_once_and_receive_20mib_disk_bundles(prepared):
     node=register(client,slots=8,capabilities=[CHECKER_PROTOCOL,BUNDLE_PROTOCOL])
     [build]=claim(client,node)
     assert build['task_type']==CHECKER_PROTOCOL
-    assert complete(client,build,result_archive(values['contest'])).status_code==200
+    report = result_archive(values['contest'])
+    assert complete(client,build,report).status_code==200
     # Repeating an identical report is safe; a changed lease cannot overwrite it.
-    assert complete(client,build,result_archive(values['contest'])).status_code==200
+    assert complete(client,build,report).status_code==200
     assert complete(client,{**build,'lease_token':'wrong'},result_archive(values['contest'])).status_code==409
     for _ in KEYS:pump()
     jobs=claim(client,node)
@@ -767,9 +769,11 @@ def test_idle_bundle_promotes_or_regenerates(prepared, monkeypatch, mode):
         storage.retire(store)
         assert not hot.exists()
         listing = cache_inventory.inventory(store, view="cold")
-        assert listing["total"] == 1 and listing["items"][0]["cold_size"] == size
+        packed_size = (disk / ("problems-" + h)).stat().st_size
+        assert packed_size < size
+        assert listing["total"] == 1 and listing["items"][0]["cold_size"] == packed_size
         assert listing["counts"]["evicted"] == 0 and listing["ssd"]["used"] == 0
-        assert listing["hdd"] == {"used": size, "limit": 2*size}
+        assert listing["hdd"] == {"used": packed_size, "limit": 2*size}
         assert store.prepared.status("problems", key)["state"] == "evicted"
         if mode == "corrupt":
             (disk / ("problems-" + h)).write_bytes(b"x" * size)
@@ -812,7 +816,7 @@ def test_idle_bundle_promotes_or_regenerates(prepared, monkeypatch, mode):
                     db.execute("UPDATE prepared_bundles SET updated_at=?", (time.time() - 25*3600,))
                 cold_cache.maintain(store)
                 assert store.prepared.status("problems", key)["state"] == "ready"
-                cold_cache.sync(root, disk, size - 1)
+                cold_cache.sync(root, disk, packed_size - 1)
                 cold_cache.maintain(store)
                 assert cache_inventory.inventory(store, view="cold")["total"] == 0
             finally:
@@ -994,7 +998,7 @@ def test_cold_only_after_compaction_and_two_simultaneous_hits(prepared, archive_
     store.settings.shared_storage_bytes = 1024
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(lambda _: store.cached_artifacts("problems", [digest]), range(2))) == [{digest: 9}]*2
-    assert hot.read_bytes() == (disk / ("problems-" + row["hash"])).read_bytes()
+    assert hot.read_bytes() == zstd.decompress((disk / ("problems-" + row["hash"])).read_bytes())
     after = store.stats()["services"]["problems"]["storage"]
     assert after["bundle_bytes"] == row["size"]
     assert after["artifact_bytes"] == before["artifact_bytes"]
@@ -1032,7 +1036,7 @@ def test_contest_pin_deadline_and_self_repair(prepared, archive_disk):
     cold_cache.sync(root, disk, 1024**2)
     assert check(until)["healthy"]
     cold_cache.sync(root, disk, 1024**2)
-    assert (disk / name).read_bytes() == old
+    assert zstd.decompress((disk / name).read_bytes()) == old
     hot.unlink()
     (disk / name).unlink()
     cold_cache.sync(root, disk, 1024**2)
@@ -1079,7 +1083,7 @@ def test_hdd_lru_limits_bad_upload_and_cleanup_errors(archive_disk, monkeypatch)
         (root / (name + ".put")).write_bytes(data)
         return name
     def sync():
-        cold_cache.sync(root, disk, 12)
+        cold_cache.sync(root, disk, 3 * len(zstd.ZstdCompressor(write_checksum=True).compress(b"keep")))
     pin, a, b = queue(b"keep", "contest"), queue(b"cold"), queue(b"warm")
     sync()
     until = time.time() + 86400
@@ -1087,8 +1091,8 @@ def test_hdd_lru_limits_bad_upload_and_cleanup_errors(archive_disk, monkeypatch)
     os.utime(root / (pin + ".pin"), (until, until))
     for i, name in enumerate([pin, a, b]):
         os.utime(root / (name + ".ok"), (i, i))
-    queue(b"larger than limit")
-    queue(b"need-nine")
+    queue(bytes(range(64)))
+    queue(bytes(range(25)))
     bad = queue(b"damaged")
     (root / (bad + ".put")).write_bytes(b"invalid")
     sync()
@@ -1191,7 +1195,7 @@ def test_contest_edits_keep_both_bundles_until_grace_expires(prepared, archive_d
     storage.retire(store)
     with store.connect() as db:
         assert store.prepared.usage(db) == prior["size"] + latest["size"]
-    cold_cache.sync(root, disk, prior["size"] + latest["size"])
+    cold_cache.sync(root, disk, sum(p.stat().st_size for p in disk.glob("contest-*")))
     for row in (prior, latest):
         assert store.artifact_path("contest", row["hash"]).exists()
         assert (disk / ("contest-" + row["hash"])).is_file()
@@ -1392,3 +1396,87 @@ def test_inventory_counts_shared_compilers_once_and_checks_files(prepared):
     assert inventory(store, view="checker")["items"][0]["bundle_count"] == 0
     store.artifact_path("editor", sha).unlink()
     assert inventory(store, view="checker")["total"] == 0
+
+
+def test_legacy_archive_migrates_in_place_and_rejects_truncation(archive_disk):
+    import os
+    from zoj_judge import cold_cache
+    root, disk = archive_disk
+    raw = b"PK" + b"test data\n" * 500000
+    name = "problems-" + hashlib.sha256(raw).hexdigest()
+    path, marker = disk / name, root / (name + ".ok")
+    path.write_bytes(raw)
+    marker.touch()
+    os.utime(marker, (100, 100))
+    with path.open("rb") as source:
+        assert b"".join(cold_cache._blocks(source)) == raw
+    cold_cache.sync(root, disk, len(raw), migrate=True)
+    assert marker.stat().st_mtime == 100
+    assert int(marker.read_text()) == path.stat().st_size < len(raw)
+    assert zstd.decompress(path.read_bytes()) == raw
+    before = path.stat().st_ino
+    cold_cache.sync(root, disk, len(raw), migrate=True)
+    assert before == path.stat().st_ino
+    path.write_bytes(path.read_bytes()[:-1])
+    cold_cache.sync(root, disk, len(raw))
+    assert not marker.exists() and not path.exists()
+
+
+def test_changed_problem_files_recompress_and_promote_the_matching_revision(prepared, archive_disk):
+    from test_problem_package_workload import package
+    from zoj_judge import cold_cache, storage
+    client, store, pump = prepared
+    root, disk = archive_disk
+    node = register(client, slots=8, capabilities=[CHECKER_PROTOCOL, BUNDLE_PROTOCOL])
+    with zipfile.ZipFile(package()) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    files = {"checker.cpp": b"int main(){return 0;}", "in.txt": b"2\n", "out.txt": b"4\n"}
+    cases = manifest["testcase_sets"][0]["testcases"]
+    versions = set()
+    for version in range(4):
+        if version == 1:
+            cases.append({"display_order": 2, "input": "second.in", "output": "second.out"})
+            files.update({"second.in": b"3\n", "second.out": b"8\n"})
+        if version == 2:
+            files.update({"in.txt": b"5\n", "out.txt": b"32\n"})
+        if version == 3:
+            files["second.out"] = b"9\n"
+        manifest["files"] = [{"path": k, "size": len(v), "sha256": hashlib.sha256(v).hexdigest()}
+                             for k, v in files.items()]
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as package_zip:
+            package_zip.writestr("manifest.json", json.dumps(manifest))
+            for name, data in files.items():
+                package_zip.writestr(name, data)
+        response = client.post(PREFIX + "/problems/package/validate", headers=headers("problems"),
+                               content=content.getvalue())
+        assert response.status_code == 200, response.text
+        value = payload(client, "problems", files["in.txt"])
+        value["testcases"] = [{"display_order": item["index"], "input_url": "artifact://" + item["input_sha"],
+                               "output_url": "artifact://" + item["answer_sha"]}
+                              for item in response.json()["data"]["judge"]["testcases"]]
+        if version == 0:
+            [build] = claim(client, node)
+            assert complete(client, build, result_archive(value)).status_code == 200
+        pump()
+        [handoff] = root.glob("*.put")
+        digest = handoff.stem.removeprefix("problems-")
+        assert digest not in versions
+        versions.add(digest)
+        cold_cache.sync(root, disk, 1024**2)
+        cold_cache.maintain(store)
+        storage.retire(store)
+        hot = store.artifact_path("problems", digest)
+        assert not hot.exists()
+        packed = disk / ("problems-" + digest)
+        assert packed.read_bytes().startswith(zstd.FRAME_HEADER)
+        assert submit(client, "problems", f"revision-{version}", value).status_code == 202
+        pump()
+        job = next(job for job in claim(client, node) if not job.get("task_type"))
+        assert job["disk_bundle"]["sha256"] == digest
+        assert hot.read_bytes() == zstd.decompress(packed.read_bytes())
+        with zipfile.ZipFile(hot) as archive:
+            blobs = {archive.read(name) for name in archive.namelist() if name.startswith("blobs/")}
+            assert set(files.values()) - {files["checker.cpp"]} <= blobs
+            assert not (blobs & ({b"2\n", b"4\n", b"8\n"} - set(files.values())))
+    assert len(list(disk.glob("problems-*"))) == 4

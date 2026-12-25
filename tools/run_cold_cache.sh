@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Only use a Zstandard-aware worker after migration. A legacy reader cannot
+# serve compressed files. Core itself still receives the original ZIP bytes.
 # Start the optional archive worker on the Core host. Never create or
 # format the backing volume. Restarting Core does not depend on this disk.
 set -euo pipefail
@@ -10,7 +12,7 @@ image=$(docker inspect "$judge" --format '{{.Image}}')
 [[ -n "$hot" ]]
 [[ $(docker volume inspect "$volume" --format '{{.Options.type}}') == ext4 ]]
 [[ $(docker volume inspect "$volume" --format '{{.Options.device}}') == /dev/disk/by-id/* ]]
-docker exec "$judge" python -B -c 'from zoj_judge.cold_cache import serve'
+docker exec "$judge" python -B -c 'from zoj_judge.cold_cache import serve, zstd'
 docker exec "$judge" mkdir -p -m 700 /data/artifacts/cold-bridge
 if docker container inspect "$worker" >/dev/null 2>&1; then
     echo "Worker already installed. Check its status before replacing it." >&2
