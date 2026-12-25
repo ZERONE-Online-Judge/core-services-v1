@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import median
 from uuid import uuid4
 
-from . import cold_cache, packed, progress_history
+from . import archive, cold_cache, packed, progress_history
 from . import diagnostics, history, inspection, storage
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
@@ -255,6 +255,9 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA + storage.SCHEMA + packed.SCHEMA + ACTOR_SCHEMA + history.SCHEMA + progress_history.SCHEMA + diagnostics.SCHEMA + inspection.SCHEMA)
+            db.executescript(archive.SCHEMA)
+            if self.settings.archive_socket:
+                db.executescript(archive.GUARD)
             db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
                           SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
@@ -1071,7 +1074,12 @@ class Store:
             db.execute("""DELETE FROM judge_restores WHERE finished_at<? AND NOT EXISTS
                 (SELECT 1 FROM jobs j WHERE j.service=judge_restores.service AND j.id=judge_restores.job_id)""",
                        (now - 3600,))
-            jobs = db.execute("""
+            # A configured archive owns retirement. Never fall back to destructive
+            # expiry on loss of the socket, credentials or deployment settings.
+            guarded = self.settings.archive_socket or db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='judge_archive_required'"
+            ).fetchone()
+            jobs = [] if guarded else db.execute("""
                 SELECT core_id,result_file FROM jobs WHERE finished_at < ? LIMIT 500
             """, (now - self.settings.terminal_retention_seconds,)).fetchall()
             db.executemany("DELETE FROM jobs WHERE core_id=?", [(row["core_id"],) for row in jobs])

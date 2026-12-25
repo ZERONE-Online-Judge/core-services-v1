@@ -117,10 +117,14 @@ def inspect_job(store, uid, requested):
             WHERE j.core_id=? AND j.kind='judge' AND j.service IN ('contest','problems')""",
             (uid,),
         ).fetchone()
-    if not row or row["finished_at"] is None:
-        raise JudgeError(404, "submission_log_unavailable")
-    data = json.loads(zlib.decompress(row["payload"])) if row["payload"] else {}
-    result = history.result_document(store, uid) or {}
+    if not row and store.settings.archive_socket:
+        from .archive import inspection_data
+        row, data, result = inspection_data(store, uid)
+    else:
+        if not row or row["finished_at"] is None:
+            raise JudgeError(404, "submission_log_unavailable")
+        data = json.loads(zlib.decompress(row["payload"])) if row["payload"] else {}
+        result = history.result_document(store, uid) or {}
     legacy = {
         c["index"]: c
         for c in result.get("testcase_results") or ()

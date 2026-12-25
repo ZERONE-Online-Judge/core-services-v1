@@ -70,7 +70,7 @@ def read(db, core_id):
            WHERE core_id=? ORDER BY attempt,seq""", (core_id,))]
 
 
-def contest_timeline(db, reference):
+def contest_timeline(db, reference, *, uid=None):
     """Only timestamps and counts from the last assignment of this Contest job."""
     job = db.execute("""
         SELECT j.core_id, j.attempts, j.assigned_at, j.judging_started_at, j.finished_at, j.current,
@@ -78,8 +78,9 @@ def contest_timeline(db, reference):
         FROM judge_job_actors a JOIN jobs j USING(core_id)
         LEFT JOIN judge_job_info i USING(core_id)
         WHERE a.source_job_id=? AND j.service='contest' AND j.kind='judge'
+          AND (? IS NULL OR j.core_id=?)
         ORDER BY j.created_at DESC LIMIT 1
-    """, (reference,)).fetchone()
+    """, (reference, uid, uid)).fetchone()
     if not job:
         return None
     points = db.execute("""

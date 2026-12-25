@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from . import cache_inventory, cold_cache, packed, progress_history
+from . import archive, cache_inventory, cold_cache, packed, progress_history
 from .diagnostics import record_upload
 from .history import history
 from .inspection import failures, inspect_job
@@ -429,7 +429,19 @@ def create_app(settings: Settings | None = None):
                 except (OSError, sqlite3.Error):
                     LOGGER.warning("Judge retention maintenance is unavailable")
 
+        async def archive_expired():
+            while True:
+                delay = 60
+                try:
+                    if await asyncio.to_thread(archive.migrate, store):
+                        delay = 1
+                except Exception as exc:
+                    # Never log PG error strings with bound data or private results.
+                    LOGGER.error("Judge archive deferred (%s), originals retained", type(exc).__name__)
+                await asyncio.sleep(delay)
+
         task = asyncio.create_task(maintain())
+        archiver = asyncio.create_task(archive_expired()) if settings.archive_socket else None
         async def prepare():
             while True:
                 await asyncio.sleep(.5)
@@ -447,6 +459,10 @@ def create_app(settings: Settings | None = None):
         try:
             yield
         finally:
+            if archiver:
+                archiver.cancel()
+                with suppress(asyncio.CancelledError):
+                    await archiver
             if compiler:
                 compiler.cancel()
                 with suppress(asyncio.CancelledError):
@@ -533,6 +549,8 @@ def create_app(settings: Settings | None = None):
         with store.connect() as db:
             db.execute("BEGIN")
             data = progress_history.contest_timeline(db, reference)
+        if data is None and settings.archive_socket:
+            data = archive.contest_timeline(store, reference)
         if data is None:
             raise JudgeError(404, "progress_not_found")
         return JSONResponse(envelope(data), headers={"Cache-Control": "private, no-store"})

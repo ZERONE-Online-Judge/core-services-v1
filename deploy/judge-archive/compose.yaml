@@ -1,0 +1,44 @@
+name: zoj-judge-archive
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    network_mode: none
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: judge_logs
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+      POSTGRES_INITDB_ARGS: --data-checksums --auth-local=peer --auth-host=reject
+    command: ["postgres", "-c", "listen_addresses=", "-c", "max_connections=32",
+              "-c", "max_wal_size=512MB", "-c", "shared_buffers=256MB",
+              "-c", "log_parameter_max_length_on_error=0"]
+    volumes:
+      - type: volume
+        source: hdd
+        target: /var/lib/postgresql/data
+        volume:
+          subpath: judge-logs-16
+      - socket:/var/run/postgresql
+      - ./01-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./02-access.sh:/docker-entrypoint-initdb.d/02-access.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          set -eu
+          pg_isready -q -U judge_writer -d judge_logs
+          df -Pk "$$PGDATA" | awk 'END {print $$4}' > /var/run/postgresql/free-kib.tmp
+          mv /var/run/postgresql/free-kib.tmp /var/run/postgresql/free-kib
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: local
+
+volumes:
+  hdd:
+    external: true
+    name: zoj-judge-hdd
+  socket:
+    external: true
+    name: zoj-sso_judge-archive-socket

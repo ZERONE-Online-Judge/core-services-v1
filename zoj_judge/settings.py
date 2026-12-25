@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     max_result_bytes: int = Field(default=768 * 1024**2, ge=1024, le=1024**3)
     inline_result_bytes: int = Field(default=1024**2, ge=1024, le=16 * 1024**2)
     terminal_retention_seconds: int = Field(default=7 * 86400, ge=3600, le=90 * 86400)
+    archive_socket: Path | None = None
+    archive_limit_bytes: int = Field(default=160 * 1024**3, ge=1024)
+    archive_reserve_bytes: int = Field(default=12 * 1024**3, ge=1024)
     artifact_retention_seconds: int = Field(default=24 * 3600, ge=3600, le=90 * 86400)
 
     def pending_capacity(self, service: Service) -> int:

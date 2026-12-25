@@ -294,7 +294,7 @@ def select_page(db, service, view, node_id, q, cursor, job_id, kind):
     if job_id:
         return [
             r[0]
-            for r in db.execute("SELECT rowid FROM jobs WHERE core_id=?", (job_id,))
+            for r in db.execute("SELECT seq FROM judge_log_catalog WHERE core_id=?", (job_id,))
         ], None
     params = []
     terms = ["1"]
@@ -318,13 +318,17 @@ def select_page(db, service, view, node_id, q, cursor, job_id, kind):
         params.extend(PHASES[view])
 
     def fetch(extra, n):
+        # Running and waiting jobs are never archived. Keep pinning independent
+        # of the size of the historical index.
+        hot_only = bool(extra) or view in ("active", "waiting")
+        source = "(SELECT rowid AS seq,* FROM jobs)" if hot_only else "judge_log_catalog"
         return [
             r[0]
             for r in db.execute(
-                "SELECT rowid FROM jobs WHERE "
+                "SELECT seq FROM " + source + " WHERE "
                 + " AND ".join(terms)
                 + extra
-                + " ORDER BY rowid DESC LIMIT ?",
+                + " ORDER BY seq DESC LIMIT ?",
                 (*params, n),
             )
         ]
@@ -335,7 +339,7 @@ def select_page(db, service, view, node_id, q, cursor, job_id, kind):
     ids = []
     if cursor:
         before, *pinned = map(int, cursor.split(","))
-        terms.append("rowid < ?")
+        terms.append("seq < ?")
         params.append(before)
     elif view == "all":
         pinned = fetch(
@@ -343,7 +347,7 @@ def select_page(db, service, view, node_id, q, cursor, job_id, kind):
         )
         ids.extend(pinned)
     if pinned:
-        terms.append("rowid NOT IN (" + ",".join("?" for _ in pinned) + ")")
+        terms.append("seq NOT IN (" + ",".join("?" for _ in pinned) + ")")
         params.extend(pinned)
     ids.extend(fetch("", PAGE_SIZE + 1 - len(ids)))
     more = len(ids) > PAGE_SIZE
@@ -379,8 +383,15 @@ def history(
         by_seq = {r["seq"]: r for r in rows}
         incidents = issues(db, [r["core_id"] for r in by_seq.values()
                                 if r["status"] == "failed" or r["kind"] == "judge-checker-build-v1"])
+        archived = {}
+        if len(by_seq) != len(ids):
+            archived = dict(db.execute(
+                f"SELECT seq,core_id FROM judge_archive_index WHERE seq IN ({','.join('?' for _ in ids)})", ids
+            ))
         items = []
         for seq in ids:
+            if seq in archived:
+                continue
             row = by_seq[seq]
             item = admin_job(row)
             if job_id and row["kind"] == "judge":
@@ -417,4 +428,9 @@ def history(
                 or len(item.get("tools", []))
                 or None
             )
+    if archived:
+        from .archive import page
+        by_sequence = page(store, archived, bool(job_id))
+        by_sequence.update(zip((seq for seq in ids if seq not in archived), items, strict=True))
+        items = [by_sequence[seq] for seq in ids]
     return {"items": items, "next_cursor": after}
