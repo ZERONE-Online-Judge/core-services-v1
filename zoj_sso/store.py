@@ -339,16 +339,14 @@ def is_canonical_master(row: sqlite3.Row, master_email: str) -> bool:
 
 def account_data(row: sqlite3.Row, master_email: str, *, session: bool = False,
                  avatar_origin: str = "https://sso.zoj.kr") -> dict:
-    from .avatars import avatar_url
+    from .avatars import public_profile
 
     result = {
         "account_id": row["account_id"],
         "email": row["email"],
         "display_name": row["display_name"],
-        "handle": row["handle"],
         "handle_changed_at": row["handle_changed_at"],
-        "avatar_emoji": row["avatar_emoji"],
-        "avatar_url": avatar_url(row, avatar_origin),
+        **public_profile(row, avatar_origin),
         "is_service_master": is_canonical_master(row, master_email),
     }
     if session:

@@ -35,6 +35,15 @@ def avatar_url(account: sqlite3.Row, origin: str = DEFAULT_ORIGIN) -> str | None
     return f"{origin.rstrip('/')}/api/public/avatars/{quote(account['account_id'], safe='')}/{version}.webp"
 
 
+def public_profile(account: sqlite3.Row, origin: str) -> dict:
+    """Single display contract for the signed-in user and other users."""
+    return {
+        "handle": account["handle"],
+        "avatar_emoji": account["avatar_emoji"],
+        "avatar_url": avatar_url(account, origin),
+    }
+
+
 def clear_photo(db: sqlite3.Connection, account_id: str) -> None:
     db.execute("UPDATE accounts SET avatar_version = NULL WHERE account_id = ?", (account_id,))
     db.execute("DELETE FROM account_avatars WHERE account_id = ?", (account_id,))

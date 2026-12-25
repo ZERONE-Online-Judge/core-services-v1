@@ -165,6 +165,10 @@ class AuthorAccess(Payload):
     account_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class PublicProfiles(Payload):
+    account_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(min_length=1, max_length=101)
+
+
 class UserDirectoryRequest(SessionToken):
     search: str = Field(default="", max_length=254)
     limit: int = Field(default=30, ge=1, le=100)
@@ -817,9 +821,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # The Home reverse proxy deliberately strips Origin and all client headers.
             platform = client_for_destination(settings, origin + "/") if origin else "home"
             access.visit(db, request, account, platform or "sso", browser=bool(origin))
-            result = {"signed_in": True,
-                      "account": {field: account[field] for field in ("account_id", "handle", "email", "avatar_emoji")}}
-            result["account"]["avatar_url"] = avatars.avatar_url(account, settings.public_origin)
+            result = {"signed_in": True, "account": {
+                "account_id": account["account_id"], "email": account["email"],
+                **avatars.public_profile(account, settings.public_origin),
+            }}
             permissions = operator_session_data(db, account)
             result.update({key: permissions[key] for key in ("permissions", "can_access_admin", "can_manage_operators")})
             if not account["handle"]:
@@ -1809,6 +1814,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 db.execute("DELETE FROM login_transfers WHERE account_id = ?", (account["account_id"],))
                 record_account_activity(db, account["account_id"], "passkey_removed", now)
             return envelope({"items": passkeys.list_credentials(db, account["account_id"])})
+
+    @app.post("/api/services/{client}/public-profiles/by-handle")
+    def public_profile_by_handle(client: str, payload: HandleLookup, request: Request):
+        require_client(client, request)
+        try:
+            handle = normalize_handle(payload.handle)
+        except ValueError:
+            account_missing()
+        with connect(settings.database_path) as db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT * FROM accounts WHERE handle = ? AND suspended_at IS NULL", (handle,)).fetchone()
+            if not row:
+                account_missing()
+            return envelope({
+                "account_id": row["account_id"],
+                **avatars.public_profile(row, settings.public_origin),
+                "service_admin": admin_identity.can_access_admin(db, row, master_email),
+            })
+
+    @app.post("/api/services/{client}/public-profiles")
+    def public_profiles(client: str, payload: PublicProfiles, request: Request):
+        require_client(client, request)
+        # One post and a page of up to 100 comments. Return only public profile fields.
+        ids = sorted(set(payload.account_ids))
+        placeholders = ",".join("?" for _ in ids)
+        with connect(settings.database_path) as db:
+            rows = db.execute(f"""
+                SELECT account_id, handle, avatar_emoji, avatar_version FROM accounts
+                WHERE suspended_at IS NULL AND handle IS NOT NULL AND account_id IN ({placeholders})
+            """, ids)
+            return envelope({"profiles": {
+                row["account_id"]: avatars.public_profile(row, settings.public_origin) for row in rows
+            }})
 
     @app.post("/api/services/{client}/operator-badges")
     def operator_badges(client: str, request: Request):

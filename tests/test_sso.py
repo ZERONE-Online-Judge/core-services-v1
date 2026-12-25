@@ -875,6 +875,44 @@ def test_open_login_resumes_a_shared_browser_session_at_the_safe_destination(ser
     assert browser.get("/api/browser", params=params).json()["data"]["resume_to"] is None
 
 
+def test_profile_avatar_batch_is_private_bounded_and_current(service):
+    browser, settings = service
+    action = "public-profiles"
+    otp(browser)
+    uid = set_handle(browser, "test_identity")["account_id"]
+    body = {"account_ids": [uid, uid, "missing"]}
+    assert browser.post("/api/services/problems/" + action, json=body).status_code == 401
+    assert browser.post("/api/services/problems/" + action + "/by-handle", json={"handle": "test_identity"}).status_code == 401
+    for ids in ([], ["a"] * 102, ["a" * 129]):
+        assert call(browser, "problems", action, {"account_ids": ids}).status_code == 422
+
+    def avatars(client="problems"):
+        return call(browser, client, action, body).json()["data"]["profiles"]
+
+    def lookup():
+        return call(browser, "problems", action + "/by-handle", {"handle": "test_identity"})
+
+    version = "a" * 64
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET avatar_emoji = ?, avatar_version = ? WHERE account_id = ?",
+                   ("🐧", version, uid))
+    assert avatars() == {uid: {
+        "handle": "test_identity", "avatar_emoji": "🐧",
+        "avatar_url": f"{settings.public_origin}/api/public/avatars/{uid}/{version}.webp",
+    }}
+    assert avatars("contest") == avatars("editor") == avatars()
+    assert lookup().json()["data"] == {"account_id": uid, "service_admin": False, **avatars()[uid]}
+    header = browser.get("/api/header-session").json()["data"]["account"]
+    assert {k: header[k] for k in avatars()[uid]} == avatars()[uid]
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET avatar_version = NULL WHERE account_id = ?", (uid,))
+    assert avatars()[uid]["avatar_url"] is None
+    with connect(settings.database_path, write=True) as db:
+        db.execute("UPDATE accounts SET suspended_at = 1 WHERE account_id = ?", (uid,))
+    assert avatars() == {}
+    assert lookup().status_code == 404
+
+
 def test_operator_badges_only_expose_current_operators_to_problems(service):
     from zoj_sso import admin_identity
 
