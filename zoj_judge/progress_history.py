@@ -68,3 +68,31 @@ def read(db, core_id):
     return [dict(r) for r in db.execute(
         """SELECT attempt,assigned_at,received_at,phase,current,total FROM judge_progress_points
            WHERE core_id=? ORDER BY attempt,seq""", (core_id,))]
+
+
+def contest_timeline(db, reference):
+    """Only timestamps and counts from the last assignment of this Contest job."""
+    job = db.execute("""
+        SELECT j.core_id, j.attempts, j.assigned_at, j.judging_started_at, j.finished_at, j.current,
+               COALESCE(j.total, json_extract(i.details, '$.test_count')) AS total
+        FROM judge_job_actors a JOIN jobs j USING(core_id)
+        LEFT JOIN judge_job_info i USING(core_id)
+        WHERE a.source_job_id=? AND j.service='contest' AND j.kind='judge'
+        ORDER BY j.created_at DESC LIMIT 1
+    """, (reference,)).fetchone()
+    if not job:
+        return None
+    points = db.execute("""
+        SELECT received_at AS at, current FROM judge_progress_points
+        WHERE core_id=? AND attempt=? AND phase IN ('judging','tle_confirmation')
+          AND current IS NOT NULL AND total=?
+        ORDER BY seq
+    """, (job["core_id"], job["attempts"], job["total"]))
+    return {
+        "preparing_at": job["assigned_at"],
+        "judging_at": job["judging_started_at"],
+        "finished_at": job["finished_at"],
+        "current": job["current"],
+        "total": job["total"],
+        "points": [dict(point) for point in points],
+    }

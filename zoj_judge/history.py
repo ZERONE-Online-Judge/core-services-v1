@@ -228,6 +228,10 @@ def project(value, detail):
 
 
 def read_result(store, uid, detail):
+    return project(result_document(store, uid), detail)
+
+
+def result_document(store, uid):
     with store.connect() as db:
         row = db.execute(
             "SELECT result,result_file,result_size FROM jobs WHERE core_id=?", (uid,)
@@ -236,7 +240,7 @@ def read_result(store, uid, detail):
         return {}
     try:
         if row["result"]:
-            return project(json.loads(row["result"]), detail)
+            return json.loads(row["result"])
         name = row["result_file"]
         if (
             name
@@ -245,7 +249,7 @@ def read_result(store, uid, detail):
         ):
             with (store.settings.artifact_dir / "results" / name).open("rb") as source:
                 data = json.load(source)
-            return project(data.get("result"), detail) if isinstance(data, dict) else {}
+            return data.get("result") if isinstance(data, dict) else {}
     except (OSError, ValueError, RecursionError):
         pass
     return {}

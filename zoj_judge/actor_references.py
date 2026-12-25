@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS judge_job_actors (
     source_job_id TEXT,
     CHECK ((account_id IS NULL) != (source_job_id IS NULL))
 );
+CREATE INDEX IF NOT EXISTS judge_actor_reference ON judge_job_actors(source_job_id)
+    WHERE source_job_id IS NOT NULL;
 """
 
 

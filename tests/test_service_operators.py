@@ -280,6 +280,12 @@ def test_judge_permission_authority_and_shared_asset_cors(system):
     assert admin(browser, "session", delegated_token, key=JUDGE_KEY).status_code == 401
     access = admin(browser, "judge-access", delegated_token, key=JUDGE_KEY)
     assert access.json() == {"data": {"permissions": ["judge.queue.view"]}}
+    inspection = ["judge.inspection.view", "judge.inspection.rejudge"]
+    assert admin(browser, f"operators/{delegated}/set", owner_token, permissions=delegated_scopes + inspection).status_code == 200
+    assert set(admin(browser, "judge-access", delegated_token, key=JUDGE_KEY).json()["data"]["permissions"]) == {
+        "judge.queue.view", *inspection}
+    assert admin(browser, f"operators/{delegated}/set", owner_token, permissions=delegated_scopes).status_code == 200
+    assert admin(browser, "judge-access", delegated_token, key=JUDGE_KEY).json() == access.json()
     for extension in ("js", "css"):
         asset = "/static/zoj-shared/v9/zoj-account-suspension." + extension
         assert browser.get(asset, headers={"Origin": CONTEST}).headers["Access-Control-Allow-Origin"] == CONTEST

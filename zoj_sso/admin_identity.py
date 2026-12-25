@@ -18,7 +18,8 @@ _GROUPS = {
                      "mail.logs.view": "이메일 로그 보기", "mail.delivery.view": "이메일 전송 현황 보기",
                      "mail.delivery.manage": "이메일 발송 관리"},
     "채점": {"judge.queue.view": "채점 현황 보기", "judge.server.view": "채점기 보기", "judge.server.update": "채점기 관리",
-             "judge.policy.update": "채점 대기열 정책 수정", "judge.job.cancel": "채점 작업 취소"},
+             "judge.policy.update": "채점 대기열 정책 수정", "judge.job.cancel": "채점 작업 취소",
+             "judge.inspection.view": "제출 코드·비공개 테스트 조회", "judge.inspection.rejudge": "채점 로그에서 개별 재채점"},
     "문의": {"inquiries.view": "문의 조회", "inquiries.update": "문의 답변"},
     "에디터": {"editor.projects.view": "에디터 프로젝트 조회"},
     "문제집": {"problems.review.view": "문제 검토 보기", "problems.review.decide": "문제 검토 결정",
@@ -26,7 +27,12 @@ _GROUPS = {
               "problems.judge.view": "테스트·채점 설정 조회", "problems.judge.update": "테스트·채점 설정 수정",
               "problems.rejudge": "문제 제출 재채점"},
 }
-PERMISSION_CATALOG = tuple({"code": code, "label": label, "group": group}
+_DESCRIPTIONS = {
+    "judge.inspection.view": "채점 현황 보기와 함께 선택하면 대회와 문제집의 제출 원본과 비공개 입출력을 열람할 수 있습니다.",
+    "judge.inspection.rejudge": "채점 현황 보기와 비공개 테스트 조회 권한이 필요합니다. 문제집은 새 판정을 자동 반영하고 대회는 승인 후 반영합니다.",
+}
+PERMISSION_CATALOG = tuple({"code": code, "label": label, "group": group,
+                            **({"description": _DESCRIPTIONS[code]} if code in _DESCRIPTIONS else {})}
                            for group, items in _GROUPS.items() for code, label in items.items())
 PERMISSIONS = frozenset(entry["code"] for entry in PERMISSION_CATALOG)
 ACCOUNT_LOOKUP_PERMISSIONS = ("users.update", "users.suspend", "users.unsuspend", "contest.owner.assign")

@@ -1102,3 +1102,117 @@ def test_performance_only_in_admin_detail_and_scoped_to_job(client, settings):
         assert "performance" not in db.execute("SELECT result FROM jobs WHERE core_id=?", (uid,)).fetchone()[0]
         db.execute("DELETE FROM jobs WHERE core_id=?", (uid,))
         assert not db.execute("SELECT 1 FROM judge_performance").fetchone()
+
+
+def test_private_inspection_is_separate_from_public_result_and_log(client, admin_permissions):
+    import base64
+    node = register(client)
+    ref = str(uuid4())
+    job = assignment()
+    job["submission"]["submission_kind"] = "participant"
+    job["testcases"][0].update(testcase_id="original", input_sha256="a"*64, output_sha256="b"*64)
+    job["testcases"].append({"display_order":2,"input_text":"1","output_text":"2"})
+    result = submit(client, "contest", "original", job, reference_headers={"X-ZOJ-Source-Job-Id":ref})
+    assert result.status_code == 202, result.text
+    active, = claim(client, node)
+    assert active["operator_capture"] is True
+    uid = active["judge_job_id"]
+    raw = b" private data\n"*150
+    trace = {"index":1, "verdict":"time_limit_exceeded","attempts":2,"timeout_origin":"wall",
+             "wall_runtime_ms":2100, "runtime_ms":42, "memory_kb":32, "detail":"diagnostic",
+             "out":{"size":len(raw), "data":base64.b64encode(raw).decode()}}
+    response = final(
+        client, active, final_status="time_limit_exceeded", failed_testcase_order=1,
+        testcase_results=[
+            {"index": 2, "final_status": "wrong_answer"},
+            {"index": 1, "final_status": "time_limit_exceeded"},
+        ],
+        operator_cases=[{**trace, "index": 2, "verdict": "wrong_answer"}, trace],
+    )
+    assert response.status_code==200, response.text
+    url = f"{PREFIX}/admin/history/{uid}/inspection"
+    assert client.get(url, headers=ADMIN).status_code == 403
+    for response in [status(client,"contest","original"),client.get(f"{PREFIX}/admin/history?job_id={uid}",headers=ADMIN)]:
+        assert response.status_code == 200
+        assert "operator_cases" not in response.text and "diagnostic" not in response.text
+        assert trace["out"]["data"] not in response.text
+    admin_permissions.add("judge.inspection.view")
+    response = client.get(url, headers=ADMIN)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    data = response.json()["data"]
+    assert data["reference"] == ref and data["case_ref"]["testcase_id"] == "original"
+    assert data["actual"]["text"] == raw.decode() and data["timeout_origin"] == "wall"
+    assert data["cases"][0]["wall_runtime_ms"] == 2100 and len(data["cases"]) == 1
+    assert client.get(url+"?case_index=2", headers=ADMIN).status_code == 404
+    assert client.get(url+"?case_index=3", headers=ADMIN).status_code==404
+    admin_permissions.remove("judge.queue.view")
+    assert client.get(url, headers=ADMIN).status_code==403
+
+
+@pytest.mark.parametrize("verdict", ["accepted", "compile_error", "wrong_answer"])
+def test_inspection_only_returns_failed_cases_even_from_detached_results(client, admin_permissions, verdict):
+    admin_permissions.add("judge.inspection.view")
+    node = register(client)
+    job = assignment()
+    job["submission"]["submission_kind"] = "participant"
+    job.update(scoring_mode="ioi", collect_all_results=True)
+    job["testcases"] = [{"display_order":i, "input_text":"", "output_text":"", "testcase_id":str(i)}
+                        for i in (1, 2, 3)]
+    assert submit(client, "contest", "subset", job).status_code == 202
+    active, = claim(client, node)
+    uid = active["judge_job_id"]
+    values = {"final_status":verdict}
+    if verdict=="wrong_answer":
+        values.update(failed_testcase_order=2, testcase_results=[
+            {"index":1, "final_status":"accepted"},
+            {"index":2, "final_status":"wrong_answer", "judge_message":"wrong\n[input]\n1\n[expected]\n3\n[actual]\n2"},
+            {"index":3, "final_status":"time_limit_exceeded", "judge_message":"T"*1600},
+        ])
+    if verdict=="compile_error":
+        values.update(compile_message="compiler error",judge_message="compiler error")
+    response = final(client, active, **values)
+    assert response.status_code == 200, response.text
+    url = f"{PREFIX}/admin/history/{uid}/inspection"
+    data = client.get(url, headers=ADMIN).json()["data"]
+    assert client.get(url+"?case_index=1", headers=ADMIN).status_code == 404
+    if verdict=="wrong_answer":
+        assert [case["index"] for case in data["cases"]]==[2,3]
+        assert data["selected"]==2 and data["excerpts"]["actual"]["text"]=="2"
+        assert client.get(url+"?case_index=3", headers=ADMIN).json()["data"]["case_ref"]["testcase_id"]=="3"
+    else:
+        assert not data["cases"] and data["selected"] is None and data["actual"] is None
+        if verdict=="compile_error":
+            assert not data["detail"] and data["compile_message"] == "compiler error"
+
+
+def test_contest_progress_history_is_scoped_to_service_reference_and_latest_attempt(client, settings):
+    ref = str(uuid4())
+    path = f"{PREFIX}/contest/progress-history/{ref}"
+    assert client.get(path, headers=headers("problems")).status_code == 401
+    assert client.get(path, headers=headers("contest")).status_code == 404
+    data = assignment()
+    data["scoring_mode"] = "icpc"
+    data["testcases"] = [dict(data["testcases"][0], display_order=i) for i in (10, 20, 30)]
+    assert submit(client, "contest", "progress", data,
+                  reference_headers={"X-ZOJ-Source-Job-Id": ref}).status_code == 202
+    job, = claim(client, register(client))
+    uid = job["judge_job_id"]
+    with Store(settings).connect(write=True) as db:
+        db.execute("INSERT INTO judge_progress_points VALUES (?,0,0,1,2,'judging',3,3)", (uid,))
+    for state, n in (("preparing", 0), ("judging", 0), ("judging", 1)):
+        assert client.post(f"{AGENT}/jobs/{uid}/progress", json={
+            "node_secret": NODE_SECRET, "lease_token": job["lease_token"],
+            "status": state, "progress_current": n, "progress_total": 3,
+        }).status_code == 200
+    live = client.get(path, headers=headers("contest")).json()["data"]
+    assert live["finished_at"] is None and live["current"] == 1
+    assert final(client, job, final_status="wrong_answer", failed_testcase_order=20,
+                 judge_message="hidden output").status_code == 200
+    response = client.get(path, headers=headers("contest"))
+    assert "no-store" in response.headers["cache-control"]
+    view = response.json()["data"]
+    assert set(view) == {"preparing_at", "judging_at", "finished_at", "current", "total", "points"}
+    assert view["preparing_at"] <= view["judging_at"] <= view["finished_at"]
+    assert (view["current"], view["total"]) == (2, 3)
+    assert all(set(p) == {"at", "current"} for p in view["points"])
+    assert [p["current"] for p in view["points"]] == [0, 1]

@@ -15,7 +15,7 @@ from statistics import median
 from uuid import uuid4
 
 from . import cold_cache, packed, progress_history
-from . import diagnostics, history, storage
+from . import diagnostics, history, inspection, storage
 from .actor_references import ACTOR_SCHEMA, attach_admin_references, remember_reference
 from .settings import SERVICES, Settings
 from .standard_checkers import execution_assignment
@@ -254,7 +254,7 @@ class Store:
             (self.settings.artifact_dir / folder).mkdir(mode=0o700, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA + storage.SCHEMA + packed.SCHEMA + ACTOR_SCHEMA + history.SCHEMA + progress_history.SCHEMA + diagnostics.SCHEMA)
+            db.executescript(SCHEMA + storage.SCHEMA + packed.SCHEMA + ACTOR_SCHEMA + history.SCHEMA + progress_history.SCHEMA + diagnostics.SCHEMA + inspection.SCHEMA)
             db.execute("""INSERT OR IGNORE INTO job_cancellations(service,id,cancelled_at)
                           SELECT service,id,COALESCE(finished_at,updated_at) FROM jobs WHERE status='cancelled'""")
             db.executemany("INSERT OR IGNORE INTO queues(service) VALUES (?)", [(item,) for item in SERVICES])
@@ -664,6 +664,9 @@ class Store:
                 assignment = self.prepared.attach(db,row,json.loads(row['assignment']))
                 if row["service"] == "contest" and isinstance(assignment.get("problem"), dict):
                     assignment["problem"].pop("contest_title", None)
+                assignment.pop("operator_capture", None)
+                if row["kind"] == "judge" and inspection.enabled(row["service"], assignment):
+                    assignment["operator_capture"] = True
                 claimed.append({**rewrite_urls(assignment, resolve), "judge_job_id": row["core_id"], "lease_token": token})
             if claimed:
                 db.execute("UPDATE nodes SET next_background=? WHERE id=?", (next_background, node_id))
@@ -722,7 +725,7 @@ class Store:
         return {"accepted": True}
 
     def finish(self, core_id, node_secret, token, *, kind, value, error=None, raw_file=None,
-               raw_size=0, raw_fingerprint=None, performance=None):
+               raw_size=0, raw_fingerprint=None, performance=None, operator_cases=None, failed_orders=None):
         payload = dump(value) if value is not None else None
         fingerprint = raw_fingerprint or digest(dump({"result": value, "error": error}))
         with self.connect(write=True) as db:
@@ -741,6 +744,8 @@ class Store:
                 os.replace(raw_file, self.settings.artifact_dir / "results" / result_file)
             if payload and len(payload.encode()) > self.settings.inline_result_bytes and raw_file is not None:
                 payload = None
+            if kind == "judge":
+                inspection.save(db, row, operator_cases, failed_orders if failed_orders is not None else inspection.failures(value))
             if kind == "judge" and performance is not None:
                 db.execute("INSERT INTO judge_performance(core_id, metrics) VALUES (?, ?)",
                            (core_id, dump(performance)))
@@ -748,7 +753,7 @@ class Store:
             # first failed case. Resolve its original order within this batch
             # before discarding the assignment. Do not invent progress points.
             current, total = row["current"], row["total"]
-            if (kind == "judge" and row["service"] == "problems" and not error
+            if (kind == "judge" and row["service"] in {"problems", "contest"} and not error
                     and value and value.get("failed_testcase_order") is not None
                     and value.get("final_status") not in {"accepted", "system_error", "compile_error"}):
                 assignment = json.loads(row["assignment"])

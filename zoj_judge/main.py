@@ -19,9 +19,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from . import cache_inventory, cold_cache, packed
+from . import cache_inventory, cold_cache, packed, progress_history
 from .diagnostics import record_upload
 from .history import history
+from .inspection import failures, inspect_job
 from .actor_references import reference_from_headers
 from .settings import SERVICES, Service, Settings, origin
 from .store import JudgeError, Store, authorized, rewrite_urls
@@ -199,7 +200,29 @@ class JudgePerformance(StrictModel):
     spans: list[tuple[Metric, Metric, Metric, Metric, Metric]] = Field(max_length=192)
 
 
+class OperatorStream(StrictModel):
+    size: int = Field(ge=0, le=2**53-1)
+    data: str = Field(max_length=87384)
+
+
+class OperatorCase(StrictModel):
+    index: int = Field(ge=1, le=1_000_000)
+    verdict: FINAL_STATUS
+    runtime_ms: int | None = Field(default=None, ge=0)
+    memory_kb: int | None = Field(default=None, ge=0)
+    attempts: int = Field(ge=1, le=100)
+    detail: str | None = Field(default=None, max_length=512)
+    timeout_origin: str | None = Field(default=None, max_length=32)
+    cpu_runtime_ms: int | None = Field(default=None, ge=0)
+    wall_runtime_ms: int | None = Field(default=None, ge=0)
+    cpu_limit_ms: int | None = Field(default=None, ge=0)
+    wall_limit_ms: int | None = Field(default=None, ge=0)
+    out: OperatorStream | None = None
+    stdin: OperatorStream | None = Field(default=None, alias="in")
+
+
 class ResultRequest(LeaseRequest):
+    operator_cases: list[OperatorCase] | None = Field(default=None, max_length=10000)
     performance: JudgePerformance | None = None
     final_status: FINAL_STATUS
     compile_message: str | None = None
@@ -277,7 +300,7 @@ async def receive_file(request, directory, limit):
 
 def assignment_artifacts(service, data, settings):
     assignment = data.assignment
-    if any(k in assignment for k in ('compiled_checker','disk_bundle','checker_build_key','_interactor')) or data.id.startswith('zoj-internal-'):
+    if any(k in assignment for k in ('compiled_checker','disk_bundle','checker_build_key','_interactor','operator_capture','_operator_log')) or data.id.startswith('zoj-internal-'):
         raise JudgeError(422,'reserved_assignment')
     try:
         assert_assignment_profile(assignment)
@@ -504,6 +527,16 @@ def create_app(settings: Settings | None = None):
             actor_reference = reference_from_headers(service, request.headers)
             return envelope(await asyncio.to_thread(store.create, service, value, refs, actor_reference))
 
+    @app.get("/api/judge/v1/contest/progress-history/{reference}")
+    def contest_progress(reference: Annotated[str, RoutePath(pattern=r"^[a-f0-9-]{36}$")], request: Request):
+        client(request, "contest")
+        with store.connect() as db:
+            db.execute("BEGIN")
+            data = progress_history.contest_timeline(db, reference)
+        if data is None:
+            raise JudgeError(404, "progress_not_found")
+        return JSONResponse(envelope(data), headers={"Cache-Control": "private, no-store"})
+
     @app.get("/api/judge/v1/{service}/jobs/{job_id}")
     def job_status(service: Service, job_id: ID, request: Request):
         client(request, service)
@@ -721,6 +754,14 @@ def create_app(settings: Settings | None = None):
         administrator(request, "judge.queue.view")
         return envelope(history(store, service=service, kind=kind, view=view, node_id=node_id, q=q, cursor=cursor, job_id=job_id))
 
+    @app.get("/api/judge/v1/admin/history/{uid}/inspection")
+    def inspection(request: Request, uid: Annotated[str, RoutePath(pattern=r"^[a-f0-9]{32}$")],
+                   case_index: Annotated[int | None, Query(ge=1,le=1_000_000)] = None):
+        scopes = administrator(request, "judge.inspection.view")
+        if "judge.queue.view" not in scopes:
+            raise JudgeError(403, "service_permission_required")
+        return JSONResponse(envelope(inspect_job(store, uid, case_index)), headers={"Cache-Control": "private, no-store"})
+
     @app.get("/api/judge/v1/admin/actions/lookup")
     def admin_action_targets(
         request: Request, q: Annotated[str, Query(max_length=254)] = "", service: Service | None = None,
@@ -806,11 +847,14 @@ def create_app(settings: Settings | None = None):
                 data = ResultRequest.model_validate(validate_json(wire))
             except (RecursionError, ValueError, ValidationError):
                 raise JudgeError(422, "invalid_result") from None
-            value = data.model_dump(exclude={"node_secret", "lease_token", "performance"}, exclude_unset=True)
+            value = data.model_dump(exclude={"node_secret", "lease_token", "performance", "operator_cases"}, exclude_unset=True)
+            captures = [case.model_dump(by_alias=True,exclude_none=True) for case in data.operator_cases or ()]
             timing = data.performance.model_dump() if data.performance else None
-            if len(wire) <= settings.inline_result_bytes:
+            if len(wire) <= settings.inline_result_bytes or (
+                captures and len(json.dumps(value, ensure_ascii=False).encode()) <= settings.inline_result_bytes
+            ):
                 return envelope(await asyncio.to_thread(store.finish, job_id, data.node_secret, data.lease_token,
-                                                         kind="judge", value=value, performance=timing))
+                                                         kind="judge", value=value, performance=timing, operator_cases=captures))
 
             def save_result():
                 with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=incoming, prefix="result-", delete=False) as output:
@@ -821,8 +865,8 @@ def create_app(settings: Settings | None = None):
                         output.close()
                         with path.open("rb") as stored:
                             checksum = hashlib.file_digest(stored, "sha256").hexdigest()
-                        return store.finish(job_id, data.node_secret, data.lease_token, kind="judge", value=None, performance=timing,
-                                            raw_file=path, raw_size=path.stat().st_size, raw_fingerprint=checksum)
+                        return store.finish(job_id, data.node_secret, data.lease_token, kind="judge", value=None, performance=timing, operator_cases=captures,
+                                            failed_orders=failures(value), raw_file=path, raw_size=path.stat().st_size, raw_fingerprint=checksum)
                     finally:
                         path.unlink(missing_ok=True)
 
