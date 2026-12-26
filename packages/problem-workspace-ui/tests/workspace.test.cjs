@@ -8,7 +8,7 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 const React = require('react');
 const { act } = React;
 const { createRoot } = require('react-dom/client');
-const { ResizableProblemWorkspace, ResizableEditor, WorkspaceViewControls } = require('../dist/cjs');
+const { ResizableProblemWorkspace, ResizableEditor, SubmitPinSwitch, WorkspaceViewControls } = require('../dist/cjs');
 const h = React.createElement;
 let root, width, height, captured, released;
 const observers = new Set();
@@ -56,6 +56,39 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(() => root.unmount()); });
 after(() => dom.window.close());
+
+test('the submit pin defaults on and restores the existing per-service setting', async () => {
+  const render = (storageKey) => act(() => root.render(h(SubmitPinSwitch, { storageKey, key: storageKey })));
+  const pin = () => document.querySelector('button[role="switch"]');
+  const contest = key();
+  const practice = key();
+  window.localStorage.setItem(practice, 'off');
+  await render(contest);
+  assert.equal(pin().getAttribute('aria-checked'), 'true');
+  await act(() => pin().click());
+  assert.equal(pin().getAttribute('aria-checked'), 'false');
+  assert.equal(localStorageValue(contest), 'off');
+  await render(practice);
+  assert.equal(pin().getAttribute('aria-checked'), 'false');
+  await act(() => pin().click());
+  assert.equal(localStorageValue(practice), 'on');
+  await render(contest);
+  assert.equal(pin().getAttribute('aria-checked'), 'false');
+});
+
+test('the submit pin still toggles when browser storage is blocked', async () => {
+  const storage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new Error('blocked'); } });
+  try {
+    await act(() => root.render(h(SubmitPinSwitch, { storageKey: key() })));
+    const pin = document.querySelector('button[role="switch"]');
+    assert.equal(pin.getAttribute('aria-checked'), 'true');
+    await act(() => pin.click());
+    assert.equal(pin.getAttribute('aria-checked'), 'false');
+  } finally {
+    Object.defineProperty(window, 'localStorage', storage);
+  }
+});
 
 test('mouse dragging resizes both columns and restores the ratio for another problem', async () => {
   const storageKey = key();

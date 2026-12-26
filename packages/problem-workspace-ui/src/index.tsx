@@ -176,6 +176,39 @@ export function ResizableProblemWorkspace({
   );
 }
 
+/** Browser-local so a narrow screen never changes the desktop preference. */
+export function SubmitPinSwitch({ storageKey }: { storageKey: string }) {
+  const [pinned, setPinned] = useState(() => {
+    try {
+      return window.localStorage.getItem(storageKey) !== 'off';
+    } catch {
+      return true;
+    }
+  });
+
+  function toggle() {
+    setPinned(!pinned);
+    try {
+      window.localStorage.setItem(storageKey, pinned ? 'off' : 'on');
+    } catch {
+      // Keep the switch usable when browser storage is blocked.
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={pinned}
+      className="zoj-submit-pin"
+      onClick={toggle}
+    >
+      상단 고정
+      <span aria-hidden="true" />
+    </button>
+  );
+}
+
 export function ResizableEditor({
   children,
   initialHeight,
